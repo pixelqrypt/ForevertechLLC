@@ -234,13 +234,6 @@ function App() {
           </div>
         </header>
 
-        <ConnectBar
-          twitch={growth.credentials}
-          onSaveTwitch={growth.saveCredentials}
-          youtube={youtubeCredentials}
-          onSaveYouTube={setYouTubeCredentials}
-        />
-
         <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-9">
             <TabsTrigger value="live">Live</TabsTrigger>
@@ -273,6 +266,15 @@ function App() {
             <TabsTrigger value="funnel">Funnel</TabsTrigger>
             <TabsTrigger value="ops">Ops</TabsTrigger>
           </TabsList>
+
+          <div className="mb-6">
+            <ConnectBar
+              twitch={growth.credentials}
+              onSaveTwitch={growth.saveCredentials}
+              youtube={youtubeCredentials}
+              onSaveYouTube={setYouTubeCredentials}
+            />
+          </div>
 
           <TabsContent value="live" className="space-y-6">
             <LiveHostMode growth={growth} onNavigate={setTab} />
