@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react';
-import { Activity, Atom, Film, HardDrive, Radio, Scissors, Twitch, Youtube } from 'lucide-react';
+import { Activity, Atom, FileVideo, Film, HardDrive, Radio, Scissors, Twitch, Youtube } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AutoClipStudio } from '@/components/twitch/autoclip/AutoClipStudio';
 import { ClipStudio } from '@/components/twitch/clips/ClipStudio';
 import { CommunityBuildRoom } from '@/components/twitch/community/CommunityBuildRoom';
+import { VideoConverter } from '@/components/twitch/convert/VideoConverter';
 import { FunnelConsole } from '@/components/twitch/funnel/FunnelConsole';
 import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
@@ -233,7 +234,7 @@ function App() {
         </header>
 
         <Tabs value={tab} onValueChange={setTab} className="w-full">
-          <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-8">
+          <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-9">
             <TabsTrigger value="live">Live</TabsTrigger>
             <TabsTrigger value="signals">
               Signals
@@ -250,6 +251,10 @@ function App() {
                   {sources.length}
                 </span>
               ) : null}
+            </TabsTrigger>
+            <TabsTrigger value="convert">
+              <FileVideo className="mr-1 h-3.5 w-3.5" />
+              Convert
             </TabsTrigger>
             <TabsTrigger value="clips">Clips</TabsTrigger>
             <TabsTrigger value="autoclip">
@@ -297,6 +302,10 @@ function App() {
               onSeekHandled={() => setSeekRequest(null)}
               onCaptureLiveChat={captureYouTube}
             />
+          </TabsContent>
+
+          <TabsContent value="convert" className="space-y-6">
+            <VideoConverter onAddSource={addSource} onNavigate={setTab} />
           </TabsContent>
 
           <TabsContent value="clips" className="space-y-6">
