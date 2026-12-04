@@ -25,6 +25,7 @@ import { convertToMp4, looksLikeMp4 } from '@/lib/media/convert';
 import type { VideoSource } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote, SectionHeading } from '../shared/shared';
+import { HostedVideos } from './HostedVideos';
 
 const ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.ogv';
 
@@ -445,10 +446,13 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
         </Card>
       </div>
 
+      <HostedVideos onPick={choose} />
+
       <RealityNote>
-        Conversion runs in this browser with FFmpeg WebAssembly, so the file never leaves the device.
-        A long or 4K video can run out of memory in a tab — use a shorter cut or a 1080p copy. A
-        YouTube page still cannot be downloaded by any website; the MP4 has to be one you own.
+        Conversion runs in this browser with FFmpeg WebAssembly, so a file never leaves the device
+        unless you upload it in step 3. A long or 4K video can run out of memory in a tab — use a
+        shorter cut or a 1080p copy. A YouTube page still cannot be downloaded by any website; the
+        MP4 has to be one you own.
       </RealityNote>
     </div>
   );

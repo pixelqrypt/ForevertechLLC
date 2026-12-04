@@ -60,3 +60,6 @@ brain-imitation-project/
 fast-abstract-generator/
 llama.cpp/
 universal-artist-studio/
+
+# uploaded videos kept by server.mjs (never committed)
+twitch-growth-os/var/

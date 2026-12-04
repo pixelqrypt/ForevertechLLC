@@ -22,7 +22,7 @@ const PORT = Number(process.env.PORT || 10000);
 // network, so listening on the container hostname alone answers 502.
 const HOST = '0.0.0.0';
 
-const HANDLERS = new Set(['twitch', 'youtube']);
+const HANDLERS = new Set(['twitch', 'youtube', 'videos']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -60,7 +60,13 @@ function decorate(response) {
   };
 }
 
+/**
+ * Only JSON bodies are read up front. A video upload is streamed straight to
+ * disk by the handler, so consuming it here would throw the file away.
+ */
 async function readBody(request) {
+  const type = String(request.headers['content-type'] || '');
+  if (!type.includes('application/json')) return undefined;
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const raw = Buffer.concat(chunks).toString('utf8');
@@ -104,7 +110,13 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
 
   if (url.pathname.startsWith('/api/')) {
-    const name = url.pathname.slice('/api/'.length).replace(/\/+$/, '').replace(/\.js$/, '');
+    // /api/videos carries its ids in the query string, so the first segment is
+    // the handler name.
+    const name = url.pathname
+      .slice('/api/'.length)
+      .replace(/\/+$/, '')
+      .replace(/\.js$/, '')
+      .split('/')[0];
     if (!HANDLERS.has(name)) {
       response.statusCode = 404;
       response.setHeader('Content-Type', 'application/json');
@@ -140,6 +152,11 @@ const server = createServer(async (request, response) => {
 
   await serveStatic(response, url.pathname);
 });
+
+// Video uploads stream the file body, so a slow connection must be allowed to
+// finish: the default five-minute request timeout would cut a large upload off.
+server.requestTimeout = 30 * 60 * 1000;
+server.headersTimeout = 60 * 1000;
 
 server.listen(PORT, HOST, () => {
   console.log(`listening on http://${HOST}:${PORT}`);

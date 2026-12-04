@@ -16,6 +16,7 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Live**       | Session lifecycle, run-of-show agenda, prompt deck, CTA quick-launch with tracked links, notes, event timeline.                     |
 | **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), YouTube live-chat polling (OAuth), chat-log import, z-score detection.    |
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
+| **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
 | **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
 | **AutoClip**   | Loudness-based moment detection, 9:16 / 16:9 / 1:1 crops, burned-in captions from your transcript, real FFmpeg renders in the browser. |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
@@ -23,7 +24,8 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Ops**        | Backlog columns, priority from votes, GitHub issue links, deploy dashboards, session progress.                                     |
 
 Everything is stored in `localStorage` (plus IndexedDB for video files). There is no account,
-no server-side database and no telemetry.
+no server-side database and no telemetry. The one exception is deliberate: a video you upload in
+**Convert → step 3** is written to the app server's disk so it can be picked again elsewhere.
 
 ## AutoClip: cutting clips in the browser
 
@@ -192,11 +194,46 @@ Adding a file has three routes: the **Choose file** picker, **drag and drop**, o
 system file dialog, which is what the in-panel preview does. Expiring, IP-signed CDN links such
 as `googlevideo.com/videoplayback` cannot be played or clipped here; export the file instead.
 
+## Uploading a video to the server (Convert → step 3)
+
+Conversion always happens in the tab with FFmpeg WebAssembly. Step 3 additionally stores an
+uploaded MP4 on the app's own Node server, so the file can be picked again on another device or by
+someone you send the link to. The server never transcodes: it streams the body to disk and hands
+the bytes back with `Range` support.
+
+That backend is `server.mjs` + `api/videos.js` (`npm start`), which needs a long-lived process with
+a disk — the Render web service — not a Vercel function, whose request body is capped at a few
+megabytes and which has no writable storage that outlives the request. On Vercel the endpoint
+answers `501` and says exactly that.
+
+| Endpoint                  | What it does                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| `GET /api/videos`         | list stored videos (`id`, `name`, `size`, `type`, `addedAt`, `url`)            |
+| `GET /api/videos?id=…`    | the file; `206` for `Range` requests, `&download=1` sends it as an attachment   |
+| `POST /api/videos`        | the raw file as the body, with `Content-Type: video/*` and `X-Filename`        |
+| `DELETE /api/videos?id=…` | remove one file                                                               |
+
+| Variable             | Default       | Meaning                                                          |
+| -------------------- | ------------- | ---------------------------------------------------------------- |
+| `MEDIA_DIR`          | `./var/media` | where uploads are written                                        |
+| `MEDIA_MAX_BYTES`    | `1073741824`  | largest accepted upload (1 GiB)                                  |
+| `MEDIA_UPLOAD_KEY`   | unset (open)  | when set, `POST`/`DELETE` must send `X-Upload-Key: <value>`       |
+| `VITE_MEDIA_API_URL` | Render URL    | where the page finds the server; `same-origin` uses the page's host |
+
+Stored files sit behind unguessable UUID links, but they are **not private**: anyone with a link
+can download one. The disk is ephemeral too — a redeploy or restart clears uploads — and the card
+says both. Set `MEDIA_UPLOAD_KEY` on the server if uploads must require a key, and
+`VITE_MEDIA_API_URL` if the backend moves to another host.
+
 ## Architecture
 
 ```
 api/twitch.js                     Vercel function: allowlisted Helix proxy, no stored secrets
 api/youtube.js                    Vercel function: allowlisted YouTube Data API proxy
+api/videos.js                     Node server: video upload store, streamed to disk, Range support
+server.mjs                        Long-lived Node server (Render): dist + /api handlers
+src/lib/media/serverVideos.ts     Client for the upload store: list, upload, read back, remove
+src/lib/media/convert.ts          File -> H.264/AAC MP4 with ffmpeg.wasm, on the device
 src/lib/twitch/helix.ts           Typed Helix client (users, streams, videos, clips, validate)
 src/lib/twitch/chat.ts            IRCv3 WebSocket client, tags, reconnect with backoff
 src/lib/youtube/api.ts            YouTube client: videos, liveBroadcasts, liveChatMessages
@@ -296,12 +333,16 @@ the two functions under `api/` (1 GB, 30 s), the SPA fallback and cache headers.
    **Pull** it onto another device. Pull replaces the local workspace wholesale, so push first
    when this device is ahead. Twitch/YouTube tokens and local video files are never uploaded.
 
-**Render.** This app needs no Render service: the UI is static and the only two server-side pieces
-are the Vercel functions above. A Render web service becomes relevant only for the posting relay
-(`src/lib/publish/relay.ts` documents the contract) because TikTok, Instagram, X, Facebook and
-LinkedIn reject browser uploads. That service must hold your platform app credentials, which is
-why it is not included here: deploy it with your own client IDs and secrets, and paste its URL and
-relay token into **AutoClip → Publish**.
+**Render (the upload server).** The video library needs a process with a disk, so it runs on a
+Render web service: root directory `twitch-growth-os`, build `npm ci --include=dev && npm run
+build`, start `npm run start`. That service serves the same SPA and adds `/api/videos`; it
+auto-deploys from the branch it is pointed at. Render's disk is ephemeral, so uploads disappear on
+a redeploy — attach a persistent disk and set `MEDIA_DIR` to its mount path if they must stay.
+
+**Render (the posting relay).** Separate and optional: TikTok, Instagram, X, Facebook and LinkedIn
+reject browser uploads, so a relay (`src/lib/publish/relay.ts` documents the contract) must hold
+your platform app credentials. It is not included here: deploy it with your own client IDs and
+secrets, and paste its URL and relay token into **AutoClip → Publish**.
 
 This workspace has no Vercel token, so deployment is the one step that has to run from your side:
 `npx vercel --prod` after `vercel login`, or the dashboard's Git import.

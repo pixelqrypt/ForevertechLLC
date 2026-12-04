@@ -10,6 +10,12 @@ interface ImportMetaEnv {
   readonly VITE_TWITCH_CLIENT_ID?: string;
   /** Google OAuth client id (public). Turns on "Connect with Google" for YouTube. */
   readonly VITE_GOOGLE_CLIENT_ID?: string;
+  /**
+   * Address of the Node server that stores uploaded videos, e.g.
+   * https://twitch-growth-os.onrender.com. Omit it (or send `same-origin`) to
+   * use the deployment serving the page.
+   */
+  readonly VITE_MEDIA_API_URL?: string;
 }
 
 interface ImportMeta {
