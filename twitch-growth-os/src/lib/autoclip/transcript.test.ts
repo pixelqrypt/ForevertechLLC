@@ -152,8 +152,29 @@ describe('buildAss', () => {
     );
 
     expect(ass).toContain('\\{wow\\}');
+    // A hard line break is libass `\N`; escaping it would print a literal \N.
     expect(ass).toContain('\\N');
+    expect(ass).not.toContain('\\\\N');
     expect(ass).toContain('line one line two');
+  });
+
+  it('splits a cue that needs more lines than one caption can show', () => {
+    const long =
+      'one two three four five six seven eight nine ten eleven twelve thirteen fourteen';
+    const ass = buildAss([{ startMs: 0, endMs: 6000, text: long }], {
+      width: 1080,
+      height: 1920,
+      clipStartMs: 0,
+      style: { maxCharsPerLine: 20 },
+    });
+
+    const dialogues = ass.split('\n').filter((line) => line.startsWith('Dialogue:'));
+    expect(dialogues.length).toBeGreaterThan(1);
+    const shown = dialogues
+      .map((line) => line.split(',,').slice(-1)[0] ?? '')
+      .join(' ')
+      .replace(/\\N/g, ' ');
+    expect(shown).toBe(long);
   });
 
   it('honours a custom font name', () => {

@@ -181,8 +181,8 @@ function assTimestamp(ms: number): string {
   return `${hours}:${pad(minutes)}:${pad(seconds)}.${pad(centiseconds)}`;
 }
 
-/** Wrap at word boundaries and cap the number of lines libass will draw. */
-function wrapText(text: string, maxChars = MAX_LINE_CHARS): string {
+/** Wrap at word boundaries into lines no longer than `maxChars`. */
+function wrapLines(text: string, maxChars = MAX_LINE_CHARS): string[] {
   const limit = Math.max(8, Math.round(maxChars));
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
@@ -198,15 +198,7 @@ function wrapText(text: string, maxChars = MAX_LINE_CHARS): string {
     current = word;
   }
   if (current) lines.push(current);
-
-  // Keep overflow on the last allowed line instead of dropping words.
-  if (lines.length > MAX_LINES) {
-    const kept = lines.slice(0, MAX_LINES - 1);
-    kept.push(lines.slice(MAX_LINES - 1).join(' '));
-    return kept.join('\\N');
-  }
-
-  return lines.join('\\N');
+  return lines;
 }
 
 function escapeAssText(text: string): string {
@@ -280,15 +272,40 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
   for (const cue of cues) {
     if (cue.endMs <= clipStartMs) continue;
 
-    const start = assTimestamp(cue.startMs - clipStartMs);
-    const end = assTimestamp(cue.endMs - clipStartMs);
     let text = cleanText(cue.text);
     if (!text) continue;
     if (style.uppercase) text = text.toUpperCase();
 
-    events.push(
-      `Dialogue: 0,${start},${end},AutoClip,,0,0,0,,${escapeAssText(wrapText(text, maxChars))}`,
-    );
+    // One cue can need more than MAX_LINES lines. Splitting it into chained
+    // dialogue events keeps every word on screen at a readable width instead of
+    // letting the last line run off the frame.
+    const lines = wrapLines(text, maxChars);
+    const groups: string[][] = [];
+    for (let index = 0; index < lines.length; index += MAX_LINES) {
+      groups.push(lines.slice(index, index + MAX_LINES));
+    }
+
+    const startMs = Math.max(clipStartMs, cue.startMs);
+    const span = Math.max(0, cue.endMs - startMs);
+    const totalChars = groups.reduce((sum, group) => sum + group.join(' ').length, 0) || 1;
+    let cursor = startMs;
+
+    groups.forEach((group, index) => {
+      const isLast = index === groups.length - 1;
+      const share = group.join(' ').length / totalChars;
+      const endMs = isLast
+        ? cue.endMs
+        : Math.min(cue.endMs, cursor + Math.max(300, span * share));
+      if (endMs <= cursor) return;
+
+      // Escape each line on its own: `\N` is libass's hard line break and must
+      // survive unescaped, or the captions show a literal backslash-N.
+      const body = group.map(escapeAssText).join('\\N');
+      events.push(
+        `Dialogue: 0,${assTimestamp(cursor - clipStartMs)},${assTimestamp(endMs - clipStartMs)},AutoClip,,0,0,0,,${body}`,
+      );
+      cursor = endMs;
+    });
   }
 
   return [...header, ...events, ''].join('\n');

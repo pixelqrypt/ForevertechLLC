@@ -220,6 +220,7 @@ export function AutoClipStudio({
     }
     setRendering(true);
     try {
+      let clipsWithoutCaptions = 0;
       for (const job of jobs) {
         if (rendered[job.id]) continue;
         const windowCues = cues.length ? cuesInWindow(cues, job.startMs, job.endMs) : [];
@@ -254,6 +255,7 @@ export function AutoClipStudio({
             ...previous,
             [job.id]: { status: 'done', progress: 1, size: clip.size },
           }));
+          if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
         } catch (error) {
           setRenders((previous) => ({
             ...previous,
@@ -264,6 +266,13 @@ export function AutoClipStudio({
             },
           }));
         }
+      }
+      if (settings.burnCaptions && clipsWithoutCaptions > 0) {
+        toast.warning(
+          clipsWithoutCaptions === 1
+            ? 'One clip had no transcript lines inside its range, so it rendered without captions. Check the transcript timings in step 4.'
+            : `${clipsWithoutCaptions} clips had no transcript lines inside their range, so they rendered without captions. Check the transcript timings in step 4.`,
+        );
       }
     } finally {
       setRendering(false);
@@ -738,6 +747,7 @@ export function AutoClipStudio({
                   const state = renders[job.id];
                   const clip = rendered[job.id];
                   const jobResults = results[job.id];
+                  const captionLines = cuesInWindow(cues, job.startMs, job.endMs).length;
                   return (
                     <li key={job.id} className="rounded-lg border p-3">
                       <div className="flex items-start gap-2">
@@ -766,6 +776,19 @@ export function AutoClipStudio({
                               “{job.caption}”
                             </p>
                           ) : null}
+                          <p
+                            className={`mt-1 text-[11px] ${
+                              settings.burnCaptions && captionLines === 0
+                                ? 'text-amber-700'
+                                : 'text-muted-foreground'
+                            }`}
+                          >
+                            {!settings.burnCaptions
+                              ? 'Captions are off — this clip renders clean.'
+                              : captionLines === 0
+                                ? 'No transcript lines in this range — this clip renders without captions.'
+                                : `${captionLines} transcript line${captionLines === 1 ? '' : 's'} will be burned in.`}
+                          </p>
                         </div>
                       </div>
 
