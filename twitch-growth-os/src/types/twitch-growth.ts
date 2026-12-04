@@ -13,7 +13,7 @@
 export interface TwitchCredentials {
   /** Twitch application client id (public identifier, not a secret). */
   clientId: string;
-  /** User access token the operator generated for their own account. */
+  /** User access token: issued by Twitch sign-in, or pasted by hand. */
   accessToken: string;
   /** Channel login being operated on, lowercase. */
   login: string;
@@ -22,6 +22,10 @@ export interface TwitchCredentials {
   /** Scopes the token actually carries, from /validate. */
   scopes?: string[];
   validatedAt?: number;
+  /** Epoch ms when Twitch stops accepting the token, when known. */
+  expiresAt?: number;
+  /** How the credential arrived: the sign-in window, or a pasted token. */
+  authKind?: 'oauth' | 'manual';
 }
 
 export interface TwitchUser {
@@ -383,13 +387,17 @@ export interface VideoSource {
 }
 
 export interface YouTubeCredentials {
-  /** Public API key: metadata only. */
+  /** Public API key: metadata only. Empty when the connection uses OAuth alone. */
   apiKey: string;
   /** OAuth token with youtube.readonly: live chat and your own broadcasts. */
   accessToken: string;
   channelTitle?: string;
   channelId?: string;
   validatedAt?: number;
+  /** Epoch ms when Google stops accepting the token, when known. */
+  expiresAt?: number;
+  /** How the credential arrived: the Google window, or a pasted key/token. */
+  authKind?: 'oauth' | 'manual';
 }
 
 export interface YouTubeVideo {

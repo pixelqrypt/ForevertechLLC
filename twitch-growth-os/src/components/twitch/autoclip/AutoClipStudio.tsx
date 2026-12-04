@@ -300,7 +300,7 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
           output.push({
             platform: 'youtube',
             ok: false,
-            message: 'Add a YouTube OAuth token with youtube.upload in Signals → YouTube.',
+            message: 'Connect YouTube in Signals → YouTube first — uploading needs your own sign-in.',
           });
         } else {
           try {
@@ -839,7 +839,7 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
                 <p className="text-xs text-muted-foreground">
                   {youtubeCredentials?.accessToken
                     ? `Using the token from Signals → YouTube${youtubeCredentials.channelTitle ? ` (${youtubeCredentials.channelTitle})` : ''}. It must include youtube.upload.`
-                    : 'No OAuth token yet — add one in Signals → YouTube.'}
+                    : 'YouTube is not connected yet — connect it in Signals → YouTube.'}
                 </p>
               </div>
 

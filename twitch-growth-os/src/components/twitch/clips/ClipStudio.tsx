@@ -158,7 +158,7 @@ export function ClipStudio({
 
   async function handleCreateClip(plan: ClipPlan) {
     if (!credentials?.userId) {
-      toast.error('Connect Twitch with a token before creating clips.');
+      toast.error('Connect Twitch before creating clips.');
       return;
     }
     setPublishing(plan.id);

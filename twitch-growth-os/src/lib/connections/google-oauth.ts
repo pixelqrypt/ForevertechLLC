@@ -1,0 +1,140 @@
+/**
+ * "Connect with Google" for every visitor, with no server.
+ *
+ * Google Identity Services' token model does the whole flow in the browser:
+ * the site needs one public value — its Google OAuth Client ID — and no secret.
+ * The token is short-lived (about an hour) and belongs to whoever signed in.
+ */
+
+const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+
+/** The site's public Google Client ID, or '' when it has not been set. */
+export const googleClientId = CLIENT_ID;
+
+/** True when sign-in can be offered. */
+export const googleSignInReady = CLIENT_ID.length > 0;
+
+/**
+ * `youtube.readonly` covers live chat and "my broadcast";
+ * `youtube.upload` covers posting a clip the visitor chose.
+ */
+const SCOPES = [
+  'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/youtube.upload',
+];
+
+const SCRIPT_ID = 'tgos-google-identity';
+const SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  scope?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GoogleTokenClient {
+  requestAccessToken: (overrides?: { prompt?: string }) => void;
+}
+
+interface GoogleOAuth2 {
+  initTokenClient: (config: {
+    client_id: string;
+    scope: string;
+    callback: (response: GoogleTokenResponse) => void;
+    error_callback?: (error: { type?: string; message?: string }) => void;
+  }) => GoogleTokenClient;
+}
+
+declare global {
+  interface Window {
+    google?: { accounts?: { oauth2?: GoogleOAuth2 } };
+  }
+}
+
+function loadGoogleIdentity(): Promise<GoogleOAuth2> {
+  const ready = window.google?.accounts?.oauth2;
+  if (ready) return Promise.resolve(ready);
+
+  return new Promise((resolve, reject) => {
+    const existing = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
+    const script = existing ?? document.createElement('script');
+
+    script.addEventListener(
+      'load',
+      () => {
+        const oauth2 = window.google?.accounts?.oauth2;
+        if (oauth2) resolve(oauth2);
+        else reject(new Error('Google sign-in loaded but was not available. A script blocker may be on.'));
+      },
+      { once: true },
+    );
+    script.addEventListener(
+      'error',
+      () => reject(new Error('Google sign-in could not load. Check the connection or any script blocker.')),
+      { once: true },
+    );
+
+    if (!existing) {
+      script.id = SCRIPT_ID;
+      script.src = SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+  });
+}
+
+export interface GoogleToken {
+  accessToken: string;
+  expiresAt: number;
+  scopes: string[];
+}
+
+function messageOf(error?: { type?: string; message?: string }): string {
+  if (error?.message) return error.message;
+  if (error?.type === 'popup_closed') return 'The Google window closed before sign-in finished.';
+  if (error?.type === 'popup_failed_to_open') return 'The sign-in window was blocked. Allow popups for this site.';
+  return 'Google sign-in was blocked.';
+}
+
+/** Opens Google's consent window and resolves with the visitor's token. */
+export async function connectGoogle(): Promise<GoogleToken> {
+  if (!googleSignInReady) {
+    throw new Error(
+      'This site has no Google Client ID yet. The site owner sets VITE_GOOGLE_CLIENT_ID and redeploys.',
+    );
+  }
+
+  const oauth2 = await loadGoogleIdentity();
+
+  return new Promise((resolve, reject) => {
+    const client = oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES.join(' '),
+      callback: (response) => {
+        if (!response.access_token) {
+          reject(
+            new Error(
+              response.error === 'access_denied'
+                ? 'Google sign-in was cancelled.'
+                : response.error_description || response.error || 'Google did not return a token.',
+            ),
+          );
+          return;
+        }
+        resolve({
+          accessToken: response.access_token,
+          expiresAt: Date.now() + (response.expires_in ?? 3600) * 1000,
+          scopes: (response.scope ?? '').split(' ').filter(Boolean),
+        });
+      },
+      error_callback: (error) => reject(new Error(messageOf(error))),
+    });
+
+    // Empty prompt: reuse a previous grant silently, and only show the consent
+    // screen the first time or when a new scope is needed.
+    client.requestAccessToken({ prompt: '' });
+  });
+}

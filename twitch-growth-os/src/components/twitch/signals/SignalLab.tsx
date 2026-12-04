@@ -138,7 +138,7 @@ export function SignalLab({
 
   async function handleFindLiveChat() {
     if (!youtubeCredentials?.accessToken) {
-      toast.error('Add a YouTube OAuth token in the YouTube connection panel first.');
+      toast.error('Connect YouTube first — finding your broadcast needs your own sign-in.');
       return;
     }
     setFindingLive(true);
@@ -163,7 +163,7 @@ export function SignalLab({
 
   function handleCaptureSource(source: VideoSource) {
     if (!youtubeCredentials) {
-      toast.error('Add YouTube credentials first.');
+      toast.error('Connect YouTube first.');
       return;
     }
     if (!source.liveChatId) {
@@ -310,8 +310,8 @@ export function SignalLab({
                   </div>
                 ) : (
                   <RealityNote>
-                    YouTube live chat needs an OAuth token with <code>youtube.readonly</code> — an API key cannot
-                    read chat. Add one in the YouTube connection panel, or import a chat log below.
+                    YouTube live chat needs your own YouTube sign-in (<code>youtube.readonly</code>) — an API
+                    key cannot read chat. Connect it in the YouTube panel, or import a chat log below.
                   </RealityNote>
                 )}
 

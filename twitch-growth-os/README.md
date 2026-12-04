@@ -128,39 +128,47 @@ npm run build    # tsc && vite build -> dist/
 npm test         # vitest
 ```
 
-No environment variables are required.
+Two optional variables turn on one-click sign-in; without them the app still runs, and each card
+shows what is missing instead of failing quietly.
 
-## Connecting Twitch
+## Connecting Twitch and YouTube
 
-Live chat capture works anonymously: type a channel login on **Signals** and press *Start
+Both connections are one click, and every visitor signs in as themselves. The site needs one
+public Client ID per provider — never a secret — so you never prepare credentials for a
+customer, and nothing is shared between accounts.
+
+| Variable                | Turns on                                    | Where it comes from                                                    |
+| ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `VITE_TWITCH_CLIENT_ID` | Signals → **Connect with Twitch**           | <https://dev.twitch.tv/console/apps> → your app → Client ID             |
+| `VITE_GOOGLE_CLIENT_ID` | Signals → **Connect with Google** (YouTube) | Google Cloud → Credentials → OAuth client (Web application) → Client ID |
+
+Set both in Vercel → Settings → Environment Variables and redeploy. They are compiled into the
+bundle, which is safe: a Client ID is public. No client secret is used anywhere.
+
+**Twitch.** Create an app in the Twitch developer console, add this site's root URL as an OAuth
+Redirect URL (`https://<your-domain>/`, plus `http://localhost:5173/` for local work), and copy
+its Client ID. Sign-in uses Twitch's implicit grant (`response_type=token`): the visitor
+approves `clips:edit`, `chat:read` and `channel:read:videos` in Twitch's own window, and the
+token comes back in the URL fragment, which this page reads and strips. Nothing is stored on a
+server.
+
+Live chat capture still works anonymously: type a channel login on **Signals** and press *Start
 capture*.
 
-Stream metadata, VODs and clip creation need a Twitch application:
+**YouTube.** In Google Cloud, enable **YouTube Data API v3**, configure the OAuth consent screen
+with `youtube.readonly` and `youtube.upload`, and create an OAuth client of type **Web
+application** with the site's origin under **Authorized JavaScript origins**. Sign-in uses Google
+Identity Services' token model: no secret, no redirect URI, and the token lasts about an hour —
+the card shows when it expires and offers Reconnect. Google shows an “unverified app” warning to
+accounts outside your test users until the consent screen passes verification. Google never
+allows live chat with an API key alone, so an API key is offered only as a metadata fallback
+under **Advanced**.
 
-1. Create an app at <https://dev.twitch.tv/console/apps> and copy its **Client ID**.
-2. Generate a **user access token** with `clips:edit` (and optionally `chat:read`).
-3. Paste Client ID, token and channel login into **Signals → Connect Twitch**.
-
-The token is used from your browser only. It is stored in `localStorage` and sent with each
-request to this site's own `/api/twitch` proxy, because Twitch does not send CORS headers on
-the Helix API. Use **Forget token** on shared machines.
-
-## Connecting YouTube
-
-Two different credentials, for two different jobs:
-
-| Credential     | Unlocks                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| **API key**    | Video metadata (title, duration, thumbnail, live status) on a link.   |
-| **OAuth token**| Live chat polling, “find my live broadcast”, and clip upload (`youtube.upload`). |
-
-1. Create a Google Cloud project, enable **YouTube Data API v3**, and create an API key.
-2. For live chat and uploads, create an OAuth client and obtain a token with
-   `youtube.readonly` and `youtube.upload`.
-3. Paste both into **Signals → YouTube** and press *Save and verify*.
-
-Google does not allow live chat with an API key alone, so the UI says so instead of failing
-silently. Quota is shared with your Cloud project.
+A token you already own still works: both cards keep a collapsed **Advanced** section for pasting
+one by hand. Tokens live in this browser's `localStorage` and are sent per request to this site's
+own `/api/twitch` and `/api/youtube` proxies, because Twitch does not send CORS headers and
+googleapis.com would otherwise see the key in a third-party URL. Use **Disconnect** on a shared
+machine.
 
 ## Adding video sources
 
@@ -251,8 +259,9 @@ passes through the site's own function.
 detected **Vite** preset. `vercel.json` pins the rest: `npm ci` → `npm run build`, output `dist`,
 the two functions under `api/` (1 GB, 30 s), the SPA fallback and cache headers.
 
-- No environment variables are needed. Both functions take the caller's own token per request and
-  store nothing, so there is no secret to configure and nothing to leak.
+- The only environment variables are the two public Client IDs above. Both functions take the
+  caller's own token per request and store nothing, so there is no secret to configure and
+  nothing to leak.
 - The SPA fallback excludes `/api/*`: `/((?!api/).*)` → `/index.html`, so a missing route still
   lands on the app while `/api/twitch` and `/api/youtube` reach their functions.
 - After the first deploy, check the two things that are easy to get wrong:

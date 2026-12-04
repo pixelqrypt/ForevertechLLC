@@ -1,14 +1,30 @@
 import { useState } from 'react';
-import { CheckCircle2, ExternalLink, KeyRound, Loader2, ShieldAlert, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  Twitch,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { HelixError, getUser, validateToken } from '@/lib/twitch/helix';
+import { getUser, validateToken } from '@/lib/twitch/helix';
+import { connectTwitch, twitchClientId, twitchSignInReady } from '@/lib/connections/twitch-oauth';
+import { describeExpiry } from '@/lib/connections/expiry';
 import type { TwitchCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote } from './shared';
+
+function errorText(caught: unknown, fallback: string): string {
+  if (caught instanceof Error && caught.message) return caught.message;
+  return fallback;
+}
 
 export function ConnectionCard({
   credentials,
@@ -17,11 +33,25 @@ export function ConnectionCard({
   credentials: TwitchCredentials | null;
   onSave: (credentials: TwitchCredentials | null) => void;
 }) {
-  const [clientId, setClientId] = useState(credentials?.clientId ?? '');
-  const [accessToken, setAccessToken] = useState(credentials?.accessToken ?? '');
-  const [login, setLogin] = useState(credentials?.login ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [clientId, setClientId] = useState(credentials?.clientId ?? twitchClientId);
+  const [accessToken, setAccessToken] = useState('');
+  const [login, setLogin] = useState(credentials?.login ?? '');
+
+  async function handleConnect() {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await connectTwitch();
+      onSave(next);
+      toast.success(`Connected as ${next.displayName ?? next.login}`);
+    } catch (caught) {
+      setError(errorText(caught, 'Could not finish the Twitch sign-in.'));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleVerify() {
     const cleanLogin = login.trim().replace(/^#/, '').toLowerCase();
@@ -33,39 +63,31 @@ export function ConnectionCard({
     setBusy(true);
     setError('');
     try {
-      const validation = await validateToken({
+      const draft: TwitchCredentials = {
         clientId: clientId.trim(),
         accessToken: accessToken.trim(),
         login: cleanLogin,
-      });
-      if (validation.clientId !== clientId.trim()) {
+        authKind: 'manual',
+      };
+      const validation = await validateToken(draft);
+      if (validation.clientId !== draft.clientId) {
         throw new Error('This token was issued for a different Client ID.');
       }
 
-      const user = await getUser(cleanLogin, {
-        clientId: clientId.trim(),
-        accessToken: accessToken.trim(),
-        login: cleanLogin,
-      });
-
+      const user = await getUser(cleanLogin, draft);
       onSave({
-        clientId: clientId.trim(),
-        accessToken: accessToken.trim(),
+        ...draft,
         login: user?.login ?? cleanLogin,
         userId: user?.id,
         displayName: user?.displayName ?? validation.login,
         scopes: validation.scopes,
         validatedAt: Date.now(),
+        expiresAt: Date.now() + validation.expiresInSeconds * 1000,
       });
       toast.success(`Connected as ${user?.displayName ?? validation.login}`);
+      setAccessToken('');
     } catch (caught) {
-      const message =
-        caught instanceof HelixError
-          ? caught.message
-          : caught instanceof Error
-            ? caught.message
-            : 'Could not validate the token.';
-      setError(message);
+      setError(errorText(caught, 'Could not validate the token.'));
     } finally {
       setBusy(false);
     }
@@ -73,8 +95,17 @@ export function ConnectionCard({
 
   if (credentials) {
     const scopes = credentials.scopes ?? [];
+    const expiry = describeExpiry(credentials.expiresAt);
+    const viaSignIn = credentials.authKind === 'oauth';
+
     return (
-      <Card className="border-emerald-600/30 bg-emerald-50/40">
+      <Card
+        className={
+          expiry?.expired
+            ? 'border-amber-500/40 bg-amber-50/40'
+            : 'border-emerald-600/30 bg-emerald-50/40'
+        }
+      >
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -84,12 +115,17 @@ export function ConnectionCard({
             </Badge>
           </CardTitle>
           <CardDescription>
-            {scopes.length > 0
-              ? `${scopes.length} scope${scopes.length === 1 ? '' : 's'}: ${scopes.join(', ')}`
-              : 'Token validated.'}
+            {viaSignIn ? 'Connected with Twitch sign-in.' : 'Connected with a pasted token.'}{' '}
+            {scopes.length > 0 ? `${scopes.length} scope${scopes.length === 1 ? '' : 's'}.` : ''}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {expiry ? (
+            <p className={`text-xs ${expiry.expired ? 'font-medium text-amber-800' : 'text-muted-foreground'}`}>
+              Token {expiry.text}.
+            </p>
+          ) : null}
+
           {scopes.includes('clips:edit') ? (
             <p className="text-xs text-emerald-700">
               <strong>clips:edit</strong> is granted, so “Create clip on Twitch” works while you are live.
@@ -97,30 +133,40 @@ export function ConnectionCard({
           ) : (
             <p className="flex items-start gap-2 text-xs text-amber-700">
               <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              No <strong>clips:edit</strong> scope, so the app can read stream data but cannot create clips. Add
-              the scope when you generate the token if you want one-click clipping.
+              No <strong>clips:edit</strong> scope, so the app can read stream data but cannot create clips.
+              Reconnect to grant it.
             </p>
           )}
+
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => onSave(null)}>
+            {twitchSignInReady ? (
+              <Button variant="outline" size="sm" onClick={handleConnect} disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                Reconnect
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => onSave(null)} disabled={busy}>
               <Trash2 className="h-4 w-4" />
-              Forget token
+              Disconnect
             </Button>
             <Button variant="ghost" size="sm" asChild>
-              <a
-                href="https://dev.twitch.tv/console/apps"
-                target="_blank"
-                rel="noreferrer noopener"
-              >
+              <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noreferrer noopener">
                 <ExternalLink className="h-4 w-4" />
                 Twitch app console
               </a>
             </Button>
           </div>
+
+          {error ? (
+            <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              {error}
+            </p>
+          ) : null}
+
           <RealityNote>
-            The token is stored only in this browser’s localStorage and sent per request to this site’s
-            <code className="mx-1">/api/twitch</code> proxy. Anyone with access to this browser profile can read
-            it — use “Forget token” on shared machines.
+            The token is stored only in this browser and sent per request to this site’s
+            <code className="mx-1">/api/twitch</code> proxy. Disconnect on a shared machine when you are
+            done.
           </RealityNote>
         </CardContent>
       </Card>
@@ -135,43 +181,32 @@ export function ConnectionCard({
           Connect Twitch
         </CardTitle>
         <CardDescription>
-          Optional. Live chat capture works without it; stream data, VODs and clip creation need a token.
+          Sign in with your own Twitch account. Every visitor connects their own channel — nothing is
+          shared, and nobody has to prepare a token for you.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid gap-3 md:grid-cols-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="client-id">Client ID</Label>
-            <Input
-              id="client-id"
-              value={clientId}
-              onChange={(event) => setClientId(event.target.value)}
-              placeholder="abc123…"
-              autoComplete="off"
-            />
+        {twitchSignInReady ? (
+          <div className="space-y-2">
+            <Button onClick={handleConnect} disabled={busy}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Twitch className="h-4 w-4" />}
+              Connect with Twitch
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Opens Twitch’s own window. It asks to create clips, read chat, and read your VODs — nothing
+              else.
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="channel-login">Channel login</Label>
-            <Input
-              id="channel-login"
-              value={login}
-              onChange={(event) => setLogin(event.target.value)}
-              placeholder="your_channel"
-              autoComplete="off"
-            />
+        ) : (
+          <div className="rounded-md border border-amber-500/40 bg-amber-50/60 px-3 py-2 text-xs text-amber-800">
+            <p className="font-medium">Twitch sign-in is not switched on for this site yet.</p>
+            <p className="mt-1">
+              The site owner adds the Twitch application’s public Client ID as{' '}
+              <code>VITE_TWITCH_CLIENT_ID</code> in the hosting settings, then redeploys. A Client ID is
+              not a secret, so it is safe to keep in the build.
+            </p>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="access-token">User access token</Label>
-            <Input
-              id="access-token"
-              type="password"
-              value={accessToken}
-              onChange={(event) => setAccessToken(event.target.value)}
-              placeholder="oauth token"
-              autoComplete="off"
-            />
-          </div>
-        </div>
+        )}
 
         {error ? (
           <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -179,25 +214,60 @@ export function ConnectionCard({
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={handleVerify} disabled={busy}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-            Save and verify
-          </Button>
-          <Button variant="ghost" size="sm" asChild>
-            <a href="https://twitchtokengenerator.com/" target="_blank" rel="noreferrer noopener">
-              <ExternalLink className="h-4 w-4" />
-              Get a token
-            </a>
-          </Button>
-        </div>
-
-        <RealityNote>
-          The token never goes into this site’s code or build. Requests are proxied same-origin because Twitch
-          does not allow browser calls to the Helix API. Scopes used: <code>clips:edit</code> for clip creation
-          and <code>chat:read</code> for authenticated chat. Live chat capture below works anonymously without
-          any token.
-        </RealityNote>
+        <details className="rounded-md border px-3 py-2">
+          <summary className="cursor-pointer text-xs font-medium">Advanced: paste a token instead</summary>
+          <div className="mt-3 space-y-3">
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="client-id">Client ID</Label>
+                <Input
+                  id="client-id"
+                  value={clientId}
+                  onChange={(event) => setClientId(event.target.value)}
+                  placeholder="abc123…"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="channel-login">Channel login</Label>
+                <Input
+                  id="channel-login"
+                  value={login}
+                  onChange={(event) => setLogin(event.target.value)}
+                  placeholder="your_channel"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="access-token">User access token</Label>
+                <Input
+                  id="access-token"
+                  type="password"
+                  value={accessToken}
+                  onChange={(event) => setAccessToken(event.target.value)}
+                  placeholder="oauth token"
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleVerify} disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                Save and verify
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <a href="https://twitchtokengenerator.com/" target="_blank" rel="noreferrer noopener">
+                  <ExternalLink className="h-4 w-4" />
+                  Get a token
+                </a>
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Only needed when the site has no Client ID, or when you already have a token with extra
+              scopes. Live chat capture works anonymously without any token.
+            </p>
+          </div>
+        </details>
       </CardContent>
     </Card>
   );
