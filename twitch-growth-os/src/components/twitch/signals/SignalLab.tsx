@@ -40,7 +40,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState } from '@/components/ui/empty-state';
 import type { SignalEngine } from '@/hooks/use-signal-engine';
 import { compressBuckets, formatOffset } from '@/lib/signals/analyze';
@@ -48,16 +47,12 @@ import { timestampUrl } from '@/lib/sources/url';
 import type { TwitchCredentials, TwitchVideo, VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { findLiveBroadcast, YouTubeError } from '@/lib/youtube/api';
 import { toast } from 'sonner';
-import { ConnectionCard } from '../shared/ConnectionCard';
-import { YouTubeConnection } from '../shared/YouTubeConnection';
 import { Panel, RealityNote, SectionHeading, Stat } from '../shared/shared';
 
 interface SignalLabProps {
   engine: SignalEngine;
   credentials: TwitchCredentials | null;
-  onSaveCredentials: (credentials: TwitchCredentials | null) => void;
   youtubeCredentials: YouTubeCredentials | null;
-  onSaveYouTubeCredentials: (credentials: YouTubeCredentials | null) => void;
   youtubeSources: VideoSource[];
   activeSource: VideoSource | null;
   pinned: string[];
@@ -78,9 +73,7 @@ function statusTone(status: SignalEngine['status']): 'default' | 'secondary' | '
 export function SignalLab({
   engine,
   credentials,
-  onSaveCredentials,
   youtubeCredentials,
-  onSaveYouTubeCredentials,
   youtubeSources,
   activeSource,
   pinned,
@@ -311,7 +304,7 @@ export function SignalLab({
                 ) : (
                   <RealityNote>
                     YouTube live chat needs your own YouTube sign-in (<code>youtube.readonly</code>) — an API
-                    key cannot read chat. Connect it in the YouTube panel, or import a chat log below.
+                    key cannot read chat. Connect YouTube at the top of the page, or import a chat log below.
                   </RealityNote>
                 )}
 
@@ -433,19 +426,6 @@ export function SignalLab({
         </Card>
 
         <div className="space-y-4">
-          <Tabs defaultValue="twitch">
-            <TabsList className="mb-2 grid w-full grid-cols-2">
-              <TabsTrigger value="twitch">Twitch</TabsTrigger>
-              <TabsTrigger value="youtube">YouTube</TabsTrigger>
-            </TabsList>
-            <TabsContent value="twitch">
-              <ConnectionCard credentials={credentials} onSave={onSaveCredentials} />
-            </TabsContent>
-            <TabsContent value="youtube">
-              <YouTubeConnection credentials={youtubeCredentials} onSave={onSaveYouTubeCredentials} />
-            </TabsContent>
-          </Tabs>
-
           <Panel
             title="VOD reference"
             description="Used to jump straight to a detected moment when trimming."
@@ -461,7 +441,7 @@ export function SignalLab({
             }
           >
             {!credentials?.userId ? (
-              <RealityNote>Connect Twitch above to list your recent broadcasts.</RealityNote>
+              <RealityNote>Connect Twitch at the top of the page to list your recent broadcasts.</RealityNote>
             ) : videos.length === 0 ? (
               <RealityNote>No broadcasts loaded yet.</RealityNote>
             ) : (

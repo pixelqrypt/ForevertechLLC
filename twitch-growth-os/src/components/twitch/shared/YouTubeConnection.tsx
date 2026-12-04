@@ -177,19 +177,18 @@ export function YouTubeConnection({
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <Youtube className="h-4 w-4" />
-          Connect YouTube
+          YouTube
         </CardTitle>
         <CardDescription>
-          Sign in with your own Google account to read your channel, its live chat, and upload clips you
-          choose. Every visitor connects their own.
+          Sign in to read your channel’s live chat and upload clips you choose.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {googleSignInReady ? (
           <div className="space-y-2">
-            <Button onClick={handleConnect} disabled={busy}>
+            <Button className="w-full" onClick={handleConnect} disabled={busy}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Youtube className="h-4 w-4" />}
-              Connect with Google
+              Connect YouTube
             </Button>
             <p className="text-xs text-muted-foreground">
               Opens Google’s own window. It asks for <code>youtube.readonly</code> and{' '}
@@ -202,10 +201,11 @@ export function YouTubeConnection({
           </div>
         ) : (
           <div className="rounded-md border border-amber-500/40 bg-amber-50/60 px-3 py-2 text-xs text-amber-800">
-            <p className="font-medium">Google sign-in is not switched on for this site yet.</p>
+            <p className="font-medium">YouTube sign-in is not switched on yet.</p>
             <p className="mt-1">
-              The site owner adds the Google OAuth Client ID as <code>VITE_GOOGLE_CLIENT_ID</code> in the
-              hosting settings, then redeploys. A Client ID is not a secret.
+              It needs one public value — a Google OAuth Client ID — as{' '}
+              <code>VITE_GOOGLE_CLIENT_ID</code>. Until then Twitch chat capture and everything in this
+              browser still work.
             </p>
           </div>
         )}

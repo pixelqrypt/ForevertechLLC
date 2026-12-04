@@ -2,8 +2,8 @@ import { useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
-  KeyRound,
   Loader2,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Trash2,
@@ -38,6 +38,7 @@ export function ConnectionCard({
   const [clientId, setClientId] = useState(credentials?.clientId ?? twitchClientId);
   const [accessToken, setAccessToken] = useState('');
   const [login, setLogin] = useState(credentials?.login ?? '');
+  const [channelName, setChannelName] = useState(credentials?.login ?? '');
 
   async function handleConnect() {
     setBusy(true);
@@ -51,6 +52,28 @@ export function ConnectionCard({
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * Twitch chat is public, so a channel login is a complete connection for
+   * capture. No token, no Client ID and no sign-in window are involved; VODs and
+   * clip creation still need the sign-in below.
+   */
+  function handleConnectChannel() {
+    const clean = channelName.trim().replace(/^#/, '').toLowerCase();
+    if (!clean) {
+      setError('Type your Twitch channel name first.');
+      return;
+    }
+    setError('');
+    onSave({
+      clientId: twitchClientId,
+      accessToken: '',
+      login: clean,
+      displayName: clean,
+      authKind: 'channel',
+    });
+    toast.success(`Connected to #${clean}. Chat capture is ready.`);
   }
 
   async function handleVerify() {
@@ -97,6 +120,7 @@ export function ConnectionCard({
     const scopes = credentials.scopes ?? [];
     const expiry = describeExpiry(credentials.expiresAt);
     const viaSignIn = credentials.authKind === 'oauth';
+    const viaChannel = credentials.authKind === 'channel';
 
     return (
       <Card
@@ -115,8 +139,14 @@ export function ConnectionCard({
             </Badge>
           </CardTitle>
           <CardDescription>
-            {viaSignIn ? 'Connected with Twitch sign-in.' : 'Connected with a pasted token.'}{' '}
-            {scopes.length > 0 ? `${scopes.length} scope${scopes.length === 1 ? '' : 's'}.` : ''}
+            {viaChannel
+              ? 'Chat only — no login used.'
+              : viaSignIn
+                ? 'Connected with Twitch sign-in.'
+                : 'Connected with a pasted token.'}{' '}
+            {!viaChannel && scopes.length > 0
+              ? `${scopes.length} scope${scopes.length === 1 ? '' : 's'}.`
+              : ''}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -126,7 +156,11 @@ export function ConnectionCard({
             </p>
           ) : null}
 
-          {scopes.includes('clips:edit') ? (
+          {viaChannel ? (
+            <p className="text-xs text-muted-foreground">
+              Live chat works without a login. VOD listing and “Create clip on Twitch” need the sign-in.
+            </p>
+          ) : scopes.includes('clips:edit') ? (
             <p className="text-xs text-emerald-700">
               <strong>clips:edit</strong> is granted, so “Create clip on Twitch” works while you are live.
             </p>
@@ -142,7 +176,7 @@ export function ConnectionCard({
             {twitchSignInReady ? (
               <Button variant="outline" size="sm" onClick={handleConnect} disabled={busy}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                Reconnect
+                {viaChannel ? 'Sign in with Twitch' : 'Reconnect'}
               </Button>
             ) : null}
             <Button variant="outline" size="sm" onClick={() => onSave(null)} disabled={busy}>
@@ -164,9 +198,7 @@ export function ConnectionCard({
           ) : null}
 
           <RealityNote>
-            The token is stored only in this browser and sent per request to this site’s
-            <code className="mx-1">/api/twitch</code> proxy. Disconnect on a shared machine when you are
-            done.
+            The connection is stored only in this browser. Disconnect on a shared machine when you are done.
           </RealityNote>
         </CardContent>
       </Card>
@@ -177,36 +209,58 @@ export function ConnectionCard({
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <KeyRound className="h-4 w-4" />
-          Connect Twitch
+          <Twitch className="h-4 w-4" />
+          Twitch
         </CardTitle>
         <CardDescription>
-          Sign in with your own Twitch account. Every visitor connects their own channel — nothing is
-          shared, and nobody has to prepare a token for you.
+          Start with your channel name — Twitch chat is public, so no login is needed.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {twitchSignInReady ? (
           <div className="space-y-2">
-            <Button onClick={handleConnect} disabled={busy}>
+            <Button className="w-full" onClick={handleConnect} disabled={busy}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Twitch className="h-4 w-4" />}
-              Connect with Twitch
+              Sign in with Twitch
             </Button>
             <p className="text-xs text-muted-foreground">
-              Opens Twitch’s own window. It asks to create clips, read chat, and read your VODs — nothing
-              else.
+              Adds VOD listing and “Create clip on Twitch”. Twitch asks to read chat, read your videos and
+              create clips — nothing else.
             </p>
           </div>
-        ) : (
-          <div className="rounded-md border border-amber-500/40 bg-amber-50/60 px-3 py-2 text-xs text-amber-800">
-            <p className="font-medium">Twitch sign-in is not switched on for this site yet.</p>
-            <p className="mt-1">
-              The site owner adds the Twitch application’s public Client ID as{' '}
-              <code>VITE_TWITCH_CLIENT_ID</code> in the hosting settings, then redeploys. A Client ID is
-              not a secret, so it is safe to keep in the build.
-            </p>
+        ) : null}
+
+        <div className={twitchSignInReady ? 'space-y-2 border-t pt-4' : 'space-y-2'}>
+          <Label htmlFor="connect-channel" className="text-xs">
+            {twitchSignInReady ? 'Or just read a channel’s chat' : 'Your Twitch channel'}
+          </Label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              id="connect-channel"
+              value={channelName}
+              onChange={(event) => setChannelName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') handleConnectChannel();
+              }}
+              placeholder="your_channel"
+              autoComplete="off"
+            />
+            <Button
+              variant={twitchSignInReady ? 'outline' : 'default'}
+              onClick={handleConnectChannel}
+              disabled={busy}
+            >
+              <Radio className="h-4 w-4" />
+              Connect
+            </Button>
           </div>
-        )}
+          <p className="text-xs text-muted-foreground">
+            Works immediately, with no account or token.
+            {twitchSignInReady
+              ? ''
+              : ' Sign-in — for VODs and creating clips — switches on once the site owner adds the Twitch Client ID.'}
+          </p>
+        </div>
 
         {error ? (
           <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -263,8 +317,7 @@ export function ConnectionCard({
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Only needed when the site has no Client ID, or when you already have a token with extra
-              scopes. Live chat capture works anonymously without any token.
+              Only needed for a token with extra scopes. Live chat capture works from the channel name alone.
             </p>
           </div>
         </details>

@@ -146,10 +146,10 @@ Both connections are one click, and every visitor signs in as themselves. The si
 public Client ID per provider — never a secret — so you never prepare credentials for a
 customer, and nothing is shared between accounts.
 
-| Variable                | Turns on                                    | Where it comes from                                                    |
-| ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
-| `VITE_TWITCH_CLIENT_ID` | Signals → **Connect with Twitch**           | <https://dev.twitch.tv/console/apps> → your app → Client ID             |
-| `VITE_GOOGLE_CLIENT_ID` | Signals → **Connect with Google** (YouTube) | Google Cloud → Credentials → OAuth client (Web application) → Client ID |
+| Variable                | Turns on                                     | Where it comes from                                                    |
+| ----------------------- | -------------------------------------------- | ---------------------------------------------------------------------- |
+| `VITE_TWITCH_CLIENT_ID` | Top of page → **Sign in with Twitch**         | <https://dev.twitch.tv/console/apps> → your app → Client ID             |
+| `VITE_GOOGLE_CLIENT_ID` | Top of page → **Connect YouTube** (Google)    | Google Cloud → Credentials → OAuth client (Web application) → Client ID |
 
 Set both in Vercel → Settings → Environment Variables and redeploy. They are compiled into the
 bundle, which is safe: a Client ID is public. No client secret is used anywhere.
@@ -161,8 +161,10 @@ approves `clips:edit`, `chat:read` and `channel:read:videos` in Twitch's own win
 token comes back in the URL fragment, which this page reads and strips. Nothing is stored on a
 server.
 
-Live chat capture still works anonymously: type a channel login on **Signals** and press *Start
-capture*.
+Live chat capture still works anonymously, with no Client ID and no sign-in: in the **Connect your
+channels** card at the top of the page, type a channel login and press **Connect**, then start
+capture on **Signals**. That channel-only connection reads chat; VOD listing and clip creation
+need the Twitch sign-in above.
 
 **YouTube.** In Google Cloud, enable **YouTube Data API v3**, configure the OAuth consent screen
 with `youtube.readonly` and `youtube.upload`, and create an OAuth client of type **Web

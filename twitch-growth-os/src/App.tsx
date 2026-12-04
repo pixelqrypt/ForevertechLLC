@@ -10,6 +10,7 @@ import { FunnelConsole } from '@/components/twitch/funnel/FunnelConsole';
 import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
+import { ConnectBar } from '@/components/twitch/shared/ConnectBar';
 import {
   SourceLibrary,
   type SeekRequest,
@@ -233,6 +234,13 @@ function App() {
           </div>
         </header>
 
+        <ConnectBar
+          twitch={growth.credentials}
+          onSaveTwitch={growth.saveCredentials}
+          youtube={youtubeCredentials}
+          onSaveYouTube={setYouTubeCredentials}
+        />
+
         <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-9">
             <TabsTrigger value="live">Live</TabsTrigger>
@@ -274,9 +282,7 @@ function App() {
             <SignalLab
               engine={engine}
               credentials={growth.credentials}
-              onSaveCredentials={growth.saveCredentials}
               youtubeCredentials={youtubeCredentials}
-              onSaveYouTubeCredentials={setYouTubeCredentials}
               youtubeSources={liveChatSources}
               activeSource={activeSource}
               pinned={pinned}

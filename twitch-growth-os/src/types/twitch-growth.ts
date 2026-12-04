@@ -24,8 +24,11 @@ export interface TwitchCredentials {
   validatedAt?: number;
   /** Epoch ms when Twitch stops accepting the token, when known. */
   expiresAt?: number;
-  /** How the credential arrived: the sign-in window, or a pasted token. */
-  authKind?: 'oauth' | 'manual';
+  /**
+   * How the credential arrived: the sign-in window, a pasted token, or just a
+   * channel name (public chat needs no token).
+   */
+  authKind?: 'oauth' | 'manual' | 'channel';
 }
 
 export interface TwitchUser {
