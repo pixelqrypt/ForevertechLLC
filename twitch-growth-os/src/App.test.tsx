@@ -7,9 +7,9 @@ describe('App', () => {
     window.localStorage.clear();
   });
 
-  it('renders the Twitch Growth OS heading', () => {
+  it('renders the PixelClip heading', () => {
     render(<App />);
-    expect(screen.getByRole('heading', { name: 'Twitch Growth OS' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'PixelClip' })).toBeDefined();
   });
 
   it('exposes every surface from the design', () => {

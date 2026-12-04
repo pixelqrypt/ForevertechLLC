@@ -1,4 +1,4 @@
-# Twitch Growth OS
+# PixelClip
 
 Chat-driven clip intelligence, in-browser auto-clipping and stream operations for Twitch and
 YouTube. Live chat becomes a signal timeline, the biggest spikes become clip candidates, a QUBO

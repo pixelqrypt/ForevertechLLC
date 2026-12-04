@@ -30,7 +30,7 @@ export function toQasm3(problem: QuboProblem, options: QasmOptions = {}): string
     'OPENQASM 3.0;',
     'include "stdgates.inc";',
     '',
-    '// Twitch Growth OS — clip selection QAOA',
+    '// PixelClip — clip selection QAOA',
     `// variables: ${n}, max clips: ${problem.maxClips}, layers: ${layers}`,
     `// labels: ${problem.labels.join(', ') || '(none)'}`,
     '// QUBO offset (add to the measured energy): ' + problem.offset.toFixed(6),

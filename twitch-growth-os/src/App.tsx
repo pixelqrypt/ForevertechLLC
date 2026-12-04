@@ -178,10 +178,10 @@ function App() {
         <header className="flex flex-col justify-between gap-4 border-b pb-5 md:flex-row md:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Twitch className="h-5 w-5" />
+              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full ring-1 ring-border">
+                <img src="/logo.webp" alt="PixelClip" className="h-9 w-9 object-contain" />
               </span>
-              <h1 className="text-3xl font-black tracking-tight">Twitch Growth OS</h1>
+              <h1 className="text-3xl font-black tracking-tight">PixelClip</h1>
               <Badge variant="outline" className="gap-1.5">
                 <Atom className="h-3 w-3" />
                 QAOA clip selection
@@ -361,7 +361,7 @@ function App() {
               target="_blank"
               rel="noreferrer noopener"
             >
-              Twitch Growth OS spec
+              PixelClip design spec
             </a>
           </p>
         </footer>

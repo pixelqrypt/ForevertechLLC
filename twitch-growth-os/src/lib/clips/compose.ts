@@ -149,7 +149,7 @@ export function plansToMarkdown(
     lines.push('');
   }
 
-  lines.push('Created with Twitch Growth OS. Captions are generated from the chat data shown above.');
+  lines.push('Created with PixelClip. Captions are generated from the chat data shown above.');
   return lines.join('\n');
 }
 

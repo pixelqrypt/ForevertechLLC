@@ -1,5 +1,5 @@
 /**
- * Domain types for Twitch Growth OS.
+ * Domain types for PixelClip.
  *
  * These mirror the design doc at
  * docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md and the
