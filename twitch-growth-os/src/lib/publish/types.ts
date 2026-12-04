@@ -17,6 +17,8 @@ export interface PlatformInfo {
   /** What the user has to have before this can work at all. */
   requirement: string;
   note: string;
+  /** Where a visitor goes to sign in or connect the account; '' for relays. */
+  connectUrl: string;
 }
 
 export type Privacy = 'public' | 'unlisted' | 'private';

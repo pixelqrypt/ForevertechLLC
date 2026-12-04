@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  ExternalLink,
   Film,
   Loader2,
   Palette,
@@ -23,6 +24,8 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useLocalStorage } from '@/lib/storage';
+import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
+import { fetchMyChannel } from '@/lib/youtube/api';
 import { loadSourceBlob } from '@/lib/sources/blob';
 import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url';
 import { detectFromAudio } from '@/lib/autoclip/detect';
@@ -57,6 +60,7 @@ interface AutoClipStudioProps {
   sources: VideoSource[];
   activeSourceId: string | null;
   youtubeCredentials: YouTubeCredentials | null;
+  onSaveYouTubeCredentials: (credentials: YouTubeCredentials | null) => void;
 }
 
 interface RenderState {
@@ -77,7 +81,12 @@ function downloadBlob(name: string, blob: Blob): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: AutoClipStudioProps) {
+export function AutoClipStudio({
+  sources,
+  activeSourceId,
+  youtubeCredentials,
+  onSaveYouTubeCredentials,
+}: AutoClipStudioProps) {
   const clippable = useMemo(() => sources.filter((source) => CLIPPABLE.has(source.kind)), [sources]);
   const skipped = sources.length - clippable.length;
 
@@ -124,6 +133,8 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
   const [postingId, setPostingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [results, setResults] = useState<Record<string, PublishResult[]>>({});
+  const [connectingYouTube, setConnectingYouTube] = useState(false);
+  const [connectError, setConnectError] = useState('');
 
   useEffect(() => {
     // Another tab (or this app's own preview frame) writing to the same
@@ -273,10 +284,42 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
     }
   }
 
-  function togglePlatform(platform: PublishPlatform, checked: boolean) {
+  function togglePlatform(platform: PublishPlatform) {
     setPlatforms((previous) =>
-      checked ? [...new Set([...previous, platform])] : previous.filter((item) => item !== platform),
+      previous.includes(platform)
+        ? previous.filter((item) => item !== platform)
+        : [...previous, platform],
     );
+  }
+
+  async function connectYouTube() {
+    setConnectingYouTube(true);
+    setConnectError('');
+    try {
+      const token = await connectGoogle();
+      const draft: YouTubeCredentials = {
+        apiKey: '',
+        accessToken: token.accessToken,
+        authKind: 'oauth',
+        expiresAt: token.expiresAt,
+      };
+      const channel = await fetchMyChannel(draft).catch(() => null);
+      onSaveYouTubeCredentials({
+        ...draft,
+        channelTitle: channel?.title,
+        channelId: channel?.id,
+        validatedAt: Date.now(),
+      });
+      toast.success(channel ? `Connected to ${channel.title}` : 'YouTube connected.');
+    } catch (error) {
+      setConnectError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not finish the Google sign-in.',
+      );
+    } finally {
+      setConnectingYouTube(false);
+    }
   }
 
   async function publish(job: AutoClipJob) {
@@ -793,11 +836,124 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Send className="h-4 w-4" />
-                Publishing
+                5 · Publishing
               </CardTitle>
-              <CardDescription>Where the Post button sends each rendered clip.</CardDescription>
+              <CardDescription>
+                Connect the accounts you post from, then press Post on a rendered clip.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label>Connect your accounts</Label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PLATFORMS.filter(
+                    (platform) => platform.connectUrl && platform.id !== 'youtube',
+                  ).map((platform) => (
+                    <Button
+                      key={platform.id}
+                      variant="outline"
+                      size="sm"
+                      className="justify-start"
+                      asChild
+                    >
+                      <a href={platform.connectUrl} target="_blank" rel="noreferrer noopener">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {platform.label}
+                      </a>
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Each button opens that site in a new tab so you can sign in or connect the account.
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-md border p-2.5">
+                <p className="flex items-center gap-1.5 text-xs font-medium">
+                  <Youtube className="h-3.5 w-3.5" />
+                  YouTube
+                </p>
+                {youtubeCredentials?.accessToken ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      Connected
+                      {youtubeCredentials.channelTitle ? ` as ${youtubeCredentials.channelTitle}` : ''}. The
+                      sign-in must include youtube.upload.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {googleSignInReady ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void connectYouTube()}
+                          disabled={connectingYouTube}
+                        >
+                          {connectingYouTube ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          Reconnect
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onSaveYouTubeCredentials(null)}
+                        disabled={connectingYouTube}
+                      >
+                        Disconnect
+                      </Button>
+                    </div>
+                  </>
+                ) : googleSignInReady ? (
+                  <>
+                    <Button size="sm" onClick={() => void connectYouTube()} disabled={connectingYouTube}>
+                      {connectingYouTube ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Youtube className="h-3.5 w-3.5" />
+                      )}
+                      Connect with Google
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Opens Google’s own window and asks only for youtube.readonly and youtube.upload.
+                    </p>
+                  </>
+                ) : (
+                  <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+                    Google sign-in is not switched on for this site yet — the owner adds
+                    VITE_GOOGLE_CLIENT_ID and redeploys. The YouTube button above opens YouTube meanwhile.
+                  </p>
+                )}
+                {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
+              </div>
+
+              <div className="space-y-2">
+                <Label>Post to</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PLATFORMS.map((platform) => {
+                    const selected = platforms.includes(platform.id);
+                    return (
+                      <Button
+                        key={platform.id}
+                        type="button"
+                        size="sm"
+                        variant={selected ? 'default' : 'outline'}
+                        aria-pressed={selected}
+                        title={platform.requirement}
+                        onClick={() => togglePlatform(platform.id)}
+                      >
+                        {platform.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Filled buttons are where Post sends. YouTube uploads from this tab; the rest need your relay.
+                </p>
+              </div>
+
               <div className="space-y-1.5">
                 <Label>Privacy</Label>
                 <Select value={privacy} onValueChange={(value) => setPrivacy(value as Privacy)}>
@@ -812,56 +968,28 @@ export function AutoClipStudio({ sources, activeSourceId, youtubeCredentials }: 
                 </Select>
               </div>
 
-              <div className="space-y-2">
-                {PLATFORMS.map((platform) => (
-                  <label key={platform.id} className="flex items-start gap-2 text-sm">
-                    <Checkbox
-                      className="mt-0.5"
-                      checked={platforms.includes(platform.id)}
-                      onCheckedChange={(checked) => togglePlatform(platform.id, checked === true)}
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">{platform.label}</span>{' '}
-                      <span className="text-xs text-muted-foreground">
-                        ({platform.transport === 'browser' ? 'direct' : 'relay'})
-                      </span>
-                      <span className="block text-xs text-muted-foreground">{platform.requirement}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-
-              <div className="space-y-1.5 rounded-md border p-2.5">
-                <p className="flex items-center gap-1.5 text-xs font-medium">
-                  <Youtube className="h-3.5 w-3.5" />
-                  YouTube
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {youtubeCredentials?.accessToken
-                    ? `Using the token from Signals → YouTube${youtubeCredentials.channelTitle ? ` (${youtubeCredentials.channelTitle})` : ''}. It must include youtube.upload.`
-                    : 'YouTube is not connected yet — connect it in Signals → YouTube.'}
-                </p>
-              </div>
-
-              <div className="space-y-1.5 rounded-md border p-2.5">
-                <p className="text-xs font-medium">Relay (TikTok, Instagram, X, Facebook, LinkedIn)</p>
-                <Input
-                  value={relayEndpoint}
-                  onChange={(event) => setRelayEndpoint(event.target.value)}
-                  placeholder="https://your-relay.example.com/publish"
-                />
-                <Input
-                  type="password"
-                  value={relayToken}
-                  onChange={(event) => setRelayToken(event.target.value)}
-                  placeholder="Bearer token (optional)"
-                  autoComplete="off"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Those networks refuse cross-origin uploads, so the clip goes to your relay, which posts with
-                  your own app credentials. The request contract is in the README.
-                </p>
-              </div>
+              <details className="rounded-md border px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium">Advanced: your own relay</summary>
+                <div className="mt-3 space-y-2">
+                  <Input
+                    value={relayEndpoint}
+                    onChange={(event) => setRelayEndpoint(event.target.value)}
+                    placeholder="https://your-relay.example.com/publish"
+                  />
+                  <Input
+                    type="password"
+                    value={relayToken}
+                    onChange={(event) => setRelayToken(event.target.value)}
+                    placeholder="Bearer token (optional)"
+                    autoComplete="off"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    TikTok, Instagram, X, Facebook and LinkedIn refuse cross-origin uploads, so the clip goes to
+                    your relay, which posts with your own app credentials. The request contract is in the
+                    README.
+                  </p>
+                </div>
+              </details>
 
               <RealityNote>
                 Rendering happens on this device; nothing is uploaded until you press Post. Detection is a

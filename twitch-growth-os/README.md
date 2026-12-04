@@ -68,6 +68,11 @@ captions and posting then apply to it normally.
 | Facebook | Relay | Page + Graph token with publish rights. |
 | LinkedIn | Relay | App with `w_member_social`. |
 
+AutoClip's Publishing panel is a row of **connect buttons**: each one opens that network's own
+site in a new tab to sign in, YouTube also has a **Connect with Google** button that runs the
+real sign-in, and the **Post to** buttons choose where Post sends. There is no checkbox list to
+fill in.
+
 TikTok, Meta, X and LinkedIn refuse cross-origin uploads, so the clip is POSTed to a relay you
 run (or a posting service you already pay for), which calls those APIs with your own app
 credentials. The app never ships platform secrets and never pretends a relay is configured.

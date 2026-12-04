@@ -319,6 +319,7 @@ function App() {
               sources={sources}
               activeSourceId={activeSourceId}
               youtubeCredentials={youtubeCredentials}
+              onSaveYouTubeCredentials={setYouTubeCredentials}
             />
           </TabsContent>
 
