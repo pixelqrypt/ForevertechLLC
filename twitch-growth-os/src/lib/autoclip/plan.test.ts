@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { buildJobs, buildMetadata, clipFileName, timestampLabel, titleFromCaption } from './plan';
+import type { AutoClipCandidate, Cue } from './types';
+
+const candidate: AutoClipCandidate = {
+  id: 'auto-1000-41000',
+  startMs: 60_000,
+  endMs: 90_000,
+  score: 100,
+  reason: 'Sustained loudness (0.91 of peak) · 30s',
+};
+
+const cues: Cue[] = [
+  { startMs: 55_000, endMs: 62_000, text: 'we are so back' },
+  { startMs: 62_000, endMs: 70_000, text: 'chat this is insane' },
+];
+
+describe('timestampLabel', () => {
+  it('formats minutes and hours', () => {
+    expect(timestampLabel(0)).toBe('0:00');
+    expect(timestampLabel(62_000)).toBe('1:02');
+    expect(timestampLabel(3_723_000)).toBe('1:02:03');
+  });
+});
+
+describe('buildJobs', () => {
+  it('takes the caption from transcript cues inside the window', () => {
+    const [job] = buildJobs([candidate], cues);
+    expect(job.caption).toContain('we are so back');
+    expect(job.caption).toContain('chat this is insane');
+    expect(job.title).toBe('we are so back chat this is insane');
+  });
+
+  it('never invents a caption when there is no transcript', () => {
+    const [job] = buildJobs([candidate], []);
+    expect(job.caption).toBe('');
+    expect(job.title).toBe('Clip at 1:00');
+    expect(job.score).toBe(100);
+    expect(job.reason).toContain('loudness');
+  });
+
+  it('truncates long titles on a word boundary', () => {
+    const long = 'word '.repeat(40).trim();
+    const title = titleFromCaption(long, 0, 30);
+    expect(title.length).toBeLessThanOrEqual(31);
+    expect(title.endsWith('…')).toBe(true);
+  });
+});
+
+describe('buildMetadata', () => {
+  it('credits the source and carries tags', () => {
+    const [job] = buildJobs([candidate], cues);
+    const meta = buildMetadata(job, { sourceTitle: 'Stream 42', channel: '#mychannel', tags: ['twitch'] });
+    expect(meta.description).toContain('Clip from Stream 42 at 1:00.');
+    expect(meta.tags).toEqual(expect.arrayContaining(['twitch', 'shorts', 'clips', 'mychannel']));
+    expect(meta.privacy).toBe('public');
+    expect(meta.categoryId).toBe('20');
+  });
+});
+
+describe('clipFileName', () => {
+  it('is stable and readable', () => {
+    expect(clipFileName(candidate, 0)).toBe('clip-01-1m0s.mp4');
+    expect(clipFileName({ ...candidate, startMs: 3_723_000 }, 11)).toBe('clip-12-62m3s.mp4');
+  });
+});

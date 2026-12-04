@@ -1,0 +1,215 @@
+/**
+ * ffmpeg.wasm wrapper: one lazy instance, real cut/reframe/caption renders.
+ *
+ * The core is the single-threaded @ffmpeg/core build, which needs no
+ * SharedArrayBuffer and therefore no COOP/COEP headers. It is loaded from a CDN
+ * on first render (~32 MB); nothing is bundled into the app.
+ */
+import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { toBlobURL } from '@ffmpeg/util';
+import { ASPECTS, type AspectChoice, type Cue } from './types';
+
+// The loader and its worker are bundled (a cross-origin worker cannot be built);
+// only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
+// required: ffmpeg's worker is a module worker, so it `import()`s the core
+// instead of importScripts(), and a UMD bundle cannot be imported.
+const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+const FONT_URL = 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf';
+const FONT_FILE = 'DejaVuSans-Bold.ttf';
+
+export interface FFmpegLike {
+  load(config: { coreURL: string; wasmURL: string }): Promise<boolean>;
+  writeFile(path: string, data: Uint8Array): Promise<boolean>;
+  readFile(path: string): Promise<Uint8Array | string>;
+  deleteFile(path: string): Promise<boolean>;
+  exec(args: string[]): Promise<number>;
+  on(event: 'progress', callback: (event: { progress: number }) => void): void;
+  on(event: 'log', callback: (event: { message: string }) => void): void;
+  off?(event: 'progress' | 'log', callback: (...args: never[]) => void): void;
+}
+
+let instance: FFmpegLike | null = null;
+let loading: Promise<FFmpegLike> | null = null;
+// writeFile transfers (detaches) the typed array it is given, so the fetched
+// font is cached as an ArrayBuffer and a fresh copy is handed over each render.
+let fontBuffer: ArrayBuffer | null = null;
+
+export type LogHandler = (message: string) => void;
+
+export function ffmpegSupported(): boolean {
+  return typeof WebAssembly === 'object' && typeof Worker !== 'undefined';
+}
+
+/** Load (once) and return the shared ffmpeg instance. */
+export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
+  if (instance) return instance;
+  if (loading) return loading;
+
+  loading = (async () => {
+    const ffmpeg = new FFmpeg();
+    if (onLog) {
+      ffmpeg.on('log', ({ message }) => onLog(message));
+    }
+
+    const [coreURL, wasmURL] = await Promise.all([
+      toBlobURL(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
+      toBlobURL(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm'),
+    ]);
+
+    await ffmpeg.load({ coreURL, wasmURL });
+    instance = ffmpeg as unknown as FFmpegLike;
+    return instance;
+  })();
+
+  try {
+    return await loading;
+  } catch (error) {
+    loading = null;
+    const detail =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : JSON.stringify(error);
+    throw new Error(`Could not load the video engine: ${detail || 'unknown error'}`);
+  }
+}
+
+async function loadFont(): Promise<Uint8Array | null> {
+  if (!fontBuffer) {
+    try {
+      const response = await fetch(FONT_URL);
+      if (!response.ok) return null;
+      fontBuffer = await response.arrayBuffer();
+    } catch {
+      return null;
+    }
+  }
+  return new Uint8Array(fontBuffer.slice(0));
+}
+
+export interface FFmpegArgsOptions {
+  startS: number;
+  durationS: number;
+  aspect: AspectChoice;
+  hasCaptions: boolean;
+  input: string;
+  output: string;
+}
+
+/**
+ * Pure argument builder, so the exact command can be unit-tested.
+ * `-ss` before `-i` seeks by keyframe and keeps the encode short.
+ */
+export function buildClipArgs(options: FFmpegArgsOptions): string[] {
+  const { width, height } = ASPECTS[options.aspect];
+  const filters = [
+    `scale=${width}:${height}:force_original_aspect_ratio=increase`,
+    `crop=${width}:${height}`,
+    'setsar=1',
+  ];
+  if (options.hasCaptions) filters.push('subtitles=subs.ass:fontsdir=/');
+
+  return [
+    '-ss',
+    options.startS.toFixed(3),
+    '-i',
+    options.input,
+    '-t',
+    options.durationS.toFixed(3),
+    '-vf',
+    filters.join(','),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '23',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-ac',
+    '2',
+    '-movflags',
+    '+faststart',
+    options.output,
+  ];
+}
+
+export interface RenderRequest {
+  file: Blob;
+  startMs: number;
+  endMs: number;
+  aspect: AspectChoice;
+  /** Transcript cues overlapping the window; empty means no captions. */
+  cues?: Cue[];
+  /** Returns the ASS document for the shifted captions, or null. */
+  buildCaptions?: (width: number, height: number) => string | null;
+  /** Called when captions were requested but could not be burned in. */
+  onNotice?: (message: string) => void;
+  onProgress?: (ratio: number) => void;
+  onLog?: LogHandler;
+}
+
+/** Cut, crop and optionally burn captions into one clip. Returns an MP4 blob. */
+export async function renderClip(request: RenderRequest): Promise<Blob> {
+  const ffmpeg = await loadFFmpeg(request.onLog);
+  const { width, height } = ASPECTS[request.aspect];
+  const durationS = Math.max(0.5, (request.endMs - request.startMs) / 1000);
+  const input = `input-${Date.now()}.bin`;
+  const output = `clip-${Date.now()}.mp4`;
+
+  const progress = request.onProgress;
+  const onProgress = (event: { progress: number }) => {
+    progress?.(Math.max(0, Math.min(1, event.progress)));
+  };
+  ffmpeg.on('progress', onProgress);
+
+  try {
+    await ffmpeg.writeFile(input, new Uint8Array(await request.file.arrayBuffer()));
+
+    let hasCaptions = false;
+    const ass = request.buildCaptions?.(width, height) ?? null;
+    if (ass) {
+      await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
+      const font = await loadFont();
+      if (font) {
+        await ffmpeg.writeFile(FONT_FILE, font);
+        hasCaptions = true;
+      } else {
+        request.onNotice?.(
+          'Captions were skipped for this clip: the caption font could not be downloaded.',
+        );
+      }
+    }
+
+    const args = buildClipArgs({
+      startS: request.startMs / 1000,
+      durationS,
+      aspect: request.aspect,
+      hasCaptions,
+      input,
+      output,
+    });
+
+    const code = await ffmpeg.exec(args);
+    if (code !== 0) {
+      throw new Error(`FFmpeg exited with code ${code}. The browser may not be able to decode this file.`);
+    }
+
+    const data = await ffmpeg.readFile(output);
+    if (typeof data === 'string') throw new Error('FFmpeg returned text instead of a video.');
+    const bytes = new Uint8Array(data);
+    return new Blob([bytes.buffer as ArrayBuffer], { type: 'video/mp4' });
+  } finally {
+    ffmpeg.off?.('progress', onProgress as (...args: never[]) => void);
+    await Promise.all([
+      ffmpeg.deleteFile(input).catch(() => undefined),
+      ffmpeg.deleteFile(output).catch(() => undefined),
+      ffmpeg.deleteFile('subs.ass').catch(() => undefined),
+    ]);
+  }
+}

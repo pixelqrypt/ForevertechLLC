@@ -1,0 +1,320 @@
+# Twitch Growth OS
+
+Chat-driven clip intelligence, in-browser auto-clipping and stream operations for Twitch and
+YouTube. Live chat becomes a signal timeline, the biggest spikes become clip candidates, a QUBO
+picks the best non-overlapping set (QAOA-solved in the browser), and each pick is captioned from
+what the room actually said. **AutoClip** then cuts, reframes and renders those moments to real
+MP4s on your machine, and can post them — YouTube directly, everything else through a relay you
+control.
+
+Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md)
+
+## What actually works
+
+| Surface        | Real behaviour                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Live**       | Session lifecycle, run-of-show agenda, prompt deck, CTA quick-launch with tracked links, notes, event timeline.                     |
+| **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), YouTube live-chat polling (OAuth), chat-log import, z-score detection.    |
+| **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
+| **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
+| **AutoClip**   | Loudness-based moment detection, 9:16 / 16:9 / 1:1 crops, burned-in captions from your transcript, real FFmpeg renders in the browser. |
+| **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
+| **Funnel**     | CTA library, UTM campaign links attributed to session + prompt, launch history.                                                   |
+| **Ops**        | Backlog columns, priority from votes, GitHub issue links, deploy dashboards, session progress.                                     |
+
+Everything is stored in `localStorage` (plus IndexedDB for video files). There is no account,
+no server-side database and no telemetry.
+
+## AutoClip: cutting clips in the browser
+
+[AutoClip](https://github.com/zhouxiaoka/autoclip) (MIT) is a Python/Tauri desktop app built on
+FFmpeg, Whisper and yt-dlp. That stack cannot run inside a static website, so this app
+reimplements the part that matters on top of **ffmpeg.wasm**:
+
+1. **Source.** A local video file (from IndexedDB) or a direct `.mp4`/`.webm` URL. Page links
+   such as a YouTube watch page cannot be downloaded by a browser — add the file instead.
+2. **Detect.** The audio track is decoded with Web Audio, split into 250 ms frames and scored by
+   RMS loudness. The best non-overlapping windows become candidates. This finds loud, energetic
+   stretches; it does **not** understand speech, and the UI says so.
+3. **Captions.** Paste an `.srt`/`.vtt` (or transcript text). Cues inside each window are
+   word-wrapped into an ASS document and burned in with libass. No transcript means no captions
+   and no invented titles.
+4. **Look.** Pick one of six caption templates — Impact, Pill, Top hook, Minimal, Neon, Brand —
+   each a real libass style (font size scaled to the canvas, outline, box or shadow, placement).
+   **Match a screenshot** reads an image on this device, finds its most vivid colour and uses it
+   as the Brand/Neon accent, so captions match the channel instead of a preset.
+5. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
+   (1080×1920, 1920×1080 or 1080×1080), encodes H.264/AAC and returns an MP4 you can download.
+   Rendering is single-threaded WASM, so a 30 s clip takes tens of seconds; nothing is uploaded.
+
+The first render downloads the FFmpeg core (~32 MB) from unpkg; the loader and its worker are
+bundled with the app. Rendering runs on the device, so a phone or a low-power laptop will be
+slow.
+
+**A YouTube link is not a source.** YouTube serves no CORS headers and its terms do not allow
+ripping, so the app cannot fetch a watch page — and it does not train anything: detection is a
+loudness heuristic, not a model. To clip an episode you either own or are allowed to use, export
+the MP4 (YouTube Studio → Download for your own uploads) and drop it into Sources. Templates,
+captions and posting then apply to it normally.
+
+## Publishing: what can actually post
+
+| Platform | Transport | What it needs |
+| -------- | --------- | ------------- |
+| YouTube / Shorts | **Direct from this tab** | OAuth token with `youtube.upload` (Signals → YouTube). |
+| TikTok | Relay | Content Posting API app, audited by TikTok. |
+| Instagram Reels | Relay | Business/Creator account, Graph API token. |
+| X | Relay | API v2 access with media upload. |
+| Facebook | Relay | Page + Graph token with publish rights. |
+| LinkedIn | Relay | App with `w_member_social`. |
+
+TikTok, Meta, X and LinkedIn refuse cross-origin uploads, so the clip is POSTed to a relay you
+run (or a posting service you already pay for), which calls those APIs with your own app
+credentials. The app never ships platform secrets and never pretends a relay is configured.
+
+### Relay contract
+
+```
+POST <endpoint>            multipart/form-data, CORS from this origin required
+  platforms   JSON string[]            e.g. ["tiktok","instagram","x"]
+  metadata    JSON ClipMetadata        { title, description, tags, privacy, categoryId }
+  fileName    string                   e.g. clip-01-1m0s.mp4
+  file        the video (last part)
+  Authorization: Bearer <token>        when a token is configured
+
+200 → {"results":[{"platform":"tiktok","ok":true,"id":"…","url":"…","message":"…"}]}
+non-2xx → the error text is shown to the user; platforms missing from `results` are failures
+```
+
+## The quantum part, precisely
+
+Clip selection is a real optimisation problem, not a decorative badge:
+
+1. **QUBO.** One binary variable per candidate moment. The objective rewards signal
+   strength, penalises overlapping clips, caps the number published (`maxClips`) and adds a
+   small bonus for adjacent moments so they get woven into a compound clip.
+2. **QAOA.** A statevector simulator runs `p` layers of `RZ`/`RZZ` cost rotations and `RX`
+   mixers, with `gamma`/`beta` chosen by a grid search on the expected energy. Up to 14
+   variables.
+3. **Exact cross-check.** For `n ≤ 16` the optimiser also brute-forces every subset, and the
+   app reports the better of the two. You never get a worse plan than a laptop could find.
+4. **Qiskit hand-off.** The same problem exports as **OpenQASM 3** (with the chosen angles
+   baked in) and as **QUBO JSON** for `qiskit-optimization` / Sampler on IBM hardware.
+
+No quantum hardware is called from the browser — that is not possible from a static site,
+and the UI says so where the numbers are shown.
+
+## What it deliberately does not do
+
+- **It does not understand the audio.** AutoClip detection is loudness, not speech recognition,
+  and the chat analysis reads text only. No audio transcription is bundled: bring an `.srt`.
+- **It does not download YouTube or Twitch pages.** The browser cannot; add the file.
+- **It does not predict Twitch's algorithm.** The "momentum" score is a heuristic over chat
+  velocity, audience breadth, emote variety and sentiment intensity.
+- **It does not invent chat or captions.** Every moment, quote and caption traces back to real
+  captured messages or your transcript. Empty states stay empty.
+- **It does not post without a button press**, and it cannot post to a platform whose API
+  rejects browser uploads unless a relay is configured.
+- **Twitch clip creation is live-only.** Twitch's API clips the broadcast at the moment it is
+  called; YouTube has no public clip/trim API, so YouTube plans link to the exact second and to
+  Studio instead.
+
+## Quick start
+
+```bash
+npm install
+npm run dev      # http://localhost:5173, includes the /api/twitch and /api/youtube dev proxies
+npm run build    # tsc && vite build -> dist/
+npm test         # vitest
+```
+
+No environment variables are required.
+
+## Connecting Twitch
+
+Live chat capture works anonymously: type a channel login on **Signals** and press *Start
+capture*.
+
+Stream metadata, VODs and clip creation need a Twitch application:
+
+1. Create an app at <https://dev.twitch.tv/console/apps> and copy its **Client ID**.
+2. Generate a **user access token** with `clips:edit` (and optionally `chat:read`).
+3. Paste Client ID, token and channel login into **Signals → Connect Twitch**.
+
+The token is used from your browser only. It is stored in `localStorage` and sent with each
+request to this site's own `/api/twitch` proxy, because Twitch does not send CORS headers on
+the Helix API. Use **Forget token** on shared machines.
+
+## Connecting YouTube
+
+Two different credentials, for two different jobs:
+
+| Credential     | Unlocks                                                              |
+| -------------- | -------------------------------------------------------------------- |
+| **API key**    | Video metadata (title, duration, thumbnail, live status) on a link.   |
+| **OAuth token**| Live chat polling, “find my live broadcast”, and clip upload (`youtube.upload`). |
+
+1. Create a Google Cloud project, enable **YouTube Data API v3**, and create an API key.
+2. For live chat and uploads, create an OAuth client and obtain a token with
+   `youtube.readonly` and `youtube.upload`.
+3. Paste both into **Signals → YouTube** and press *Save and verify*.
+
+Google does not allow live chat with an API key alone, so the UI says so instead of failing
+silently. Quota is shared with your Cloud project.
+
+## Adding video sources
+
+**Sources** accepts YouTube, Twitch VOD/clip, Vimeo, direct video URLs, any other page (link
+only) and local files (stored in IndexedDB, never uploaded). **AutoClip** can only render from
+sources it can read bytes for: local files and direct video URLs.
+
+Adding a file has three routes: the **Choose file** picker, **drag and drop**, or **paste**
+(Ctrl/⌘+V) anywhere on the page — the last two work even when a preview frame suppresses the
+system file dialog, which is what the in-panel preview does. Expiring, IP-signed CDN links such
+as `googlevideo.com/videoplayback` cannot be played or clipped here; export the file instead.
+
+## Architecture
+
+```
+api/twitch.js                     Vercel function: allowlisted Helix proxy, no stored secrets
+api/youtube.js                    Vercel function: allowlisted YouTube Data API proxy
+src/lib/twitch/helix.ts           Typed Helix client (users, streams, videos, clips, validate)
+src/lib/twitch/chat.ts            IRCv3 WebSocket client, tags, reconnect with backoff
+src/lib/youtube/api.ts            YouTube client: videos, liveBroadcasts, liveChatMessages
+src/lib/sources/url.ts            Link parsing, timestamp deep links, embed URLs
+src/lib/sources/probe.ts          Duration/dimensions/thumbnail probing for URLs and files
+src/lib/sources/db.ts             IndexedDB blob store for local video files
+src/lib/autoclip/types.ts         Shared autoclipper vocabulary and aspect presets
+src/lib/autoclip/detect.ts        Loudness profile, window scoring, audio decoding
+src/lib/autoclip/transcript.ts    SRT/VTT parsing, caption text, ASS documents for libass
+src/lib/autoclip/ffmpeg.ts        ffmpeg.wasm loader, filter graph, render + progress
+src/lib/autoclip/templates.ts     Six libass caption templates, ASS colours, accent handling
+src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
+src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
+src/lib/publish/platforms.ts      What each network needs, and how it is reached
+src/lib/publish/youtube.ts        Resumable upload, byte progress, Google error messages
+src/lib/cloud/client.ts           Env-gated Supabase client (app runs without it)
+src/lib/cloud/rows.ts             Workspace <-> Postgres row mapping, no credentials
+src/lib/cloud/sync.ts             Magic-link sign-in, push, pull, local install
+supabase/migrations/0001_tgos_cloud.sql  Tables, updated_at triggers, owner-only RLS
+src/lib/publish/relay.ts          Multipart relay client and result mapping
+src/lib/signals/analyze.ts        Bucketing, median/MAD z-score, peak + moment detection
+src/lib/signals/sentiment.ts      Explicit lexicon scorer (words + Twitch emotes)
+src/lib/signals/chatLog.ts        Chat-log import (timestamped, plain, JSON)
+src/lib/quantum/qubo.ts           QUBO construction, energy, Ising transform, Qiskit JSON
+src/lib/quantum/qaoa.ts           Statevector QAOA, exact solver, classical fallback
+src/lib/quantum/qasm.ts           OpenQASM 3 export
+src/lib/clips/caption.ts          Deterministic caption/title/hashtag synthesis
+src/lib/clips/compose.ts          Selection -> single/compound clip plans, Markdown/JSON
+src/lib/growth/state.ts           Local-first sessions, CTAs, ideas, polls, backlog
+src/lib/growth/funnel.ts          UTM link builder and launch summaries
+src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling) that survives tab switches
+```
+
+### Storage keys
+
+`tgos.sessions.v1`, `tgos.active-session.v1`, `tgos.ctas.v1`, `tgos.ideas.v1`,
+`tgos.polls.v1`, `tgos.backlog.v1`, `tgos.twitch.v1`, `tgos.youtube.v1`, `tgos.sources.v1`,
+`tgos.active-source.v1`, `tgos.autoclip.template.v1`, `tgos.autoclip.accent.v1`,
+`tgos.publish.relay.v1`, `tgos.publish.relay-token.v1`. Video blobs live in the
+`tgos-video-files` IndexedDB database.
+
+Swapping `useLocalStorage` for a hosted database is the whole migration path: the state
+shape already matches the design doc's tables.
+
+### `/api/twitch` contract
+
+| Method | Query                    | Headers                          | Result           |
+| ------ | ------------------------ | -------------------------------- | ---------------- |
+| GET    | `path=/users&login=…`     | `Client-Id`, `Authorization`     | Helix JSON       |
+| GET    | `path=/validate`          | `Authorization`                  | Helix JSON       |
+| POST   | `path=/clips&broadcaster_id=…` | `Client-Id`, `Authorization` | Helix JSON |
+
+Allowlisted paths only: `/users`, `/streams`, `/videos`, `/clips`, `/channels`, `/validate`.
+The proxy never sees a caller-supplied host.
+
+### `/api/youtube` contract
+
+| Method | Query                                                    | Headers                        | Result             |
+| ------ | -------------------------------------------------------- | ------------------------------ | ------------------ |
+| GET    | `path=/videos&part=snippet&id=…`                           | `?key=` or `Authorization`     | YouTube JSON       |
+| GET    | `path=/liveBroadcasts&part=snippet,status&mine=true`       | `Authorization: Bearer …`      | YouTube JSON       |
+| GET    | `path=/liveChatMessages&liveChatId=…&pageToken=…`          | `Authorization: Bearer …`      | YouTube JSON       |
+
+Allowlisted paths: `/videos`, `/liveBroadcasts`, `/liveChatMessages`, `/channels`, `/search`.
+Uploads do not use this proxy: the browser talks to `googleapis.com` directly so the video never
+passes through the site's own function.
+
+## Deploying
+
+**Vercel (the site).** Import the repository, set **Root Directory** to this folder, and keep the
+detected **Vite** preset. `vercel.json` pins the rest: `npm ci` → `npm run build`, output `dist`,
+the two functions under `api/` (1 GB, 30 s), the SPA fallback and cache headers.
+
+- No environment variables are needed. Both functions take the caller's own token per request and
+  store nothing, so there is no secret to configure and nothing to leak.
+- The SPA fallback excludes `/api/*`: `/((?!api/).*)` → `/index.html`, so a missing route still
+  lands on the app while `/api/twitch` and `/api/youtube` reach their functions.
+- After the first deploy, check the two things that are easy to get wrong:
+  `curl -sI https://<domain>/api/twitch?path=/users` must return `401` with a JSON body (not the
+  HTML shell), and `curl -s https://<domain>/` must return the app shell. Then add the custom
+  domain and point `pixelclip.tech` at it.
+- ffmpeg.wasm loads its ~32 MB core from unpkg at render time, so rendering needs ordinary
+  outbound HTTPS from the visitor's browser. Nothing about clipping runs on Vercel, so function
+  size and duration limits do not apply to it.
+
+**Supabase (accounts and the cloud copy).** Optional; the app is fully local without it.
+
+1. Create a project, open **SQL Editor** and run `supabase/migrations/0001_tgos_cloud.sql`. That
+   creates five tables (`tgos_sessions`, `tgos_ctas`, `tgos_ideas`, `tgos_polls`, `tgos_backlog`),
+   the `updated_at` triggers, and owner-only row level security on every one of them.
+2. In Vercel add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (Settings → Environment
+   Variables) and redeploy. The anon key is public by design: RLS is what protects the rows.
+3. In Supabase → **Authentication → URL configuration**, add the site URL and
+   `https://<domain>/**` as redirect URLs, or the emailed sign-in link will bounce.
+4. Ops → **Cloud workspace**: enter your email, open the link, then **Push** this workspace or
+   **Pull** it onto another device. Pull replaces the local workspace wholesale, so push first
+   when this device is ahead. Twitch/YouTube tokens and local video files are never uploaded.
+
+**Render.** This app needs no Render service: the UI is static and the only two server-side pieces
+are the Vercel functions above. A Render web service becomes relevant only for the posting relay
+(`src/lib/publish/relay.ts` documents the contract) because TikTok, Instagram, X, Facebook and
+LinkedIn reject browser uploads. That service must hold your platform app credentials, which is
+why it is not included here: deploy it with your own client IDs and secrets, and paste its URL and
+relay token into **AutoClip → Publish**.
+
+This workspace has no Vercel token, so deployment is the one step that has to run from your side:
+`npx vercel --prod` after `vercel login`, or the dashboard's Git import.
+
+## Tests
+
+`npm test` covers the parts where a bug would silently produce wrong clips:
+
+- flat chat yields no moments, a burst yields one at the right time; sentiment polarity;
+  chat-log parsing;
+- QUBO penalties, Ising transform equivalence, solver optimality, QASM shape;
+- video link parsing, timestamp deep links, embed URLs, ISO-8601 durations;
+- SRT/WebVTT parsing, caption windows, ASS output with shifted times and wrapping;
+- loudness profile normalisation, non-overlapping window selection, score bounds;
+- template ASS output (uppercase, alignment, box vs outline, accent colours, font scaling);
+- accent extraction and its grey/empty fallbacks;
+- job/metadata/file-name building;
+- workspace ↔ Postgres row round-trip, owner stamping, null handling, and a check that no
+  credential-shaped key ever appears in a cloud row;
+- the publishing relay contract (multipart fields, mixed results, error text).
+
+## Compliance
+
+No fake viewers, no automated clicking, no chat spam. Every sensitive action is a button the
+host presses, and the app says plainly when something is a heuristic, needs a relay, or is
+impossible in a browser.
+
+## Credits
+
+AutoClip ([zhouxiaoka/autoclip](https://github.com/zhouxiaoka/autoclip), MIT) defines the
+auto-clipping workflow this tab follows. This implementation shares no code with it: the
+original is Python/Tauri, this one is TypeScript + ffmpeg.wasm.
+
+## License
+
+MIT

@@ -1,0 +1,146 @@
+/**
+ * Node entry point for hosts that run one long-lived process (Render, Fly, a VM)
+ * instead of Vercel's serverless functions.
+ *
+ * It does two things and nothing else:
+ *   1. serves the built SPA from ./dist, falling back to index.html for client routes
+ *   2. routes /api/<name> to ./api/<name>.js, giving the handler the small subset
+ *      of Vercel's request/response helpers those two files use
+ *
+ * The handlers themselves are untouched, so Vercel and this server run the same
+ * proxy code.
+ */
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const DIST = join(HERE, 'dist');
+const PORT = Number(process.env.PORT || 10000);
+// Bind every interface: Render's proxy reaches the process over the private
+// network, so listening on the container hostname alone answers 502.
+const HOST = '0.0.0.0';
+
+const HANDLERS = new Set(['twitch', 'youtube']);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+/** Adds the Vercel-style shortcuts the api/ handlers rely on. */
+function decorate(response) {
+  response.status = (code) => {
+    response.statusCode = code;
+    return response;
+  };
+  response.json = (payload) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(payload));
+    return response;
+  };
+  response.send = (payload) => {
+    if (payload && typeof payload === 'object') return response.json(payload);
+    response.end(String(payload ?? ''));
+    return response;
+  };
+}
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString('utf8');
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+async function serveStatic(response, pathname) {
+  const relative = decodeURIComponent(pathname).replace(/^\/+/, '');
+  const candidate = join(DIST, relative || 'index.html');
+  if (!candidate.startsWith(DIST)) {
+    response.statusCode = 403;
+    response.end('Forbidden');
+    return;
+  }
+
+  try {
+    const file = await readFile(candidate);
+    response.setHeader('Content-Type', MIME[extname(candidate)] || 'application/octet-stream');
+    if (relative.startsWith('assets/')) {
+      response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+    response.end(file);
+  } catch {
+    // A client-side route, not a file: hand back the SPA shell.
+    const shell = await readFile(join(DIST, 'index.html'));
+    response.setHeader('Content-Type', MIME['.html']);
+    response.setHeader('Cache-Control', 'no-store');
+    response.end(shell);
+  }
+}
+
+const server = createServer(async (request, response) => {
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+
+  if (url.pathname.startsWith('/api/')) {
+    const name = url.pathname.slice('/api/'.length).replace(/\/+$/, '').replace(/\.js$/, '');
+    if (!HANDLERS.has(name)) {
+      response.statusCode = 404;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ message: `Unknown API route: ${name || '(missing)'}` }));
+      return;
+    }
+
+    try {
+      const { default: handler } = await import(`./api/${name}.js`);
+      request.query = Object.fromEntries(url.searchParams.entries());
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        request.body = await readBody(request);
+      }
+      request.cookies = {};
+      decorate(response);
+      await handler(request, response);
+    } catch (error) {
+      if (!response.writableEnded) {
+        response.statusCode = 500;
+        response.setHeader('Content-Type', 'application/json');
+        response.end(JSON.stringify({ message: 'Handler failed.' }));
+      }
+      console.error(`[api/${name}]`, error);
+    }
+    return;
+  }
+
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.statusCode = 405;
+    response.end('Method not allowed');
+    return;
+  }
+
+  await serveStatic(response, url.pathname);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`listening on http://${HOST}:${PORT}`);
+});
