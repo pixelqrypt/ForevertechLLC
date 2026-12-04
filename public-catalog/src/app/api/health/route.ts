@@ -1,5 +1,6 @@
 import os from "os";
 import { getAiGeneratorsConfig } from "@/lib/aiGeneratorsConfig";
+import { checkSupabase, detectProvider, resolvePort } from "@/lib/deploy";
 
 export async function GET() {
   const startedAt = process.env.APP_STARTED_AT
@@ -36,9 +37,10 @@ export async function GET() {
       nodeEnv: process.env.NODE_ENV || "development",
     },
     checks: {
-      port: 3001,
+      port: resolvePort(),
+      provider: detectProvider(),
       dependencies: {
-        database: "not-configured",
+        database: await checkSupabase(),
       },
       integrations: {
         stripe: {

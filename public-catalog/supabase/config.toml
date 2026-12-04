@@ -1,0 +1,46 @@
+# Supabase CLI configuration for the public-catalog backend.
+#
+#   npx supabase login
+#   npx supabase link --project-ref <your-project-ref>
+#   npx supabase db push            # applies supabase/migrations in order
+#   npx supabase start             # optional local stack on the ports below
+#
+# The app itself talks to Supabase over the REST API and the JS client, so these
+# ports only matter for local development.
+
+project_id = "public-catalog"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = true
+port = 54324
+
+[auth]
+enabled = true
+site_url = "http://localhost:3001"
+additional_redirect_urls = [
+  "http://localhost:3001",
+  "https://pixelqrypt.com",
+  "https://public-catalog.onrender.com"
+]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"

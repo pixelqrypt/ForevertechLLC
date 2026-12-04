@@ -2,13 +2,19 @@
 
 ## 1. Local Setup
 
+Deployment (Vercel, Render, Supabase) is documented in [DEPLOYMENT.md](./DEPLOYMENT.md);
+the Supabase schema and CLI steps are in [supabase/README.md](./supabase/README.md).
+
 ### Commerce Runtime
-- Copy `.env.example` to `.env.local`.
+- Copy `.env.example` to `.env.local` (every variable the backend reads, grouped by
+  concern; leave the ones you do not use empty).
 - Set `NEXT_PUBLIC_SITE_URL` to the public origin for the running app. Local dev uses `http://localhost:3001`.
 - Set `STRIPE_SECRET_KEY` for hosted checkout flows.
 - Set `STRIPE_WEBHOOK_SECRET` if you are testing webhook fulfillment locally.
 - `STRIPE_QUANTUM_GENERATION_PRICE_CENTS` is optional and defaults to `999` for the Studio real-quantum unlock.
-- Verify runtime readiness at `GET /api/health`.
+- Verify runtime readiness at `GET /api/health`: it reports the host
+  (`vercel` / `render` / `local`), the port actually in use, and whether Supabase is
+  `ok`, `unreachable` or `not-configured`.
 
 ### Quantum Checkout Readiness
 - `checks.integrations.stripe.hasSecretKey` must be `true`.

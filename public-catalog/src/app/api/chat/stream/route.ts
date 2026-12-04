@@ -1,6 +1,9 @@
 import { subscribe, getMessages } from "../_state";
 
 export const runtime = "nodejs";
+// SSE stays open; a long-lived host (Render) suits it best, this caps Vercel.
+export const maxDuration = 300;
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const encoder = new TextEncoder();

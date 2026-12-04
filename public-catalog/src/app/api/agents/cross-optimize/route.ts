@@ -2,6 +2,9 @@ import { NextRequest } from "next/server";
 import { ok, fail } from "@/lib/api/response";
 import { logInfo, logError } from "@/lib/api/logger";
 
+// Planner + critics fan out to several models in parallel.
+export const maxDuration = 120;
+
 type CrossOptimizeRequest = {
   prompt: string;
   goals?: string[];

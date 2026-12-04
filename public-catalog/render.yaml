@@ -1,36 +1,74 @@
+# Render blueprint for the public-catalog backend (Next.js app + API routes).
+#
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repo. Secrets are
+# prompted on creation (sync: false) instead of being committed. Supabase, Stripe
+# and every provider key live here as environment variables; the database itself
+# stays in Supabase, so the service is stateless and can restart at any time.
 services:
   - type: web
     name: public-catalog
-    env: node
+    runtime: node
     plan: starter
-    buildCommand: "pnpm install; pnpm build"
-    startCommand: "pnpm start"
-    healthCheckPath: "/api/health"
+    region: oregon
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
-        value: "production"
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: HOSTNAME
+        value: "0.0.0.0"
+
+      # Public origin of this service (also used by Stripe redirects and OG tags).
+      - key: NEXT_PUBLIC_SITE_URL
+        sync: false
+
+      # Supabase: project URL + anon key are public, the service role key is a secret.
       - key: NEXT_PUBLIC_SUPABASE_URL
-        fromService:
-          type: supabase
-          name: supabase
-          property: url
+        sync: false
       - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
-        fromService:
-          type: supabase
-          name: supabase
-          property: anonKey
+        sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
-        fromService:
-          type: supabase
-          name: supabase
-          property: serviceRoleKey
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+
+      # Payments.
       - key: STRIPE_SECRET_KEY
-        fromService:
-          type: stripe
-          name: stripe
-          property: secretKey
+        sync: false
       - key: STRIPE_WEBHOOK_SECRET
-        fromService:
-          type: stripe
-          name: stripe
-          property: webhookSecret
+        sync: false
+      - key: STRIPE_QUANTUM_GENERATION_PRICE_CENTS
+        value: "999"
+
+      # Session secrets: generated once by Render, never committed.
+      - key: ADMIN_SESSION_SECRET
+        generateValue: true
+      - key: OWNER_SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+      # Generation and integration providers.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: FUSION_SERVICE_URL
+        sync: false
+      - key: IBM_SEED_SERVICE_URL
+        sync: false
+      - key: IBM_SEED_SERVICE_AUTH
+        sync: false
+      - key: PRINTIFY_API_TOKEN
+        sync: false
+      - key: PRINTIFY_SHOP_ID
+        sync: false
