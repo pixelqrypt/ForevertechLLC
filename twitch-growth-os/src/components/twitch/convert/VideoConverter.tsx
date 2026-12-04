@@ -6,9 +6,9 @@ import {
   ExternalLink,
   FileVideo,
   Film,
+  Link2,
   Loader2,
   Upload,
-  Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,17 @@ import { RealityNote, SectionHeading } from '../shared/shared';
 
 const ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.ogv';
 
+/** WebAssembly keeps the whole file in memory; past this a tab fails on most machines. */
+export const MAX_CONVERT_BYTES = 750 * 1024 * 1024;
+
+/** Turn an ffmpeg failure into something a person can act on. */
+export function convertErrorText(message: string): string {
+  if (/memory|out of bounds|RuntimeError|Cannot enlarge/i.test(message)) {
+    return `The browser ran out of memory on this file. Convert a shorter part (roughly under 10 minutes at 1080p) or a smaller copy of the video.`;
+  }
+  return message;
+}
+
 interface VideoConverterProps {
   onAddSource: (source: VideoSource) => void;
   onNavigate: (tab: string) => void;
@@ -38,6 +49,8 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
   const [file, setFile] = useState<File | null>(null);
   const [converting, setConverting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [fetching, setFetching] = useState(false);
+  const [fetchProgress, setFetchProgress] = useState(0);
   const [output, setOutput] = useState<Blob | null>(null);
   const [error, setError] = useState('');
   const [added, setAdded] = useState(false);
@@ -45,7 +58,10 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
 
   const parsed = useMemo(() => parseVideoLink(link), [link]);
   const youtubeId = parsed && parsed.kind === 'youtube' ? parsed.externalId : null;
+  const directLink = parsed && parsed.kind === 'direct' ? parsed.url : null;
+  const streamLink = directLink ? /\.m3u8(?:[?#]|$)/i.test(directLink) : false;
   const alreadyMp4 = file ? looksLikeMp4(file) : false;
+  const tooBig = file ? file.size > MAX_CONVERT_BYTES : false;
   const baseName = file ? file.name.replace(/\.[^.]+$/, '') || 'converted-video' : 'converted-video';
 
   function choose(next: File | null | undefined) {
@@ -64,14 +80,21 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
     setOutput(null);
     setAdded(false);
     setProgress(0);
+    if (file.size > MAX_CONVERT_BYTES) {
+      setError(
+        `That file is ${formatBytes(file.size)}. A browser tab cannot convert more than about 750 MB — cut a shorter piece first, or export a smaller copy.`,
+      );
+      setConverting(false);
+      return;
+    }
     try {
       const blob = alreadyMp4 ? file : await convertToMp4({ file, onProgress: setProgress });
       setOutput(blob);
       toast.success(alreadyMp4 ? 'That file is already MP4.' : 'Converted to MP4.');
     } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message ? caught.message : 'The conversion failed.',
-      );
+      const message =
+        caught instanceof Error && caught.message ? caught.message : 'The conversion failed.';
+      setError(convertErrorText(message));
     } finally {
       setConverting(false);
       setProgress(0);
@@ -117,6 +140,61 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
     );
   }
 
+  async function fetchDirectLink(url: string) {
+    setFetching(true);
+    setError('');
+    setFetchProgress(0);
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`The host answered ${response.status} for that link.`);
+
+      const type = response.headers.get('content-type') ?? 'video/mp4';
+      if (!type.startsWith('video/') && !type.startsWith('application/octet-stream')) {
+        throw new Error(
+          `That link returned ${type || 'no content type'}, not a video file. A page link cannot be downloaded — use a link that ends in .mp4/.webm/.mov.`,
+        );
+      }
+
+      const total = Number(response.headers.get('content-length') ?? 0);
+      let blob: Blob;
+      if (response.body && total > 0) {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            setFetchProgress(Math.min(1, received / total));
+          }
+        }
+        blob = new Blob(chunks as BlobPart[], { type });
+      } else {
+        blob = await response.blob();
+      }
+
+      if (!blob.size) throw new Error('That link returned an empty file.');
+
+      const raw = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'video');
+      const name = /\.[a-z0-9]{2,5}$/i.test(raw) ? raw : `${raw}.mp4`;
+      choose(new File([blob], name, { type }));
+      toast.success(`Downloaded ${formatBytes(blob.size)}. Press Convert to MP4.`);
+    } catch (caught) {
+      setError(
+        caught instanceof TypeError
+          ? 'That host does not let this browser download the file (CORS), or the link is wrong. A direct .mp4/.webm link from your own storage works; a YouTube or Twitch page never will.'
+          : caught instanceof Error && caught.message
+            ? caught.message
+            : 'Could not download that link.',
+      );
+    } finally {
+      setFetching(false);
+      setFetchProgress(0);
+    }
+  }
+
   function download() {
     if (!output) return;
     const url = URL.createObjectURL(output);
@@ -131,7 +209,7 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
     <div className="space-y-6">
       <SectionHeading
         title="Convert a video to MP4"
-        description="Check a YouTube link, then turn a video file you own into an MP4 this site can cut into clips."
+        description="Paste a YouTube link or a direct video link, then turn a video file you own into an MP4 this site can cut into clips."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <FileVideo className="h-3 w-3" />
@@ -144,19 +222,21 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
-              <Youtube className="h-4 w-4" />
-              1 · Paste a YouTube link
+              <Link2 className="h-4 w-4" />
+              1 · Paste a link
             </CardTitle>
-            <CardDescription>Check the link, then get your own copy from YouTube Studio.</CardDescription>
+            <CardDescription>
+              A YouTube link shows the path to your own copy. A direct .mp4/.webm link is downloaded here.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="youtube-link">YouTube link</Label>
+              <Label htmlFor="video-link">YouTube or direct video link</Label>
               <Input
-                id="youtube-link"
+                id="video-link"
                 value={link}
                 onChange={(event) => setLink(event.target.value)}
-                placeholder="https://www.youtube.com/watch?v=..."
+                placeholder="https://www.youtube.com/watch?v=… or https://…/clip.mp4"
                 autoComplete="off"
               />
             </div>
@@ -200,9 +280,35 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
                   </div>
                 </div>
               </div>
+            ) : directLink ? (
+              <div className="space-y-2 rounded-md border p-2.5">
+                <p className="break-all text-xs text-muted-foreground">{directLink}</p>
+                {streamLink ? (
+                  <p className="text-xs text-amber-700">
+                    An .m3u8 playlist is a stream, not a file. Use an .mp4, .webm or .mov link.
+                  </p>
+                ) : (
+                  <>
+                    <Button size="sm" onClick={() => void fetchDirectLink(directLink)} disabled={fetching}>
+                      {fetching ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {fetching ? 'Downloading…' : 'Download this video'}
+                    </Button>
+                    {fetching ? <Progress value={fetchProgress * 100} /> : null}
+                    <p className="text-[11px] text-muted-foreground">
+                      Works when the host allows browser downloads (your own storage, S3/R2, a plain web
+                      server). Nothing is uploaded.
+                    </p>
+                  </>
+                )}
+              </div>
             ) : link.trim() ? (
               <p className="text-xs text-amber-700">
-                That is not a YouTube link. Paste a watch, youtu.be, Shorts or live link.
+                That link is a web page, not a video file. A direct link ending in .mp4/.webm/.mov, or a
+                YouTube link for the Studio steps, works here.
               </p>
             ) : null}
 
@@ -270,9 +376,19 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
               </Button>
             </div>
 
+            {tooBig ? (
+              <p className="rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                {formatBytes(file?.size ?? 0)} is too big for a browser tab (limit ~750 MB). Cut a shorter
+                piece, or export a smaller copy, then drop that in.
+              </p>
+            ) : null}
+
             {file ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={() => void run()} disabled={converting || (alreadyMp4 && Boolean(output))}>
+                <Button
+                  onClick={() => void run()}
+                  disabled={converting || tooBig || (alreadyMp4 && Boolean(output))}
+                >
                   {converting ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : alreadyMp4 ? (

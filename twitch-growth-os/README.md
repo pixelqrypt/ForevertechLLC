@@ -54,6 +54,8 @@ slow.
 **A YouTube link is not a source.** YouTube serves no CORS headers and its terms do not allow
 ripping, so the app cannot fetch a watch page — the **Convert** tab states this plainly and turns
 a video file you own into MP4 instead (FFmpeg WebAssembly, on the device), then adds it to Sources.
+A **direct** `.mp4`/`.webm` link from storage that allows browser downloads is fetched and
+converted the same way; page links (YouTube, Twitch) never are.
 It cannot fetch a watch page — and it does not train anything: detection is a
 loudness heuristic, not a model. To clip an episode you either own or are allowed to use, export
 the MP4 (YouTube Studio → Download for your own uploads) and drop it into Sources. Templates,
