@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  AppWindow,
   CheckCircle2,
   Download,
   Film,
+  Globe,
   Loader2,
+  Mic,
+  Monitor,
   MonitorPlay,
   Plug,
   Radio,
@@ -12,6 +16,7 @@ import {
   Square,
   Twitch,
   Upload,
+  Volume2,
   Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -40,6 +45,21 @@ const MIME_CANDIDATES = [
   'video/webm;codecs=vp8,opus',
   'video/webm',
 ];
+
+/** What the picker should suggest first; every browser still shows the full list. */
+type CaptureSurface = 'screen' | 'browser' | 'window';
+
+const SURFACE_LABELS: Record<CaptureSurface, string> = {
+  screen: 'entire screen',
+  browser: 'browser window',
+  window: 'app window',
+};
+
+const DISPLAY_SURFACE: Record<CaptureSurface, 'monitor' | 'browser' | 'window'> = {
+  screen: 'monitor',
+  browser: 'browser',
+  window: 'window',
+};
 
 /** The recording is rotated at this age even if the stream never goes quiet. */
 const MAX_SEGMENT_MS = 120_000;
@@ -90,6 +110,9 @@ export function LiveClipper({
   const [aspect, setAspect] = useLocalStorage<AspectChoice>('tgos.live.aspect.v1', 'vertical');
   const [memeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
   const [memeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
+  const [surface, setSurface] = useState<CaptureSurface | null>(null);
+  const [audioSource, setAudioSource] = useState<'screen' | 'mic' | null>(null);
+  const [micBusy, setMicBusy] = useState(false);
   const [level, setLevel] = useState(0);
   const [peakDb, setPeakDb] = useState(-100);
   const [elapsed, setElapsed] = useState(0);
@@ -278,13 +301,37 @@ export function LiveClipper({
     detectorRef.current.reset();
     chunksRef.current = [];
     setStatus('idle');
+    setSurface(null);
+    setAudioSource(null);
     setLevel(0);
     setPeakDb(-100);
     setElapsed(0);
     setBuffered(0);
   }, []);
 
-  const startCapture = useCallback(async () => {
+  /** (Re)build the loudness analyser for a stream; false when it has no audio. */
+  const wireAnalyser = useCallback((stream: MediaStream): boolean => {
+    const previous = audioContextRef.current;
+    audioContextRef.current = null;
+    analyserRef.current = null;
+    if (previous) void previous.close().catch(() => undefined);
+    if (stream.getAudioTracks().length === 0) return false;
+    try {
+      const context = new AudioContext();
+      void context.resume().catch(() => undefined);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(stream).connect(analyser);
+      audioContextRef.current = context;
+      analyserRef.current = analyser;
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const startCapture = useCallback(
+    async (surfaceChoice: CaptureSurface) => {
     setError('');
     setAudioWarning('');
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
@@ -300,15 +347,18 @@ export function LiveClipper({
 
     setStatus('starting');
     try {
+      // `displaySurface` only biases which tab of the picker opens; the browser
+      // still shows screen, window and tab, so nothing is hidden from the user.
       const constraints = {
-        video: { frameRate: 30 },
+        video: { frameRate: 30, displaySurface: DISPLAY_SURFACE[surfaceChoice] },
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         systemAudio: 'include',
-      } as MediaStreamConstraints;
-      const stream = await navigator.mediaDevices.getDisplayMedia(
-        constraints as DisplayMediaStreamOptions,
-      );
+        surfaceSwitching: 'include',
+        selfBrowserSurface: 'include',
+      } as unknown as DisplayMediaStreamOptions;
+      const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
       streamRef.current = stream;
+      setSurface(surfaceChoice);
       stream.getVideoTracks()[0]?.addEventListener('ended', () => stopCapture());
 
       const mimeType = MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type));
@@ -318,24 +368,10 @@ export function LiveClipper({
         ...(mimeType ? { mimeType } : {}),
       };
 
-      if (stream.getAudioTracks().length === 0) {
-        setAudioWarning(
-          'No audio was shared, so loud moments cannot be found automatically. Choose the window again and tick “Share audio” (Chrome) — or use “Clip that” by hand.',
-        );
-      } else {
-        try {
-          const context = new AudioContext();
-          void context.resume().catch(() => undefined);
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 2048;
-          context.createMediaStreamSource(stream).connect(analyser);
-          audioContextRef.current = context;
-          analyserRef.current = analyser;
-        } catch {
-          setAudioWarning(
-            'The captured audio could not be analysed, so automatic detection is off. “Clip that” still works.',
-          );
-        }
+      const hasScreenAudio = wireAnalyser(stream);
+      setAudioSource(hasScreenAudio ? 'screen' : null);
+      if (!hasScreenAudio) {
+        setAudioWarning('');
       }
 
       detectorRef.current.reset();
@@ -388,7 +424,9 @@ export function LiveClipper({
             : 'The capture did not start.',
       );
     }
-  }, [beginSegment, handleMoment, rotateSegment, stopCapture]);
+    },
+    [beginSegment, handleMoment, rotateSegment, stopCapture, wireAnalyser],
+  );
 
   useEffect(
     () => () => {
@@ -401,6 +439,46 @@ export function LiveClipper({
   function clipNow() {
     const now = Date.now();
     void makeClip({ startMs: now - clipSecondsRef.current * 1000, endMs: now });
+  }
+
+  /**
+   * Opera (and some Linux setups) will not hand over system audio with a
+   * screen share. The microphone keeps loud-moment detection working, and it is
+   * mixed into the recording so the clip is not silent.
+   */
+  async function useMicrophone() {
+    const current = streamRef.current;
+    if (!current) return;
+    setMicBusy(true);
+    setError('');
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      current.getAudioTracks().forEach((track) => track.stop());
+      const combined = new MediaStream([...current.getVideoTracks(), ...mic.getAudioTracks()]);
+      streamRef.current = combined;
+      const wired = wireAnalyser(combined);
+      setAudioSource(wired ? 'mic' : null);
+      // A new segment keeps the running buffer readable with the new audio.
+      rotateSegment();
+      toast.success(
+        wired
+          ? 'Microphone added — clips now include it and loud moments use it.'
+          : 'The microphone returned no audio the browser can analyse.',
+      );
+      if (!wired) {
+        setAudioWarning('The microphone produced no analysable audio, so automatic detection is off.');
+      }
+    } catch (caught) {
+      setAudioWarning(
+        caught instanceof Error && caught.name === 'NotAllowedError'
+          ? 'Microphone permission was refused, so loud moments cannot be detected. “Clip the last 30s” still works.'
+          : 'No microphone was available, so loud moments cannot be detected. “Clip the last 30s” still works.',
+      );
+    } finally {
+      setMicBusy(false);
+    }
   }
 
   function removeClip(id: string) {
@@ -502,46 +580,133 @@ export function LiveClipper({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <MonitorPlay className="h-4 w-4" />
-                1 · Share the game or stream
+                1 · What to capture
               </CardTitle>
               <CardDescription>
-                Chrome or Edge on a computer. Works for Warzone and any other game, desktop or
-                stream you can see — the browser records the window, not a platform API.
+                A whole screen, a browser window or an app window — recorded by the browser, on this
+                device. Nothing is pulled from a stream URL.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {live ? (
+              {live ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <Button variant="destructive" size="lg" onClick={stopCapture}>
                     <Square className="h-4 w-4" />
                     Stop clipping
                   </Button>
-                ) : (
-                  <Button
-                    size="lg"
-                    onClick={() => void startCapture()}
-                    disabled={status === 'starting'}
-                  >
-                    {status === 'starting' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Radio className="h-4 w-4" />
-                    )}
-                    {status === 'starting' ? 'Waiting for the window…' : 'Start live clipping'}
-                  </Button>
-                )}
-                {live ? (
-                  <Badge variant="outline" className="gap-1.5 tabular-nums">
-                    buffer {elapsedLabel(elapsed)}
+                  <Badge variant="outline" className="gap-1.5">
+                    {surface ? SURFACE_LABELS[surface] : 'capture'}
                   </Badge>
-                ) : null}
-              </div>
+                  <Badge variant={audioSource ? 'secondary' : 'outline'} className="gap-1.5">
+                    {audioSource === 'mic' ? (
+                      <Mic className="h-3 w-3" />
+                    ) : audioSource === 'screen' ? (
+                      <Volume2 className="h-3 w-3" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3" />
+                    )}
+                    {audioSource === 'mic'
+                      ? 'microphone'
+                      : audioSource === 'screen'
+                        ? 'shared audio'
+                        : 'no audio'}
+                  </Badge>
+                  <Badge variant="outline" className="gap-1.5 tabular-nums">
+                    {elapsedLabel(elapsed)}
+                  </Badge>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <Button
+                      size="lg"
+                      onClick={() => void startCapture('screen')}
+                      disabled={status === 'starting'}
+                    >
+                      {status === 'starting' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Monitor className="h-4 w-4" />
+                      )}
+                      Entire screen
+                    </Button>
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      onClick={() => void startCapture('browser')}
+                      disabled={status === 'starting'}
+                    >
+                      {status === 'starting' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Globe className="h-4 w-4" />
+                      )}
+                      Browser window
+                    </Button>
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      onClick={() => void startCapture('window')}
+                      disabled={status === 'starting'}
+                    >
+                      {status === 'starting' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <AppWindow className="h-4 w-4" />
+                      )}
+                      App window
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Each button opens the browser’s own picker with that choice pre-selected; the
+                    full list is still there, so you can change your mind. To clip an OBS scene,
+                    capture the OBS preview or a projector window under <strong>App window</strong>.
+                  </p>
+                </div>
+              )}
 
               <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-                <li>Press Start. The browser asks what to share — pick the game window.</li>
-                <li>Tick <strong>Share audio</strong> (Chrome) or the matching box, or moments cannot be found.</li>
+                <li>Pick a source and confirm it in the browser’s picker.</li>
+                <li>
+                  Turn on <strong>Share audio</strong> when the picker offers it. Opera may only offer
+                  it for a tab — if no audio arrives, use the microphone button below.
+                </li>
                 <li>Keep this tab open while you play. Recording stops when you press Stop.</li>
               </ol>
+
+              {live && !audioSource ? (
+                <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <p className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      No audio came with the share, so loud moments cannot be found yet. Share a tab
+                      with “Share audio”, or use your microphone here.
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void useMicrophone()}
+                      disabled={micBusy}
+                    >
+                      {micBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Mic className="h-3.5 w-3.5" />
+                      )}
+                      Use my microphone
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={stopCapture}>
+                      Start over
+                    </Button>
+                  </div>
+                  <p className="text-[11px]">
+                    With a microphone the clip’s sound is your microphone — the game audio is not
+                    captured in that case.
+                  </p>
+                </div>
+              ) : null}
 
               {live ? (
                 <div className="space-y-1">

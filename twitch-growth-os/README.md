@@ -76,9 +76,13 @@ The **Live** tab records a window you pick with the browser's own screen capture
 audio gets loud. It is the same loudness rule AutoClip uses on a file, running while the stream
 is still going.
 
-1. **Share.** Press **Start live clipping** and pick the game window. Tick **Share audio** — with
-   no audio track there is nothing to detect. Chrome or Edge on a computer; a phone browser has
-   no screen capture.
+1. **Capture.** Three buttons choose which tab the browser's picker opens on: **Entire screen**
+   (`displaySurface: monitor`), **Browser window** (`browser`) and **App window** (`window`).
+   They are hints — the picker always shows the full list. To clip an OBS scene, pick the OBS
+   preview or a projector window under **App window**. A phone browser has no screen capture.
+   Turn on **Share audio** when it is offered. Opera and some Linux setups only hand over audio
+   for a tab; when no audio arrives the panel offers **Use my microphone**, which both detects
+   loud moments and is mixed into the recording, so the clip is not silent.
 2. **Cut.** **Auto** opens a moment when the level rises 9 dB above the median of the last 30 s
    and closes it after 1.5 s back near that baseline, keeping 8 s of lead-in and 2 s of tail.
    **Manual** cuts only when you press **Clip the last 30 s**. Length is 15/30/45/60 s.
