@@ -19,6 +19,7 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
 | **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
 | **AutoClip**   | Loudness-based moment detection, platform presets (Shorts, TikTok, Reels, YouTube, square), burned-in captions and meme text, real FFmpeg renders in the browser. |
+| **Live**       | Screen-capture clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect.      |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
 | **Funnel**     | CTA library, UTM campaign links attributed to session + prompt, launch history.                                                   |
 | **Ops**        | Backlog columns, priority from votes, GitHub issue links, deploy dashboards, session progress.                                     |
@@ -67,6 +68,31 @@ It cannot fetch a watch page — and it does not train anything: detection is a
 loudness heuristic, not a model. To clip an episode you either own or are allowed to use, export
 the MP4 (YouTube Studio → Download for your own uploads) and drop it into Sources. Templates,
 captions and posting then apply to it normally.
+
+## Live clipping: cutting clips while you play
+
+The **Live** tab records a window you pick with the browser's own screen capture
+(`getDisplayMedia`), keeps a rolling buffer on the device, and cuts a clip when the captured
+audio gets loud. It is the same loudness rule AutoClip uses on a file, running while the stream
+is still going.
+
+1. **Share.** Press **Start live clipping** and pick the game window. Tick **Share audio** — with
+   no audio track there is nothing to detect. Chrome or Edge on a computer; a phone browser has
+   no screen capture.
+2. **Cut.** **Auto** opens a moment when the level rises 9 dB above the median of the last 30 s
+   and closes it after 1.5 s back near that baseline, keeping 8 s of lead-in and 2 s of tail.
+   **Manual** cuts only when you press **Clip the last 30 s**. Length is 15/30/45/60 s.
+3. **Keep.** Each clip appears with a player, **Download**, and **Add to Sources**, so AutoClip,
+   Clips and the rest of the app can use it. Meme text and the caption look come from the
+   AutoClip settings, so the two tabs stay in step.
+
+The recording is one segment: chunk 0 carries the WebM header, so dropping it would make the
+rest undecodable. The buffer therefore rotates only while the stream is quiet (after 60 s, or
+forced at 120 s), which keeps a moment from being split across two recordings.
+
+Stated plainly: the tab has to stay open, the buffer is memory only, and a browser cannot
+download a Twitch/YouTube/Kick stream URL — screen sharing is the supported route. Loudness is
+not understanding, so a quiet-but-funny moment is not found automatically: press the button.
 
 ## Publishing: what can actually post
 
@@ -253,6 +279,9 @@ src/lib/autoclip/templates.ts     Six libass caption templates, ASS colours, acc
 src/lib/autoclip/meme.ts          Classic top/bottom meme text, auto-fit sizes, ASS overlay
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
+src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
+src/lib/live/segment.ts           Recording segment offsets, rotation rule, timers
+src/components/twitch/live/LiveClipper.tsx  Live panel: capture, buffer, auto-cut, clips
 src/lib/publish/platforms.ts      What each network needs, and how it is reached
 src/lib/publish/youtube.ts        Resumable upload, byte progress, Google error messages
 src/lib/cloud/client.ts           Env-gated Supabase client (app runs without it)

@@ -1,0 +1,858 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Film,
+  Loader2,
+  MonitorPlay,
+  Plug,
+  Radio,
+  Scissors,
+  Square,
+  Twitch,
+  Upload,
+  Youtube,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import { EmptyState } from '@/components/ui/empty-state';
+import { ffmpegSupported, renderClip } from '@/lib/autoclip/ffmpeg';
+import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
+import { ASPECTS, type AspectChoice } from '@/lib/autoclip/types';
+import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
+import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
+import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
+import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
+import { putVideoFile } from '@/lib/sources/db';
+import { rememberSessionFile } from '@/lib/sources/blob';
+import { probeBlob } from '@/lib/sources/probe';
+import { useLocalStorage, uid } from '@/lib/storage';
+import { fetchMyChannel } from '@/lib/youtube/api';
+import type { TwitchCredentials, VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
+import { toast } from 'sonner';
+import { Panel, RealityNote, SectionHeading } from '../shared/shared';
+
+const MIME_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+
+/** The recording is rotated at this age even if the stream never goes quiet. */
+const MAX_SEGMENT_MS = 120_000;
+/** Earliest a quiet stream is rotated, so a moment is never split in two. */
+const QUIET_SEGMENT_MS = 60_000;
+/** One second of chunks keeps memory bounded and the cut close to the moment. */
+const CHUNK_MS = 1_000;
+
+interface LiveClip {
+  id: string;
+  title: string;
+  blob: Blob;
+  url: string;
+  createdAt: number;
+  seconds: number;
+  /** Non-empty when the clip is the uncut recording instead of a render. */
+  note: string;
+  ext: string;
+}
+
+interface LiveClipperProps {
+  onAddSource: (source: VideoSource) => void;
+  twitch: TwitchCredentials | null;
+  youtube: YouTubeCredentials | null;
+  onSaveTwitch: (credentials: TwitchCredentials | null) => void;
+  onSaveYouTube: (credentials: YouTubeCredentials | null) => void;
+}
+
+function download(clip: LiveClip): void {
+  const anchor = document.createElement('a');
+  anchor.href = clip.url;
+  anchor.download = `${clip.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.${clip.ext}`;
+  anchor.click();
+}
+
+export function LiveClipper({
+  onAddSource,
+  twitch,
+  youtube,
+  onSaveTwitch,
+  onSaveYouTube,
+}: LiveClipperProps) {
+  const [status, setStatus] = useState<'idle' | 'starting' | 'live'>('idle');
+  const [error, setError] = useState('');
+  const [audioWarning, setAudioWarning] = useState('');
+  const [mode, setMode] = useState<'auto' | 'manual'>('auto');
+  const [clipSeconds, setClipSeconds] = useState(30);
+  const [aspect, setAspect] = useLocalStorage<AspectChoice>('tgos.live.aspect.v1', 'vertical');
+  const [memeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
+  const [memeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
+  const [level, setLevel] = useState(0);
+  const [peakDb, setPeakDb] = useState(-100);
+  const [elapsed, setElapsed] = useState(0);
+  const [buffered, setBuffered] = useState(0);
+  const [moments, setMoments] = useState<LiveMoment[]>([]);
+  const [clips, setClips] = useState<LiveClip[]>([]);
+  const [working, setWorking] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [connecting, setConnecting] = useState<'twitch' | 'youtube' | null>(null);
+
+  const meme = useMemo<MemeText>(
+    () => ({ top: memeTop, bottom: memeBottom }),
+    [memeTop, memeBottom],
+  );
+  const memeActive = !memeIsEmpty(meme);
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const optionsRef = useRef<MediaRecorderOptions | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const segmentStartRef = useRef(0);
+  const startedAtRef = useRef(0);
+  const lastLoudAtRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const detectorRef = useRef(new SpikeDetector());
+  const busyRef = useRef(false);
+  const modeRef = useRef(mode);
+  const clipSecondsRef = useRef(clipSeconds);
+  const aspectRef = useRef(aspect);
+  const memeRef = useRef(meme);
+  const clipsRef = useRef<LiveClip[]>([]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+  useEffect(() => {
+    clipSecondsRef.current = clipSeconds;
+  }, [clipSeconds]);
+  useEffect(() => {
+    aspectRef.current = aspect;
+  }, [aspect]);
+  useEffect(() => {
+    memeRef.current = meme;
+  }, [meme]);
+  useEffect(() => {
+    clipsRef.current = clips;
+  }, [clips]);
+
+  const beginSegment = useCallback(() => {
+    const stream = streamRef.current;
+    const options = optionsRef.current;
+    if (!stream || !options) return;
+    chunksRef.current = [];
+    segmentStartRef.current = Date.now();
+    const recorder = new MediaRecorder(stream, options);
+    recorder.ondataavailable = (event) => {
+      if (!event.data.size) return;
+      chunksRef.current.push(event.data);
+      setBuffered(segmentBytes(chunksRef.current));
+    };
+    recorder.onerror = () => {
+      setError('The screen recorder stopped. Press Start again to keep clipping.');
+    };
+    recorder.start(CHUNK_MS);
+    recorderRef.current = recorder;
+  }, []);
+
+  const rotateSegment = useCallback(() => {
+    const recorder = recorderRef.current;
+    if (!recorder || recorder.state === 'inactive') {
+      beginSegment();
+      return;
+    }
+    recorder.onstop = () => {
+      recorder.onstop = null;
+      beginSegment();
+    };
+    try {
+      recorder.stop();
+    } catch {
+      beginSegment();
+    }
+  }, [beginSegment]);
+
+  const makeClip = useCallback(async (window: ClipWindow) => {
+    if (busyRef.current) return;
+    if (chunksRef.current.length === 0) {
+      setError('Nothing is buffered yet — give the capture another second and try again.');
+      return;
+    }
+    busyRef.current = true;
+    setWorking(true);
+    setProgress(0);
+    setError('');
+
+    const segmentStart = segmentStartRef.current;
+    const raw = new Blob(chunksRef.current, { type: 'video/webm' });
+    const offsets = clipOffsets(segmentStart, window, clipSecondsRef.current * 1000);
+    const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
+
+    try {
+      let blob = raw;
+      let ext = 'webm';
+      let note = '';
+      let seconds = Math.max(1, Math.round((Date.now() - segmentStart) / 1000));
+
+      if (ffmpegSupported()) {
+        try {
+          blob = await renderClip({
+            file: raw,
+            startMs: offsets.startMs,
+            endMs: offsets.endMs,
+            aspect: aspectRef.current,
+            meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
+            onProgress: (ratio) => setProgress(ratio),
+          });
+          ext = 'mp4';
+          seconds = wanted;
+        } catch (caught) {
+          note =
+            caught instanceof Error && caught.message
+              ? `The crop failed (${caught.message}). This download is the uncut recording.`
+              : 'The crop failed. This download is the uncut recording.';
+        }
+      } else {
+        note = 'This browser cannot crop video, so the download is the uncut WebM recording.';
+      }
+
+      const url = URL.createObjectURL(blob);
+      const createdAt = Date.now();
+      const clip: LiveClip = {
+        id: uid(),
+        title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
+        blob,
+        url,
+        createdAt,
+        seconds,
+        note,
+        ext,
+      };
+      setClips((previous) => [clip, ...previous].slice(0, 12));
+      toast.success(note ? 'Saved the recording — see the note on the clip.' : 'Live clip ready.');
+    } catch (caught) {
+      setError(
+        caught instanceof Error && caught.message ? caught.message : 'That clip could not be made.',
+      );
+    } finally {
+      busyRef.current = false;
+      setWorking(false);
+      setProgress(0);
+    }
+  }, []);
+
+  const handleMoment = useCallback(
+    (moment: LiveMoment) => {
+      setMoments((previous) => [moment, ...previous].slice(0, 6));
+      if (modeRef.current === 'auto') void makeClip(moment);
+    },
+    [makeClip],
+  );
+
+  const stopCapture = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        recorder.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    const context = audioContextRef.current;
+    audioContextRef.current = null;
+    analyserRef.current = null;
+    if (context) void context.close().catch(() => undefined);
+    detectorRef.current.reset();
+    chunksRef.current = [];
+    setStatus('idle');
+    setLevel(0);
+    setPeakDb(-100);
+    setElapsed(0);
+    setBuffered(0);
+  }, []);
+
+  const startCapture = useCallback(async () => {
+    setError('');
+    setAudioWarning('');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      setError(
+        'This browser cannot capture a screen. Chrome, Edge or Firefox on a computer can — a phone browser cannot.',
+      );
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setError('This browser has no video recorder (MediaRecorder), so live clipping cannot run here.');
+      return;
+    }
+
+    setStatus('starting');
+    try {
+      const constraints = {
+        video: { frameRate: 30 },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        systemAudio: 'include',
+      } as MediaStreamConstraints;
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        constraints as DisplayMediaStreamOptions,
+      );
+      streamRef.current = stream;
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => stopCapture());
+
+      const mimeType = MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type));
+      optionsRef.current = {
+        videoBitsPerSecond: 6_000_000,
+        audioBitsPerSecond: 128_000,
+        ...(mimeType ? { mimeType } : {}),
+      };
+
+      if (stream.getAudioTracks().length === 0) {
+        setAudioWarning(
+          'No audio was shared, so loud moments cannot be found automatically. Choose the window again and tick “Share audio” (Chrome) — or use “Clip that” by hand.',
+        );
+      } else {
+        try {
+          const context = new AudioContext();
+          void context.resume().catch(() => undefined);
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 2048;
+          context.createMediaStreamSource(stream).connect(analyser);
+          audioContextRef.current = context;
+          analyserRef.current = analyser;
+        } catch {
+          setAudioWarning(
+            'The captured audio could not be analysed, so automatic detection is off. “Clip that” still works.',
+          );
+        }
+      }
+
+      detectorRef.current.reset();
+      setMoments([]);
+      beginSegment();
+      startedAtRef.current = Date.now();
+      lastLoudAtRef.current = Date.now();
+      setStatus('live');
+
+      timerRef.current = window.setInterval(() => {
+        const now = Date.now();
+        setElapsed(now - startedAtRef.current);
+
+        const analyser = analyserRef.current;
+        if (analyser) {
+          const data = new Float32Array(analyser.fftSize);
+          analyser.getFloatTimeDomainData(data);
+          let sum = 0;
+          for (const value of data) sum += value * value;
+          const rms = Math.sqrt(sum / data.length);
+          const db = 20 * Math.log10(Math.max(rms, 1e-8));
+          setLevel(Math.max(0, Math.min(1, (db + 60) / 60)));
+          setPeakDb((current) => Math.max(current, db));
+          if (db > -38) lastLoudAtRef.current = now;
+          const moment = detectorRef.current.push(db, now);
+          if (moment) handleMoment(moment);
+        }
+
+        const segment = {
+          startMs: segmentStartRef.current,
+          endMs: now,
+          bytes: segmentBytes(chunksRef.current),
+          hasHeader: chunksRef.current.length > 0,
+        };
+        const rotate = shouldRotate(segment, now, {
+          maxAgeMs: MAX_SEGMENT_MS,
+          quietAfterMs: QUIET_SEGMENT_MS,
+          quietForMs: now - lastLoudAtRef.current,
+        });
+        if (rotate && !detectorRef.current.isOpen) rotateSegment();
+        else if (now - segmentStartRef.current > MAX_SEGMENT_MS) rotateSegment();
+      }, 1_000);
+    } catch (caught) {
+      setStatus('idle');
+      setError(
+        caught instanceof Error && caught.name === 'NotAllowedError'
+          ? 'Screen capture was cancelled or blocked. Press Start and pick the game window when the browser asks.'
+          : caught instanceof Error && caught.message
+            ? caught.message
+            : 'The capture did not start.',
+      );
+    }
+  }, [beginSegment, handleMoment, rotateSegment, stopCapture]);
+
+  useEffect(
+    () => () => {
+      stopCapture();
+      clipsRef.current.forEach((clip) => URL.revokeObjectURL(clip.url));
+    },
+    [stopCapture],
+  );
+
+  function clipNow() {
+    const now = Date.now();
+    void makeClip({ startMs: now - clipSecondsRef.current * 1000, endMs: now });
+  }
+
+  function removeClip(id: string) {
+    setClips((previous) => {
+      const target = previous.find((clip) => clip.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return previous.filter((clip) => clip.id !== id);
+    });
+  }
+
+  async function addToSources(clip: LiveClip) {
+    const id = uid();
+    let stored = true;
+    try {
+      await putVideoFile(id, clip.blob);
+    } catch {
+      stored = false;
+      rememberSessionFile(id, clip.blob);
+    }
+    const probe = await probeBlob(clip.blob).catch(() => null);
+    onAddSource({
+      id,
+      kind: 'file',
+      title: `${clip.title} (live)`,
+      url: null,
+      externalId: null,
+      fileName: `${clip.title}.${clip.ext}`,
+      fileSize: clip.blob.size,
+      durationS: probe?.durationS ?? clip.seconds,
+      width: probe?.width ?? null,
+      height: probe?.height ?? null,
+      thumbnailUrl: probe?.thumbnailUrl ?? null,
+      addedAt: Date.now(),
+      notes: 'Clipped during a live session.',
+      hasLocalFile: stored,
+      liveChatId: null,
+    });
+    toast.success(
+      stored
+        ? 'Added to Sources — AutoClip and Clips can use it now.'
+        : 'Added for this session only; this browser would not store the file.',
+    );
+  }
+
+  async function connectAccount(platform: 'twitch' | 'youtube') {
+    setConnecting(platform);
+    setError('');
+    try {
+      if (platform === 'twitch') {
+        const next = await connectTwitch();
+        onSaveTwitch(next);
+        toast.success(`Connected as ${next.displayName ?? next.login}.`);
+      } else {
+        const token = await connectGoogle();
+        const draft: YouTubeCredentials = {
+          apiKey: '',
+          accessToken: token.accessToken,
+          authKind: 'oauth',
+          expiresAt: token.expiresAt,
+        };
+        const channel = await fetchMyChannel(draft).catch(() => null);
+        onSaveYouTube({
+          ...draft,
+          channelTitle: channel?.title,
+          channelId: channel?.id,
+          validatedAt: Date.now(),
+        });
+        toast.success(channel ? `Connected to ${channel.title}.` : 'YouTube connected.');
+      }
+    } catch (caught) {
+      setError(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : 'That sign-in did not finish.',
+      );
+    } finally {
+      setConnecting(null);
+    }
+  }
+
+  const live = status === 'live';
+
+  return (
+    <div className="space-y-6">
+      <SectionHeading
+        title="Live clipping"
+        description="Clip as you play: share the game window once, and the loud moments are cut into clips while the stream is still running."
+        actions={
+          <Badge variant="outline" className="gap-1.5">
+            <Radio className="h-3 w-3" />
+            {live ? `Recording · ${elapsedLabel(elapsed)}` : 'Not recording'}
+          </Badge>
+        }
+      />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <MonitorPlay className="h-4 w-4" />
+                1 · Share the game or stream
+              </CardTitle>
+              <CardDescription>
+                Chrome or Edge on a computer. Works for Warzone and any other game, desktop or
+                stream you can see — the browser records the window, not a platform API.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {live ? (
+                  <Button variant="destructive" size="lg" onClick={stopCapture}>
+                    <Square className="h-4 w-4" />
+                    Stop clipping
+                  </Button>
+                ) : (
+                  <Button
+                    size="lg"
+                    onClick={() => void startCapture()}
+                    disabled={status === 'starting'}
+                  >
+                    {status === 'starting' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Radio className="h-4 w-4" />
+                    )}
+                    {status === 'starting' ? 'Waiting for the window…' : 'Start live clipping'}
+                  </Button>
+                )}
+                {live ? (
+                  <Badge variant="outline" className="gap-1.5 tabular-nums">
+                    buffer {elapsedLabel(elapsed)}
+                  </Badge>
+                ) : null}
+              </div>
+
+              <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+                <li>Press Start. The browser asks what to share — pick the game window.</li>
+                <li>Tick <strong>Share audio</strong> (Chrome) or the matching box, or moments cannot be found.</li>
+                <li>Keep this tab open while you play. Recording stops when you press Stop.</li>
+              </ol>
+
+              {live ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Captured audio</span>
+                    <span className="tabular-nums">loudest {Math.round(peakDb)} dB</span>
+                  </div>
+                  <Progress value={level * 100} />
+                  <p className="text-[11px] text-muted-foreground">
+                    {buffered > 0
+                      ? `${(buffered / 1024 / 1024).toFixed(1)} MB buffered. A quiet stretch restarts the buffer so it stays small.`
+                      : 'Waiting for the first second of video…'}
+                  </p>
+                </div>
+              ) : null}
+
+              {audioWarning ? (
+                <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {audioWarning}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Scissors className="h-4 w-4" />
+                2 · When to cut
+              </CardTitle>
+              <CardDescription>
+                Auto cuts a clip when the action ends; Manual only cuts when you press the button.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant={mode === 'auto' ? 'default' : 'outline'}
+                  aria-pressed={mode === 'auto'}
+                  onClick={() => setMode('auto')}
+                >
+                  Auto-clip loud moments
+                </Button>
+                <Button
+                  size="sm"
+                  variant={mode === 'manual' ? 'default' : 'outline'}
+                  aria-pressed={mode === 'manual'}
+                  onClick={() => setMode('manual')}
+                >
+                  Manual only
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Clip length</span>
+                {[15, 30, 45, 60].map((seconds) => (
+                  <Button
+                    key={seconds}
+                    size="sm"
+                    variant={clipSeconds === seconds ? 'default' : 'outline'}
+                    aria-pressed={clipSeconds === seconds}
+                    onClick={() => setClipSeconds(seconds)}
+                  >
+                    {seconds}s
+                  </Button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Output</span>
+                {(Object.keys(ASPECTS) as AspectChoice[]).map((choice) => (
+                  <Button
+                    key={choice}
+                    size="sm"
+                    variant={aspect === choice ? 'default' : 'outline'}
+                    aria-pressed={aspect === choice}
+                    onClick={() => setAspect(choice)}
+                  >
+                    {ASPECTS[choice].label.split(' · ')[0]}
+                  </Button>
+                ))}
+                {memeActive ? (
+                  <Badge variant="outline" className="gap-1.5">
+                    meme text on
+                  </Badge>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={clipNow} disabled={!live || working}>
+                  {working ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />}
+                  {working ? 'Cutting…' : `Clip the last ${clipSeconds}s`}
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {memeActive
+                    ? 'Uses the meme text and caption style from AutoClip.'
+                    : 'Vertical, captions and meme text come from AutoClip when they are set.'}
+                </span>
+              </div>
+
+              {working ? <Progress value={progress * 100} /> : null}
+
+              {moments.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Loud moments found
+                  </p>
+                  <ul className="space-y-1">
+                    {moments.map((moment, index) => (
+                      <li
+                        key={`${moment.startMs}-${index}`}
+                        className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs"
+                      >
+                        <span className="tabular-nums text-muted-foreground">
+                          {new Date(moment.startMs).toLocaleTimeString()} ·{' '}
+                          {Math.round((moment.endMs - moment.startMs) / 1000)}s · peak{' '}
+                          {Math.round(moment.peakDb)} dB
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2"
+                          onClick={() => void makeClip(moment)}
+                          disabled={working}
+                        >
+                          Clip
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Film className="h-4 w-4" />
+                3 · Clips from this session
+              </CardTitle>
+              <CardDescription>
+                Download one, or add it to Sources so AutoClip, Clips and the Convert tab can use it.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {error ? (
+                <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                  {error}
+                </p>
+              ) : null}
+
+              {clips.length === 0 ? (
+                <EmptyState
+                  title="No live clips yet"
+                  description="Start the capture and play. Clips appear here as they are cut."
+                  icon={<Film className="h-8 w-8" />}
+                />
+              ) : (
+                <ul className="space-y-3">
+                  {clips.map((clip) => (
+                    <li key={clip.id} className="rounded-lg border p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{clip.title}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {clip.seconds}s · {(clip.blob.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                            {new Date(clip.createdAt).toLocaleTimeString()}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button size="sm" variant="outline" onClick={() => download(clip)}>
+                            <Download className="h-3.5 w-3.5" />
+                            Download
+                          </Button>
+                          <Button size="sm" onClick={() => void addToSources(clip)}>
+                            <Upload className="h-3.5 w-3.5" />
+                            Add to Sources
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => removeClip(clip.id)}
+                            aria-label={`Remove ${clip.title}`}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </div>
+                      {clip.note ? (
+                        <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+                          {clip.note}
+                        </p>
+                      ) : null}
+                      <video
+                        className="mt-2 w-full rounded border"
+                        src={clip.url}
+                        controls
+                        preload="metadata"
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          <Panel title="Connect to go live" description="One button per account — no forms, no checkboxes.">
+            <div className="space-y-2">
+              <Button
+                className="w-full justify-start"
+                variant={twitch ? 'secondary' : 'default'}
+                onClick={() => void connectAccount('twitch')}
+                disabled={connecting !== null}
+              >
+                {connecting === 'twitch' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Twitch className="h-4 w-4" />
+                )}
+                {twitch ? `${twitch.displayName || twitch.login} · Twitch` : 'Connect Twitch'}
+              </Button>
+              {!twitchSignInReady ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Twitch sign-in needs <code>VITE_TWITCH_CLIENT_ID</code> from the site owner. Chat
+                  capture still works from a channel name.
+                </p>
+              ) : null}
+
+              <Button
+                className="w-full justify-start"
+                variant={youtube ? 'secondary' : 'default'}
+                onClick={() => void connectAccount('youtube')}
+                disabled={connecting !== null}
+              >
+                {connecting === 'youtube' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Youtube className="h-4 w-4" />
+                )}
+                {youtube ? `${youtube.channelTitle || 'YouTube'} · connected` : 'Connect YouTube'}
+              </Button>
+              {!googleSignInReady ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Google sign-in needs <code>VITE_GOOGLE_CLIENT_ID</code> from the site owner.
+                  Clipping does not need it.
+                </p>
+              ) : null}
+
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <Button size="sm" variant="outline" asChild>
+                  <a href="https://dashboard.twitch.tv/" target="_blank" rel="noreferrer noopener">
+                    <Twitch className="h-3.5 w-3.5" />
+                    Twitch dashboard
+                  </a>
+                </Button>
+                <Button size="sm" variant="outline" asChild>
+                  <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer noopener">
+                    <Youtube className="h-3.5 w-3.5" />
+                    YouTube Studio
+                  </a>
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Kick, TikTok, Instagram and X have no upload or clipping API this page can call from
+                a browser. The buttons above open your dashboards so you can post there by hand.
+              </p>
+            </div>
+          </Panel>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Plug className="h-4 w-4" />
+                What this can and cannot do
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs text-muted-foreground">
+              <p className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                Records the window you pick, on this device — any game, any platform, no platform
+                login needed to clip.
+              </p>
+              <p className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 w-3.5 shrink-0 text-emerald-600" />
+                Finds loud moments from the captured audio and cuts them with the same FFmpeg engine
+                as AutoClip, including meme text and the caption style you picked.
+              </p>
+              <p className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                It cannot pull a Twitch, YouTube or Kick stream URL: browsers are blocked from that,
+                and it is against their terms. Sharing the window is the supported route.
+              </p>
+              <p className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                Loudness is not understanding: quiet-but-funny moments are not detected. Use “Clip the
+                last 30s” for those.
+              </p>
+              <RealityNote>
+                Nothing is uploaded and nothing is posted. The capture lives in this tab's memory and
+                is gone when you close it or press Stop — download or add a clip to Sources to keep
+                it.
+              </RealityNote>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

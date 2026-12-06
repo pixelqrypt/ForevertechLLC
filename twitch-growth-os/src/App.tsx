@@ -7,6 +7,7 @@ import { ClipStudio } from '@/components/twitch/clips/ClipStudio';
 import { CommunityBuildRoom } from '@/components/twitch/community/CommunityBuildRoom';
 import { VideoConverter } from '@/components/twitch/convert/VideoConverter';
 import { FunnelConsole } from '@/components/twitch/funnel/FunnelConsole';
+import { LiveClipper } from '@/components/twitch/live/LiveClipper';
 import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
@@ -277,6 +278,13 @@ function App() {
           </div>
 
           <TabsContent value="live" className="space-y-6">
+            <LiveClipper
+              onAddSource={addSource}
+              twitch={growth.credentials}
+              youtube={youtubeCredentials}
+              onSaveTwitch={growth.saveCredentials}
+              onSaveYouTube={setYouTubeCredentials}
+            />
             <LiveHostMode growth={growth} onNavigate={setTab} />
           </TabsContent>
 
