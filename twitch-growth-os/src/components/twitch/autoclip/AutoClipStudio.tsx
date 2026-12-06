@@ -11,6 +11,7 @@ import {
   Scissors,
   Send,
   Sparkles,
+  Type,
   Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -38,10 +39,19 @@ import {
   type TemplateId,
 } from '@/lib/autoclip/templates';
 import { extractAccent } from '@/lib/autoclip/palette';
+import {
+  fitMemeText,
+  memeBottomReserve,
+  memeIsEmpty,
+  type MemeText,
+} from '@/lib/autoclip/meme';
 import { buildJobs, buildMetadata, clipFileName, timestampLabel } from '@/lib/autoclip/plan';
 import {
   ASPECTS,
+  applyExportPreset,
   DEFAULT_AUTOCLIP_SETTINGS,
+  EXPORT_PRESETS,
+  matchExportPreset,
   type AspectChoice,
   type AutoClipCandidate,
   type AutoClipJob,
@@ -71,6 +81,30 @@ interface RenderState {
 }
 
 const CLIPPABLE = new Set(['file', 'direct']);
+
+/** One meme line in the preview tile; the render itself is drawn by libass. */
+function MemePreviewLine({ lines, fontSize }: { lines: string[]; fontSize: number }) {
+  if (lines.length === 0) return null;
+  return (
+    <span
+      className="block break-words"
+      style={{
+        color: '#fff',
+        fontWeight: 900,
+        lineHeight: 1.15,
+        fontSize: `${Math.max(6, fontSize)}px`,
+        textShadow:
+          '0 0 1px #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000',
+      }}
+    >
+      {lines.map((line, index) => (
+        <span key={`${index}-${line}`} className="block">
+          {line}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 function downloadBlob(name: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
@@ -108,6 +142,13 @@ export function AutoClipStudio({
     DEFAULT_TEMPLATE_ID,
   );
   const [accent, setAccent] = useLocalStorage('tgos.autoclip.accent.v1', '#7c3aed');
+  const [memeTop, setMemeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
+  const [memeBottom, setMemeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
+  const meme = useMemo<MemeText>(() => ({ top: memeTop, bottom: memeBottom }), [memeTop, memeBottom]);
+  const memeActive = !memeIsEmpty(meme);
+  const activePreset = matchExportPreset(settings);
+  const frame = ASPECTS[settings.aspect];
+  const previewScale = 140 / frame.width;
   const [matching, setMatching] = useState(false);
   const matchInputRef = useRef<HTMLInputElement>(null);
   const [detecting, setDetecting] = useState(false);
@@ -121,6 +162,18 @@ export function AutoClipStudio({
     () => buildJobs(candidates.filter((candidate) => !excluded.includes(candidate.id)), cues),
     [candidates, excluded, cues],
   );
+  const topFit = useMemo(
+    () => fitMemeText(meme.top.toUpperCase(), frame.width, frame.height),
+    [meme.top, frame.width, frame.height],
+  );
+  const bottomFit = useMemo(
+    () => fitMemeText(meme.bottom.toUpperCase(), frame.width, frame.height),
+    [meme.bottom, frame.width, frame.height],
+  );
+  const memeSummary = [meme.top.trim(), meme.bottom.trim()]
+    .filter(Boolean)
+    .join(' / ')
+    .toUpperCase();
 
   const [renders, setRenders] = useState<Record<string, RenderState>>({});
   const [rendered, setRendered] = useState<Record<string, Blob>>({});
@@ -232,6 +285,7 @@ export function AutoClipStudio({
             endMs: job.endMs,
             aspect: settings.aspect,
             cues: windowCues,
+            meme,
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
                 ? (width, height) =>
@@ -241,6 +295,8 @@ export function AutoClipStudio({
                       clipStartMs: job.startMs,
                       templateId,
                       accent,
+                      // Captions move up so the meme's bottom line stays readable.
+                      reservedBottom: memeBottomReserve(meme, width, height),
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
@@ -270,8 +326,8 @@ export function AutoClipStudio({
       if (settings.burnCaptions && clipsWithoutCaptions > 0) {
         toast.warning(
           clipsWithoutCaptions === 1
-            ? 'One clip had no transcript lines inside its range, so it rendered without captions. Check the transcript timings in step 4.'
-            : `${clipsWithoutCaptions} clips had no transcript lines inside their range, so they rendered without captions. Check the transcript timings in step 4.`,
+            ? 'One clip had no transcript lines inside its range, so it rendered without captions. Check the transcript timings in step 5.'
+            : `${clipsWithoutCaptions} clips had no transcript lines inside their range, so they rendered without captions. Check the transcript timings in step 5.`,
         );
       }
     } finally {
@@ -499,6 +555,33 @@ export function AutoClipStudio({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              <div className="space-y-1.5">
+                <Label>Platform preset</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {EXPORT_PRESETS.map((preset) => {
+                    const selected = activePreset?.id === preset.id;
+                    return (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="sm"
+                        variant={selected ? 'default' : 'outline'}
+                        aria-pressed={selected}
+                        title={preset.note}
+                        onClick={() => setSettings(applyExportPreset(settings, preset))}
+                      >
+                        {preset.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {activePreset
+                    ? activePreset.note
+                    : 'A preset sets the canvas and the clip length in one click; the fields below fine-tune it.'}
+                </p>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label>Clips</Label>
@@ -689,7 +772,96 @@ export function AutoClipStudio({
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">4 · Transcript (optional)</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Type className="h-4 w-4" />
+                4 · Meme text (optional)
+              </CardTitle>
+              <CardDescription>
+                Classic meme lines burned over the whole clip: white bold capitals with a black
+                outline. Empty fields add nothing.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-col gap-4 sm:flex-row">
+                <div
+                  className="flex w-[140px] shrink-0 flex-col justify-between self-start overflow-hidden rounded border bg-gradient-to-b from-zinc-700 to-zinc-950 p-1.5 text-center"
+                  style={{ aspectRatio: `${frame.width} / ${frame.height}` }}
+                  aria-label="Meme placement preview"
+                >
+                  <div>
+                    <MemePreviewLine
+                      lines={topFit.lines}
+                      fontSize={topFit.fontSize * previewScale}
+                    />
+                  </div>
+                  <div className="flex flex-1 items-center justify-center">
+                    {topFit.lines.length === 0 && bottomFit.lines.length === 0 ? (
+                      <span className="text-[9px] text-white/40">no meme text</span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <MemePreviewLine
+                      lines={bottomFit.lines}
+                      fontSize={bottomFit.fontSize * previewScale}
+                    />
+                  </div>
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="meme-top">Top line</Label>
+                    <Input
+                      id="meme-top"
+                      value={memeTop}
+                      onChange={(event) => setMemeTop(event.target.value)}
+                      placeholder="WHEN THE CLIP FINALLY LANDS"
+                      maxLength={120}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="meme-bottom">Bottom line</Label>
+                    <Input
+                      id="meme-bottom"
+                      value={memeBottom}
+                      onChange={(event) => setMemeBottom(event.target.value)}
+                      placeholder="GG"
+                      maxLength={120}
+                    />
+                  </div>
+
+                  {topFit.truncated || bottomFit.truncated ? (
+                    <p className="rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      One line is too long for this frame at a readable size, so it will be cut with
+                      … in the render. Shorten it to keep every word.
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      Text is uppercased in the render. Captions shift above the bottom line when
+                      both are on.
+                    </span>
+                    {memeActive ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setMemeTop('');
+                          setMemeBottom('');
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">5 · Transcript (optional)</CardTitle>
               <CardDescription>
                 Paste an .srt / .vtt file or transcript text. Captions and titles come only from these lines.
               </CardDescription>
@@ -722,7 +894,7 @@ export function AutoClipStudio({
             description={
               candidates.length === 0
                 ? 'Detected moments appear here. Nothing is generated until you ask.'
-                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}`
+                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}${memeActive ? ' · meme text' : ''}`
             }
             actions={
               <Button
@@ -789,6 +961,11 @@ export function AutoClipStudio({
                                 ? 'No transcript lines in this range — this clip renders without captions.'
                                 : `${captionLines} transcript line${captionLines === 1 ? '' : 's'} will be burned in.`}
                           </p>
+                          {memeActive ? (
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              Meme text burns in: {memeSummary}
+                            </p>
+                          ) : null}
                         </div>
                       </div>
 
@@ -859,7 +1036,7 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Send className="h-4 w-4" />
-                5 · Publishing
+                6 · Publishing
               </CardTitle>
               <CardDescription>
                 Connect the accounts you post from, then press Post on a rendered clip.

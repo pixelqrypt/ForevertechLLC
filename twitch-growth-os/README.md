@@ -18,7 +18,7 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
 | **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
-| **AutoClip**   | Loudness-based moment detection, 9:16 / 16:9 / 1:1 crops, burned-in captions from your transcript, real FFmpeg renders in the browser. |
+| **AutoClip**   | Loudness-based moment detection, platform presets (Shorts, TikTok, Reels, YouTube, square), burned-in captions and meme text, real FFmpeg renders in the browser. |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
 | **Funnel**     | CTA library, UTM campaign links attributed to session + prompt, launch history.                                                   |
 | **Ops**        | Backlog columns, priority from votes, GitHub issue links, deploy dashboards, session progress.                                     |
@@ -45,7 +45,12 @@ reimplements the part that matters on top of **ffmpeg.wasm**:
    each a real libass style (font size scaled to the canvas, outline, box or shadow, placement).
    **Match a screenshot** reads an image on this device, finds its most vivid colour and uses it
    as the Brand/Neon accent, so captions match the channel instead of a preset.
-5. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
+5. **Meme text.** Optional top and bottom lines, drawn as a second libass pass over the whole
+   clip: white bold capitals with a black outline, sized to fit the frame and cut with `…`
+   rather than running off the edge. When captions are on, the caption block moves up so the two
+   never overlap. This follows [meme-maker](https://github.com/SudoDEMON/meme-maker) (ISC), which
+   draws top/bottom captions before the crop; here the same idea is an ASS overlay.
+6. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
    (1080×1920, 1920×1080 or 1080×1080), encodes H.264/AAC and returns an MP4 you can download.
    Rendering is single-threaded WASM, so a 30 s clip takes tens of seconds; nothing is uploaded.
 
@@ -240,11 +245,12 @@ src/lib/youtube/api.ts            YouTube client: videos, liveBroadcasts, liveCh
 src/lib/sources/url.ts            Link parsing, timestamp deep links, embed URLs
 src/lib/sources/probe.ts          Duration/dimensions/thumbnail probing for URLs and files
 src/lib/sources/db.ts             IndexedDB blob store for local video files
-src/lib/autoclip/types.ts         Shared autoclipper vocabulary and aspect presets
+src/lib/autoclip/types.ts         Shared autoclipper vocabulary, platform export presets
 src/lib/autoclip/detect.ts        Loudness profile, window scoring, audio decoding
 src/lib/autoclip/transcript.ts    SRT/VTT parsing, caption text, ASS documents for libass
 src/lib/autoclip/ffmpeg.ts        ffmpeg.wasm loader, filter graph, render + progress
 src/lib/autoclip/templates.ts     Six libass caption templates, ASS colours, accent handling
+src/lib/autoclip/meme.ts          Classic top/bottom meme text, auto-fit sizes, ASS overlay
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
 src/lib/publish/platforms.ts      What each network needs, and how it is reached
@@ -375,6 +381,17 @@ impossible in a browser.
 AutoClip ([zhouxiaoka/autoclip](https://github.com/zhouxiaoka/autoclip), MIT) defines the
 auto-clipping workflow this tab follows. This implementation shares no code with it: the
 original is Python/Tauri, this one is TypeScript + ffmpeg.wasm.
+
+Meme text ([SudoDEMON/meme-maker](https://github.com/SudoDEMON/meme-maker), ISC) is the model
+for the top/bottom overlay: captions drawn with the picture, each line positioned and sized on
+its own. That project renders with ffmpeg `drawtext` on the command line; this one builds a
+second ASS document so it runs inside ffmpeg.wasm.
+
+Platform presets — Shorts, TikTok, Reels, YouTube, square — follow the way
+[clipcutter](https://github.com/pandeymynk/clipcutter),
+[auto-video-editor](https://github.com/kiy0ni/auto-video-editor) and
+[Prompt2Clip](https://github.com/Jit-Roy/Prompt2Clip) organise their output: pick the platform,
+and its canvas and length limits are applied for you.
 
 ## License
 

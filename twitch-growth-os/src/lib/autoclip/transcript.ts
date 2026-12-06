@@ -170,7 +170,7 @@ export function captionTextFor(
   return text.trim();
 }
 
-function assTimestamp(ms: number): string {
+export function assTimestamp(ms: number): string {
   const clamped = Math.max(0, Math.round(ms));
   const centiseconds = Math.floor((clamped % 1000) / 10);
   const totalSeconds = Math.floor(clamped / 1000);
@@ -201,7 +201,7 @@ function wrapLines(text: string, maxChars = MAX_LINE_CHARS): string[] {
   return lines;
 }
 
-function escapeAssText(text: string): string {
+export function escapeAssText(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\{/g, '\\{').replace(/\}/g, '\\}');
 }
 

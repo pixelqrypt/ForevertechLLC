@@ -8,6 +8,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
 import { ASPECTS, type AspectChoice, type Cue } from './types';
+import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
 
 // The loader and its worker are bundled (a cross-origin worker cannot be built);
 // only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
@@ -93,6 +94,8 @@ export interface FFmpegArgsOptions {
   durationS: number;
   aspect: AspectChoice;
   hasCaptions: boolean;
+  /** Draw the top/bottom meme text from `meme.ass`. */
+  hasMeme?: boolean;
   input: string;
   output: string;
 }
@@ -109,6 +112,8 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
     'setsar=1',
   ];
   if (options.hasCaptions) filters.push('subtitles=subs.ass:fontsdir=/');
+  // A second libass pass: meme text sits above the captions, never under them.
+  if (options.hasMeme) filters.push('subtitles=meme.ass:fontsdir=/');
 
   return [
     '-ss',
@@ -148,6 +153,8 @@ export interface RenderRequest {
   cues?: Cue[];
   /** Returns the ASS document for the shifted captions, or null. */
   buildCaptions?: (width: number, height: number) => string | null;
+  /** Classic top/bottom meme text drawn over the whole clip. */
+  meme?: MemeText | null;
   /** Called when captions were requested but could not be burned in. */
   onNotice?: (message: string) => void;
   onProgress?: (ratio: number) => void;
@@ -171,18 +178,28 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
   try {
     await ffmpeg.writeFile(input, new Uint8Array(await request.file.arrayBuffer()));
 
-    let hasCaptions = false;
     const ass = request.buildCaptions?.(width, height) ?? null;
-    if (ass) {
-      await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
+    const meme =
+      request.meme && !memeIsEmpty(request.meme)
+        ? buildMemeAss(request.meme, { width, height, durationMs: durationS * 1000 })
+        : null;
+
+    let hasCaptions = false;
+    let hasMeme = false;
+    if (ass) await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
+    if (meme) await ffmpeg.writeFile('meme.ass', new TextEncoder().encode(meme));
+
+    // One font download serves both passes; writeFile detaches its argument, so
+    // loadFont() hands over a fresh copy every time.
+    if (ass || meme) {
       const font = await loadFont();
       if (font) {
         await ffmpeg.writeFile(FONT_FILE, font);
-        hasCaptions = true;
+        hasCaptions = Boolean(ass);
+        hasMeme = Boolean(meme);
       } else {
-        request.onNotice?.(
-          'Captions were skipped for this clip: the caption font could not be downloaded.',
-        );
+        const missing = [ass ? 'Captions' : '', meme ? 'Meme text' : ''].filter(Boolean).join(' and ');
+        request.onNotice?.(`${missing} skipped for this clip: the caption font could not be downloaded.`);
       }
     }
 
@@ -191,6 +208,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       durationS,
       aspect: request.aspect,
       hasCaptions,
+      hasMeme,
       input,
       output,
     });
@@ -210,6 +228,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       ffmpeg.deleteFile(input).catch(() => undefined),
       ffmpeg.deleteFile(output).catch(() => undefined),
       ffmpeg.deleteFile('subs.ass').catch(() => undefined),
+      ffmpeg.deleteFile('meme.ass').catch(() => undefined),
     ]);
   }
 }

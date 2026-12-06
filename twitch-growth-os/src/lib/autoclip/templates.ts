@@ -218,6 +218,8 @@ export interface TemplateAssOptions {
   /** #rrggbb accent, used by the brand template. */
   accent?: string;
   fontName?: string;
+  /** Extra bottom margin (px) so captions clear bottom-edge meme text. */
+  reservedBottom?: number;
 }
 
 /** Build the ASS document for a clip using the chosen template. */
@@ -227,12 +229,14 @@ export function assFromTemplate(cues: Cue[], options: TemplateAssOptions): strin
   const accent = options.accent ?? '#7c3aed';
   const { height } = options;
 
-  const marginV =
+  const placedMarginV =
     template.vertical === 'top'
       ? Math.round(height * 0.07)
       : template.vertical === 'middle'
         ? Math.round(height * 0.3)
         : Math.round(height * 0.12);
+  const reserved = template.vertical === 'bottom' ? Math.max(0, options.reservedBottom ?? 0) : 0;
+  const marginV = placedMarginV + reserved;
 
   const resolved: AssStyleOverrides = {
     ...style,

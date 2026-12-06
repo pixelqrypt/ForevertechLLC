@@ -53,3 +53,87 @@ export const DEFAULT_AUTOCLIP_SETTINGS: AutoClipSettings = {
   aspect: 'vertical',
   burnCaptions: true,
 };
+
+/**
+ * One click sets the canvas and the clip length a platform accepts.
+ *
+ * Every clipper worth copying (clipcutter, auto-video-editor, Prompt2Clip's
+ * roadmap) organises its output around platform presets rather than raw pixel
+ * sizes, because "9:16, up to 60 seconds" is the thing a creator actually knows.
+ */
+export interface ExportPreset {
+  id: string;
+  label: string;
+  note: string;
+  aspect: AspectChoice;
+  minSeconds: number;
+  maxSeconds: number;
+}
+
+export const EXPORT_PRESETS: ExportPreset[] = [
+  {
+    id: 'shorts',
+    label: 'Shorts',
+    note: '9:16 · 15–60 s — YouTube Shorts',
+    aspect: 'vertical',
+    minSeconds: 15,
+    maxSeconds: 60,
+  },
+  {
+    id: 'tiktok',
+    label: 'TikTok',
+    note: '9:16 · 13–60 s — TikTok',
+    aspect: 'vertical',
+    minSeconds: 13,
+    maxSeconds: 60,
+  },
+  {
+    id: 'reels',
+    label: 'Reels',
+    note: '9:16 · 15–90 s — Instagram Reels',
+    aspect: 'vertical',
+    minSeconds: 15,
+    maxSeconds: 90,
+  },
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    note: '16:9 · 30–120 s — a full-width YouTube clip',
+    aspect: 'landscape',
+    minSeconds: 30,
+    maxSeconds: 120,
+  },
+  {
+    id: 'square',
+    label: 'Square',
+    note: '1:1 · 15–60 s — feed posts',
+    aspect: 'square',
+    minSeconds: 15,
+    maxSeconds: 60,
+  },
+];
+
+/** Apply a preset without touching the clip count or the caption setting. */
+export function applyExportPreset(
+  settings: AutoClipSettings,
+  preset: ExportPreset,
+): AutoClipSettings {
+  return {
+    ...settings,
+    aspect: preset.aspect,
+    minSeconds: preset.minSeconds,
+    maxSeconds: preset.maxSeconds,
+  };
+}
+
+/** Which preset the current settings match exactly, if any. */
+export function matchExportPreset(settings: AutoClipSettings): ExportPreset | null {
+  return (
+    EXPORT_PRESETS.find(
+      (preset) =>
+        preset.aspect === settings.aspect &&
+        preset.minSeconds === settings.minSeconds &&
+        preset.maxSeconds === settings.maxSeconds,
+    ) ?? null
+  );
+}
