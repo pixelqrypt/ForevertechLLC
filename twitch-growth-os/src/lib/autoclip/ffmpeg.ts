@@ -130,6 +130,8 @@ export interface FFmpegArgsOptions {
   hasMeme?: boolean;
   input: string;
   output: string;
+  /** x264 speed preset; live cuts trade a little size for finishing sooner. */
+  preset?: 'veryfast' | 'ultrafast';
 }
 
 /**
@@ -159,7 +161,7 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
     '-c:v',
     'libx264',
     '-preset',
-    'veryfast',
+    options.preset ?? 'veryfast',
     '-crf',
     '23',
     '-pix_fmt',
@@ -192,6 +194,8 @@ export interface RenderRequest {
   onProgress?: (ratio: number) => void;
   /** What the render is doing, so the UI is never a bare spinner. */
   onStage?: (stage: RenderStage) => void;
+  /** Speed preset for this render; live clips use the faster one. */
+  preset?: 'veryfast' | 'ultrafast';
   onLog?: LogHandler;
 }
 
@@ -249,6 +253,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       hasMeme,
       input,
       output,
+      preset: request.preset,
     });
 
     request.onStage?.('encoding');

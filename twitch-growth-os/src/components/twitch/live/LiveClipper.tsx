@@ -289,6 +289,8 @@ export function LiveClipper({
             meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
             onProgress: (ratio) => setProgress(ratio),
             onStage: setStage,
+            // A live cut has to land while the moment is still fresh.
+            preset: 'ultrafast',
           });
           ext = 'mp4';
           seconds = wanted;
