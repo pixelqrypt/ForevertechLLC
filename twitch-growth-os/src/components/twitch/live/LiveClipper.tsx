@@ -13,6 +13,7 @@ import {
   Plug,
   Radio,
   Scissors,
+  Speech,
   Square,
   Twitch,
   Upload,
@@ -22,7 +23,10 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ffmpegSupported, renderClip } from '@/lib/autoclip/ffmpeg';
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
@@ -31,6 +35,14 @@ import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth
 import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
 import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
 import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
+import {
+  DEFAULT_KEYWORDS,
+  SPEECH_LANGUAGES,
+  findSpokenKeyword,
+  formatKeywordInput,
+  parseKeywordInput,
+} from '@/lib/live/keywords';
+import { KeywordListener, speechSupported, type SpeechState } from '@/lib/live/speech';
 import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
@@ -67,6 +79,12 @@ const MAX_SEGMENT_MS = 120_000;
 const QUIET_SEGMENT_MS = 60_000;
 /** One second of chunks keeps memory bounded and the cut close to the moment. */
 const CHUNK_MS = 1_000;
+/** A spoken trigger keeps the seconds just before it, where the sentence starts. */
+const KEYWORD_LEAD_MS = 20_000;
+/** And a few seconds after, so the reaction is inside the clip. */
+const KEYWORD_TAIL_MS = 3_000;
+/** The same word repeated within this gap cuts once. */
+const KEYWORD_COOLDOWN_MS = 10_000;
 
 interface LiveClip {
   id: string;
@@ -122,6 +140,16 @@ export function LiveClipper({
   const [working, setWorking] = useState(false);
   const [progress, setProgress] = useState(0);
   const [connecting, setConnecting] = useState<'twitch' | 'youtube' | null>(null);
+  const [keywordText, setKeywordText] = useLocalStorage(
+    'tgos.live.keywords.v1',
+    formatKeywordInput(DEFAULT_KEYWORDS),
+  );
+  const [speechLang, setSpeechLang] = useLocalStorage('tgos.live.speech-lang.v1', 'en-US');
+  const [spokenOn, setSpokenOn] = useState(true);
+  const [speechState, setSpeechState] = useState<SpeechState>('idle');
+  const [heard, setHeard] = useState('');
+  const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
+  const keywords = useMemo(() => parseKeywordInput(keywordText), [keywordText]);
 
   const meme = useMemo<MemeText>(
     () => ({ top: memeTop, bottom: memeBottom }),
@@ -146,6 +174,17 @@ export function LiveClipper({
   const aspectRef = useRef(aspect);
   const memeRef = useRef(meme);
   const clipsRef = useRef<LiveClip[]>([]);
+  const keywordsRef = useRef<string[]>(keywords);
+  const speechLangRef = useRef(speechLang);
+  const listenerRef = useRef<KeywordListener | null>(null);
+  const lastKeywordAtRef = useRef(0);
+
+  useEffect(() => {
+    keywordsRef.current = keywords;
+  }, [keywords]);
+  useEffect(() => {
+    speechLangRef.current = speechLang;
+  }, [speechLang]);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -275,6 +314,49 @@ export function LiveClipper({
     },
     [makeClip],
   );
+
+  /** A word was heard: cut around it, in either mode, at most every 10 s. */
+  const triggerKeyword = useCallback(
+    (keyword: string) => {
+      const now = Date.now();
+      if (now - lastKeywordAtRef.current < KEYWORD_COOLDOWN_MS) return;
+      lastKeywordAtRef.current = now;
+      setKeywordHits((previous) => [{ at: now, keyword }, ...previous].slice(0, 5));
+      toast.success(`Heard “${keyword}” — cutting the clip.`);
+      void makeClip({ startMs: now - KEYWORD_LEAD_MS, endMs: now + KEYWORD_TAIL_MS });
+    },
+    [makeClip],
+  );
+
+  useEffect(() => {
+    if (status !== 'live' || !spokenOn) {
+      setSpeechState((current) => (current === 'blocked' ? current : 'idle'));
+      return;
+    }
+    if (!speechSupported()) {
+      setSpeechState('unsupported');
+      return;
+    }
+    const listener = new KeywordListener({
+      lang: speechLangRef.current,
+      onTranscript: (text) => {
+        setHeard(text.slice(-80));
+        const keyword = findSpokenKeyword(text, keywordsRef.current);
+        if (keyword) triggerKeyword(keyword);
+      },
+      onState: setSpeechState,
+    });
+    listenerRef.current = listener;
+    listener.start();
+    return () => {
+      listener.stop();
+      listenerRef.current = null;
+    };
+  }, [status, spokenOn, triggerKeyword]);
+
+  useEffect(() => {
+    listenerRef.current?.setLang(speechLang);
+  }, [speechLang]);
 
   const stopCapture = useCallback(() => {
     if (timerRef.current !== null) {
@@ -847,8 +929,131 @@ export function LiveClipper({
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
+                <Speech className="h-4 w-4" />
+                3 · Say the word
+              </CardTitle>
+              <CardDescription>
+                A clip is cut when one of your words is said out loud — “clip this”, “clipea esto”,
+                “剪这段”, or anything you type below. Runs alongside loud-moment detection.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={spokenOn ? 'default' : 'outline'}
+                  aria-pressed={spokenOn}
+                  onClick={() => setSpokenOn((current) => !current)}
+                >
+                  <Speech className="h-3.5 w-3.5" />
+                  {spokenOn ? 'Listening for words' : 'Word listening off'}
+                </Button>
+                <Select value={speechLang} onValueChange={setSpeechLang}>
+                  <SelectTrigger className="h-8 w-[168px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SPEECH_LANGUAGES.map((language) => (
+                      <SelectItem key={language.value} value={language.value}>
+                        {language.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {live ? (
+                  <Badge variant={speechState === 'listening' ? 'default' : 'outline'}>
+                    {speechState === 'listening'
+                      ? 'hearing'
+                      : speechState === 'blocked'
+                        ? 'microphone blocked'
+                        : speechState === 'unsupported'
+                          ? 'not available here'
+                          : 'standing by'}
+                  </Badge>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="live-keywords" className="text-xs">
+                  Words that cut a clip
+                </Label>
+                <Textarea
+                  id="live-keywords"
+                  value={keywordText}
+                  onChange={(event) => setKeywordText(event.target.value)}
+                  rows={3}
+                  spellCheck
+                  placeholder="clip this, clip it, clipea esto, 剪这段"
+                  className="font-mono text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                  <span>
+                    {keywords.length === 0
+                      ? 'No words yet — type one above'
+                      : `${keywords.length} word${keywords.length === 1 ? '' : 's'}, separated by commas or new lines`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => setKeywordText(formatKeywordInput(DEFAULT_KEYWORDS))}
+                  >
+                    Reset to defaults
+                  </Button>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                The browser hears words through your microphone — your voice, and the room when your
+                speakers are on. It cannot listen to the captured tab directly. A hit cuts the last{' '}
+                {KEYWORD_LEAD_MS / 1000} s up to {KEYWORD_TAIL_MS / 1000} s after the word, once per
+                10 s.
+              </p>
+
+              {speechState === 'unsupported' ? (
+                <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  This browser does not expose speech recognition, so words cannot be heard here.
+                  Loud moments and the manual button still work. Chrome and Edge have it; Opera only
+                  in some builds.
+                </p>
+              ) : null}
+
+              {speechState === 'blocked' ? (
+                <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  Microphone permission was refused, so words are not heard. Allow the microphone
+                  for this site, then press “Listening for words” again.
+                </p>
+              ) : null}
+
+              {live && heard ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Last heard: <span className="text-foreground">“{heard}”</span>
+                </p>
+              ) : null}
+
+              {keywordHits.length > 0 ? (
+                <ul className="space-y-1">
+                  {keywordHits.map((hit) => (
+                    <li
+                      key={`${hit.at}-${hit.keyword}`}
+                      className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      “{hit.keyword}” · {new Date(hit.at).toLocaleTimeString()}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
                 <Film className="h-4 w-4" />
-                3 · Clips from this session
+                4 · Clips from this session
               </CardTitle>
               <CardDescription>
                 Download one, or add it to Sources so AutoClip, Clips and the Convert tab can use it.

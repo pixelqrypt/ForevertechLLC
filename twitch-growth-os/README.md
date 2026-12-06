@@ -7,10 +7,10 @@ what the room actually said. **AutoClip** then cuts, reframes and renders those 
 MP4s on your machine, and can post them — YouTube directly, everything else through a relay you
 control.
 
-The page also names the job the way people say it, in the languages the audience uses: **clipping**,
-**clip this**, **clippers** (also spelled _clipers_), Spanish _clipear / cliperos_, Portuguese
-_clipes / cortar o clipe_, Chinese 剪辑 / 切片 / 剪这段 / 剪辑师. The document title, description and
-keywords carry the same words, so the site is findable under any of them.
+Clips can also be asked for out loud. The Live tab listens for **clip this**, **clipea esto**,
+**clipe isso**, **剪这段** and whatever else you type into its keyword box, and cuts the seconds
+before the word. AutoClip finds the same words in a pasted transcript. Everything the recogniser
+can do — and cannot — is written down in the Live clipping section below.
 
 Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md)
 
@@ -91,7 +91,18 @@ is still going.
 2. **Cut.** **Auto** opens a moment when the level rises 9 dB above the median of the last 30 s
    and closes it after 1.5 s back near that baseline, keeping 8 s of lead-in and 2 s of tail.
    **Manual** cuts only when you press **Clip the last 30 s**. Length is 15/30/45/60 s.
-3. **Keep.** Each clip appears with a player, **Download**, and **Add to Sources**, so AutoClip,
+3. **Say the word.** The **Say the word** card listens through the browser's own speech
+   recognition (`SpeechRecognition` / `webkitSpeechRecognition`, nothing shipped by this app)
+   and cuts on the first configured phrase it hears, in either mode, at most once every 10 s.
+   The default list covers English (*clip this*, *clip it*, *start clipping*, *clippers*),
+   Spanish (*clipea esto*, *cliperos*, *corta el clip*), Portuguese (*clipe isso*, *corta o clipe*)
+   and Chinese (剪这段, 切片, 剪辑). The box is editable, so any word or phrase a creator wants —
+   including one they invent — works; the list is shared with AutoClip. A hit keeps 20 s before
+   the word and 3 s after it. The recogniser listens to the **microphone**, so it hears the
+   creator and whatever the speakers play; it cannot listen to the captured tab directly, and the
+   panel says so. Chrome and Edge expose it, some Chromium builds (Opera among them) do not — when
+   it is missing the card says that instead of pretending to listen.
+4. **Keep.** Each clip appears with a player, **Download**, and **Add to Sources**, so AutoClip,
    Clips and the rest of the app can use it. Meme text and the caption look come from the
    AutoClip settings, so the two tabs stay in step.
 
@@ -99,9 +110,16 @@ The recording is one segment: chunk 0 carries the WebM header, so dropping it wo
 rest undecodable. The buffer therefore rotates only while the stream is quiet (after 60 s, or
 forced at 120 s), which keeps a moment from being split across two recordings.
 
+**AutoClip and spoken words.** A video file alone cannot be searched for speech: the browser has
+no way to transcribe it, and AutoClip's file detection is loudness only. With a transcript pasted
+into step 5 (`.srt`, `.vtt` or timed lines), **Find spoken words** turns every line containing one
+of the keywords into a candidate, and a normal run of **Detect** merges those with the loudness
+peaks instead of duplicating them.
+
 Stated plainly: the tab has to stay open, the buffer is memory only, and a browser cannot
 download a Twitch/YouTube/Kick stream URL — screen sharing is the supported route. Loudness is
-not understanding, so a quiet-but-funny moment is not found automatically: press the button.
+not understanding, so a quiet-but-funny moment is not found automatically: press the button, or
+say the word.
 
 ## Publishing: what can actually post
 

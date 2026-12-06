@@ -1,16 +1,5 @@
 import { useCallback, useState } from 'react';
-import {
-  Activity,
-  Atom,
-  FileVideo,
-  Film,
-  HardDrive,
-  Languages,
-  Radio,
-  Scissors,
-  Twitch,
-  Youtube,
-} from 'lucide-react';
+import { Activity, Atom, FileVideo, Film, HardDrive, Radio, Scissors, Twitch, Youtube } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AutoClipStudio } from '@/components/twitch/autoclip/AutoClipStudio';
@@ -245,22 +234,6 @@ function App() {
             </p>
           </div>
         </header>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5 font-medium text-foreground">
-            <Languages className="h-3.5 w-3.5" />
-            Clipping · clip this · clippers · clipers
-          </span>
-          <span>
-            <strong>Español:</strong> clipear · cliperos · recortar el clip
-          </span>
-          <span>
-            <strong>Português:</strong> clipear · clipes · cortar o clipe
-          </span>
-          <span>
-            <strong>中文:</strong> 剪辑 · 切片 · 剪这段 · 剪辑师
-          </span>
-        </div>
 
         <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-9">

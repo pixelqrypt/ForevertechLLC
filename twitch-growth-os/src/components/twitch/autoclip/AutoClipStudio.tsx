@@ -31,6 +31,8 @@ import { loadSourceBlob } from '@/lib/sources/blob';
 import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url';
 import { detectFromAudio } from '@/lib/autoclip/detect';
 import { cuesInWindow, parseSubtitles } from '@/lib/autoclip/transcript';
+import { candidatesFromKeywordCues, mergeCandidates } from '@/lib/autoclip/keyword-cues';
+import { DEFAULT_KEYWORDS, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
 import {
   assFromTemplate,
   CLIP_TEMPLATES,
@@ -158,6 +160,11 @@ export function AutoClipStudio({
 
   const [transcript, setTranscript] = useState('');
   const cues = useMemo(() => (transcript.trim() ? parseSubtitles(transcript) : []), [transcript]);
+  const [keywordText, setKeywordText] = useLocalStorage(
+    'tgos.live.keywords.v1',
+    formatKeywordInput(DEFAULT_KEYWORDS),
+  );
+  const keywords = useMemo(() => parseKeywordInput(keywordText), [keywordText]);
   const jobs = useMemo(
     () => buildJobs(candidates.filter((candidate) => !excluded.includes(candidate.id)), cues),
     [candidates, excluded, cues],
@@ -243,19 +250,26 @@ export function AutoClipStudio({
     setDetecting(true);
     setDetectProgress(0);
     try {
-      const found = await detectFromAudio(
+      const fromAudio = await detectFromAudio(
         blob,
         { count: settings.count, minSeconds: settings.minSeconds, maxSeconds: settings.maxSeconds },
         setDetectProgress,
       );
+      const spoken = candidatesFromKeywordCues(cues, keywords, {
+        minSeconds: settings.minSeconds,
+        maxSeconds: settings.maxSeconds,
+      });
+      const found = mergeCandidates(spoken, fromAudio);
       setCandidates(found);
       setExcluded([]);
       setRenders({});
       setRendered({});
       toast.success(
-        found.length > 0
-          ? `Found ${found.length} loud stretch${found.length === 1 ? '' : 'es'} to cut.`
-          : 'No clear loudness peaks. Try more clips, a longer window, or paste a transcript.',
+        found.length === 0
+          ? 'No clear loudness peaks. Try more clips, a longer window, or paste a transcript.'
+          : spoken.length > 0
+            ? `Found ${spoken.length} spoken trigger${spoken.length === 1 ? '' : 's'} and ${found.length - spoken.length} loud stretch${found.length - spoken.length === 1 ? '' : 'es'}.`
+            : `Found ${found.length} loud stretch${found.length === 1 ? '' : 'es'} to cut.`,
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Detection failed.');
@@ -263,6 +277,33 @@ export function AutoClipStudio({
       setDetecting(false);
       setDetectProgress(0);
     }
+  }
+
+  /** Spoken triggers come from the pasted transcript, so no audio decode is needed. */
+  function detectKeywords() {
+    if (cues.length === 0) {
+      toast.error('Paste a transcript with timestamps first — the browser cannot transcribe the video itself.');
+      return;
+    }
+    if (keywords.length === 0) {
+      toast.error('Add at least one word that should cut a clip.');
+      return;
+    }
+    const found = candidatesFromKeywordCues(cues, keywords, {
+      minSeconds: settings.minSeconds,
+      maxSeconds: settings.maxSeconds,
+    });
+    if (found.length === 0) {
+      toast.error(
+        `None of your ${keywords.length} word${keywords.length === 1 ? ' is' : 's are'} in this transcript.`,
+      );
+      return;
+    }
+    setCandidates(found);
+    setExcluded([]);
+    setRenders({});
+    setRendered({});
+    toast.success(`Found ${found.length} line${found.length === 1 ? '' : 's'} where your word is said.`);
   }
 
   async function renderAll() {
@@ -883,6 +924,41 @@ export function AutoClipStudio({
                     Clear
                   </Button>
                 ) : null}
+              </div>
+
+              <div className="space-y-2 border-t pt-3">
+                <Label htmlFor="clip-keywords" className="text-xs">
+                  Words that cut a clip
+                </Label>
+                <Textarea
+                  id="clip-keywords"
+                  value={keywordText}
+                  onChange={(event) => setKeywordText(event.target.value)}
+                  rows={3}
+                  spellCheck
+                  placeholder="clip this, clip it, clipea esto, 剪这段"
+                  className="font-mono text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={detectKeywords}
+                    disabled={cues.length === 0}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Find spoken words
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground">
+                    {keywords.length} word{keywords.length === 1 ? '' : 's'} · shared with the Live
+                    tab
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  This reads the transcript above, so a source needs subtitles for words to be
+                  found. The browser cannot transcribe a video file by itself — without a transcript,
+                  detection is loudness only.
+                </p>
               </div>
             </CardContent>
           </Card>
