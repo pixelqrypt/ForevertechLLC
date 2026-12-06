@@ -98,6 +98,39 @@ const KEYWORD_TAIL_MS = 3_000;
 /** The same word repeated within this gap cuts once. */
 const KEYWORD_COOLDOWN_MS = 10_000;
 
+/** How many clips may wait behind the one being cut. */
+const MAX_QUEUE = 3;
+
+/** One cut waiting its turn; its bytes are captured when the moment is found. */
+interface QueuedCut {
+  id: string;
+  requestedAt: number;
+  reason: 'loud' | 'word' | 'manual';
+  /** Window on the wall clock, clamped to what had been recorded. */
+  startMs: number;
+  endMs: number;
+  /** The recording as it stood when the moment was found. */
+  raw: Blob;
+  segmentStartMs: number;
+  capturedAtMs: number;
+  status: 'queued' | 'cutting';
+  progress: number;
+  stage: RenderStage | null;
+  startedAt: number;
+}
+
+/** What the panel renders for a queued cut (the bytes stay out of state). */
+type PendingCut = Pick<
+  QueuedCut,
+  'id' | 'requestedAt' | 'reason' | 'startMs' | 'status' | 'progress' | 'stage' | 'startedAt'
+>;
+
+const REASON_LABELS: Record<QueuedCut['reason'], string> = {
+  loud: 'Loud moment',
+  word: 'Trigger word',
+  manual: 'Your clip',
+};
+
 interface LiveClip {
   id: string;
   title: string;
@@ -161,9 +194,7 @@ export function LiveClipper({
   const [buffered, setBuffered] = useState(0);
   const [moments, setMoments] = useState<LiveMoment[]>([]);
   const [clips, setClips] = useState<LiveClip[]>([]);
-  const [working, setWorking] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [stage, setStage] = useState<RenderStage | null>(null);
+  const [pending, setPending] = useState<PendingCut[]>([]);
   const [workingFor, setWorkingFor] = useState(0);
   const [connecting, setConnecting] = useState<'twitch' | 'youtube' | null>(null);
   const [keywordText, setKeywordText] = useLocalStorage(
@@ -194,7 +225,8 @@ export function LiveClipper({
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const detectorRef = useRef(new SpikeDetector());
-  const busyRef = useRef(false);
+  const queueRef = useRef<QueuedCut[]>([]);
+  const drainingRef = useRef(false);
   const modeRef = useRef(mode);
   const clipSecondsRef = useRef(clipSeconds);
   const aspectRef = useRef(aspect);
@@ -242,17 +274,20 @@ export function LiveClipper({
     });
   }, []);
 
+  const activeCut = pending.find((item) => item.status === 'cutting') ?? null;
+
   useEffect(() => {
-    if (!working) {
+    if (!activeCut) {
       setWorkingFor(0);
       return;
     }
-    const startedAt = Date.now();
+    const startedAt = activeCut.startedAt;
+    setWorkingFor(Math.round((Date.now() - startedAt) / 1000));
     const timer = window.setInterval(() => {
       setWorkingFor(Math.round((Date.now() - startedAt) / 1000));
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [working]);
+  }, [activeCut?.id, activeCut?.startedAt]);
 
   const beginSegment = useCallback(() => {
     const stream = streamRef.current;
@@ -293,113 +328,186 @@ export function LiveClipper({
     }
   }, [beginSegment]);
 
-  const makeClip = useCallback(async (window: ClipWindow) => {
-    if (busyRef.current) return;
-    if (chunksRef.current.length === 0) {
-      setError('Nothing is buffered yet — give the capture another second and try again.');
-      return;
-    }
-    busyRef.current = true;
-    setWorking(true);
-    setProgress(0);
-    setStage(null);
-    setError('');
+  const syncPending = useCallback(() => {
+    setPending(
+      queueRef.current.map((item) => ({
+        id: item.id,
+        requestedAt: item.requestedAt,
+        reason: item.reason,
+        startMs: item.startMs,
+        status: item.status,
+        progress: item.progress,
+        stage: item.stage,
+        startedAt: item.startedAt,
+      })),
+    );
+  }, []);
 
-    const segmentStart = segmentStartRef.current;
-    const raw = new Blob(chunksRef.current, { type: 'video/webm' });
-    const offsets = clipOffsets(segmentStart, window, clipSecondsRef.current * 1000);
-    const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
-
-    try {
-      let blob = raw;
-      let ext = 'webm';
-      let note = '';
-      let seconds = Math.max(1, Math.round((Date.now() - segmentStart) / 1000));
-
-      if (ffmpegSupported()) {
-        try {
-          blob = await renderClip({
-            file: raw,
-            startMs: offsets.startMs,
-            endMs: offsets.endMs,
-            aspect: aspectRef.current,
-            meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
-            onProgress: (ratio) => setProgress(ratio),
-            onStage: setStage,
-            // A live cut has to land while the moment is still fresh.
-            preset: 'ultrafast',
-          });
-          ext = 'mp4';
-          seconds = wanted;
-        } catch (caught) {
-          note =
-            caught instanceof Error && caught.message
-              ? `The crop failed (${caught.message}). This download is the uncut recording.`
-              : 'The crop failed. This download is the uncut recording.';
-        }
-      } else {
-        note = 'This browser cannot crop video, so the download is the uncut WebM recording.';
-      }
-
-      const url = URL.createObjectURL(blob);
-      const createdAt = Date.now();
-      const clip: LiveClip = {
-        id: uid(),
-        title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
-        blob,
-        url,
-        createdAt,
-        seconds,
-        note,
-        ext,
-        size: blob.size,
-        stored: false,
+  /** Cuts one queued clip; everything it needs was captured when it was found. */
+  const runCut = useCallback(
+    async (cut: QueuedCut) => {
+      const patch = (values: Partial<QueuedCut>) => {
+        Object.assign(cut, values);
+        syncPending();
       };
-      setClips((previous) => [clip, ...previous].slice(0, 12));
-      // Keep it on the device straight away: the clip has to still be there
-      // after Stop, a reload or a visit to another tab.
-      const saved = await saveStoredClip(
-        {
-          id: clip.id,
-          title: clip.title,
+      const offsets = clipOffsets(
+        cut.segmentStartMs,
+        { startMs: cut.startMs, endMs: Math.min(cut.endMs, cut.capturedAtMs) },
+        clipSecondsRef.current * 1000,
+      );
+      const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
+
+      try {
+        let blob = cut.raw;
+        let ext = 'webm';
+        let note = '';
+        let seconds = Math.max(1, Math.round((cut.capturedAtMs - cut.segmentStartMs) / 1000));
+
+        if (ffmpegSupported()) {
+          try {
+            blob = await renderClip({
+              file: cut.raw,
+              startMs: offsets.startMs,
+              endMs: offsets.endMs,
+              aspect: aspectRef.current,
+              meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
+              onProgress: (ratio) => patch({ progress: ratio }),
+              onStage: (next) => patch({ stage: next }),
+              // A live cut has to land while the moment is still fresh.
+              preset: 'ultrafast',
+            });
+            ext = 'mp4';
+            seconds = wanted;
+          } catch (caught) {
+            note =
+              caught instanceof Error && caught.message
+                ? `The crop failed (${caught.message}). This download is the uncut recording.`
+                : 'The crop failed. This download is the uncut recording.';
+          }
+        } else {
+          note = 'This browser cannot crop video, so the download is the uncut WebM recording.';
+        }
+
+        const url = URL.createObjectURL(blob);
+        const createdAt = Date.now();
+        const clip: LiveClip = {
+          id: uid(),
+          title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
+          blob,
+          url,
           createdAt,
           seconds,
-          ext,
           note,
-          size: clip.size,
-        },
-        blob,
-      );
-      if (saved) {
-        setClips((previous) =>
-          previous.map((item) => (item.id === clip.id ? { ...item, stored: true } : item)),
+          ext,
+          size: blob.size,
+          stored: false,
+        };
+        setClips((previous) => [clip, ...previous].slice(0, 12));
+        // Keep it on the device straight away: the clip has to still be there
+        // after Stop, a reload or a visit to another tab.
+        const saved = await saveStoredClip(
+          {
+            id: clip.id,
+            title: clip.title,
+            createdAt,
+            seconds,
+            ext,
+            note,
+            size: clip.size,
+          },
+          blob,
+        );
+        if (saved) {
+          setClips((previous) =>
+            previous.map((item) => (item.id === clip.id ? { ...item, stored: true } : item)),
+          );
+        }
+        toast.success(
+          note
+            ? 'Saved the recording — see the note on the clip.'
+            : saved
+              ? 'Live clip ready — saved in this browser.'
+              : 'Live clip ready — this browser would not store it, so download it now.',
+        );
+      } catch (caught) {
+        setError(
+          caught instanceof Error && caught.message ? caught.message : 'That clip could not be made.',
         );
       }
-      toast.success(
-        note
-          ? 'Saved the recording — see the note on the clip.'
-          : saved
-            ? 'Live clip ready — saved in this browser.'
-            : 'Live clip ready — this browser would not store it, so download it now.',
-      );
-    } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message ? caught.message : 'That clip could not be made.',
-      );
+    },
+    [syncPending],
+  );
+
+  /** One clip at a time, oldest first; a cut that fails moves on to the next. */
+  const drainQueue = useCallback(async () => {
+    if (drainingRef.current) return;
+    drainingRef.current = true;
+    try {
+      while (queueRef.current.length > 0) {
+        const cut = queueRef.current[0];
+        cut.status = 'cutting';
+        cut.startedAt = Date.now();
+        cut.progress = 0;
+        cut.stage = null;
+        syncPending();
+        try {
+          await runCut(cut);
+        } catch {
+          // runCut reports its own failures; the queue still moves on.
+        }
+        queueRef.current.shift();
+        syncPending();
+      }
     } finally {
-      busyRef.current = false;
-      setWorking(false);
-      setProgress(0);
-      setStage(null);
+      drainingRef.current = false;
     }
-  }, []);
+  }, [runCut, syncPending]);
+
+  /**
+   * A moment is shown (and its bytes are kept) the instant it is found, then cut
+   * when the one in front of it finishes. Nothing is skipped because the encoder
+   * is busy.
+   */
+  const enqueueCut = useCallback(
+    (window: ClipWindow, reason: QueuedCut['reason']) => {
+      if (chunksRef.current.length === 0) {
+        setError('Nothing is buffered yet — give the capture another second and try again.');
+        return;
+      }
+      if (queueRef.current.length >= MAX_QUEUE) {
+        toast.error(
+          `${MAX_QUEUE} clips are already waiting. This moment stays in the list — press Clip on it when the queue clears.`,
+        );
+        return;
+      }
+      const capturedAtMs = Date.now();
+      queueRef.current.push({
+        id: uid(),
+        requestedAt: capturedAtMs,
+        reason,
+        startMs: window.startMs,
+        endMs: window.endMs,
+        raw: new Blob(chunksRef.current, { type: 'video/webm' }),
+        segmentStartMs: segmentStartRef.current,
+        capturedAtMs,
+        status: 'queued',
+        progress: 0,
+        stage: null,
+        startedAt: 0,
+      });
+      setError('');
+      syncPending();
+      void drainQueue();
+    },
+    [drainQueue, syncPending],
+  );
 
   const handleMoment = useCallback(
     (moment: LiveMoment) => {
       setMoments((previous) => [moment, ...previous].slice(0, 6));
-      if (modeRef.current === 'auto') void makeClip(moment);
+      if (modeRef.current === 'auto') enqueueCut(moment, 'loud');
     },
-    [makeClip],
+    [enqueueCut],
   );
 
   /** A word was heard: cut around it, in either mode, at most every 10 s. */
@@ -410,9 +518,9 @@ export function LiveClipper({
       lastKeywordAtRef.current = now;
       setKeywordHits((previous) => [{ at: now, keyword }, ...previous].slice(0, 5));
       toast.success(`Heard “${keyword}” — cutting the clip.`);
-      void makeClip({ startMs: now - KEYWORD_LEAD_MS, endMs: now + KEYWORD_TAIL_MS });
+      enqueueCut({ startMs: now - KEYWORD_LEAD_MS, endMs: now + KEYWORD_TAIL_MS }, 'word');
     },
-    [makeClip],
+    [enqueueCut],
   );
 
   useEffect(() => {
@@ -627,7 +735,7 @@ export function LiveClipper({
 
   function clipNow() {
     const now = Date.now();
-    void makeClip({ startMs: now - clipSecondsRef.current * 1000, endMs: now });
+    enqueueCut({ startMs: now - clipSecondsRef.current * 1000, endMs: now }, 'manual');
   }
 
   /**
@@ -971,6 +1079,8 @@ export function LiveClipper({
               </CardTitle>
               <CardDescription>
                 Auto cuts a clip when the action ends; Manual only cuts when you press the button.
+                Cuts run one at a time, and a moment is never skipped because a cut is still
+                running — it waits its turn.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1029,10 +1139,15 @@ export function LiveClipper({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={clipNow} disabled={!live || working}>
-                  {working ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />}
-                  {working ? 'Cutting…' : `Clip the last ${clipSeconds}s`}
+                <Button onClick={clipNow} disabled={!live}>
+                  <Scissors className="h-4 w-4" />
+                  {`Clip the last ${clipSeconds}s`}
                 </Button>
+                {pending.length > 0 ? (
+                  <Badge variant="outline" className="tabular-nums">
+                    {pending.length} waiting
+                  </Badge>
+                ) : null}
                 <span className="text-xs text-muted-foreground">
                   {memeActive
                     ? 'Uses the meme text and caption style from AutoClip.'
@@ -1040,19 +1155,20 @@ export function LiveClipper({
                 </span>
               </div>
 
-              {working ? (
+              {activeCut ? (
                 <div className="space-y-1">
                   <p className="text-[11px] text-muted-foreground">
-                    {stage === 'engine'
+                    {activeCut.stage === 'engine'
                       ? 'Loading the video engine — 32 MB, downloaded once.'
-                      : stage === 'encoding'
+                      : activeCut.stage === 'encoding'
                         ? 'Encoding the clip…'
-                        : stage === 'preparing'
+                        : activeCut.stage === 'preparing'
                           ? 'Preparing the clip…'
                           : 'Working…'}{' '}
                     <span className="tabular-nums">{workingFor}s</span>
+                    {pending.length > 1 ? ` · ${pending.length - 1} more waiting` : ''}
                   </p>
-                  <Progress value={progress * 100} />
+                  <Progress value={activeCut.progress * 100} />
                 </div>
               ) : null}
 
@@ -1076,10 +1192,12 @@ export function LiveClipper({
                           size="sm"
                           variant="ghost"
                           className="h-7 px-2"
-                          onClick={() => void makeClip(moment)}
-                          disabled={working}
+                          onClick={() => enqueueCut(moment, 'loud')}
+                          disabled={pending.some((item) => item.startMs === moment.startMs)}
                         >
-                          Clip
+                          {pending.some((item) => item.startMs === moment.startMs)
+                            ? 'Queued'
+                            : 'Clip'}
                         </Button>
                       </li>
                     ))}
@@ -1219,8 +1337,9 @@ export function LiveClipper({
                 4 · Your clips
               </CardTitle>
               <CardDescription>
-                Saved in this browser as they are cut, so they are still here after Stop or a
-                reload. Download one, or add it to Sources so AutoClip, Clips and Convert can use it.
+                A clip shows up the moment it is found, so you can judge it early; it turns into a
+                playable file when its cut finishes, and is saved in this browser. Download one, or
+                add it to Sources so AutoClip, Clips and Convert can use it.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1230,10 +1349,38 @@ export function LiveClipper({
                 </p>
               ) : null}
 
-              {clips.length === 0 ? (
+              {pending.length > 0 ? (
+                <ul className="space-y-2">
+                  {pending.map((item) => (
+                    <li key={item.id} className="rounded-lg border border-dashed p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">
+                            {REASON_LABELS[item.reason]} ·{' '}
+                            {new Date(item.requestedAt).toLocaleTimeString()}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {item.status === 'cutting'
+                              ? 'Cutting now — the file appears here when it is done.'
+                              : 'Waiting its turn — the moment is already captured.'}
+                          </p>
+                        </div>
+                        <Badge variant={item.status === 'cutting' ? 'default' : 'outline'}>
+                          {item.status === 'cutting' ? 'cutting' : 'queued'}
+                        </Badge>
+                      </div>
+                      {item.status === 'cutting' ? (
+                        <Progress className="mt-2" value={item.progress * 100} />
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {clips.length === 0 && pending.length === 0 ? (
                 <EmptyState
                   title="No live clips yet"
-                  description="Start the capture and play. Clips appear here as they are cut."
+                  description="Start the capture and play. Every loud moment or trigger word shows up here the moment it is found."
                   icon={<Film className="h-8 w-8" />}
                 />
               ) : (

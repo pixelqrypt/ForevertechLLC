@@ -139,6 +139,14 @@ throws an inactive panel away, which stopped the recorder and lost the clips, so
 after a reload; a restored clip loads its bytes only when you press Play, Download or Add to
 Sources.
 
+**Seeing clips as they are made.** A loud moment, a spoken trigger or the button queues a cut the
+instant it happens: the entry appears at the top of “Your clips” straight away, with its stage and
+progress, and its bytes are snapshotted at that moment so a buffer rotation cannot lose it. Cuts
+run one at a time — finishing one starts the next, and a cut that fails moves on instead of
+blocking the queue. Three cuts may wait behind the running one; a further moment stays in “Loud
+moments found” with its Clip button, and the toast says the queue is full. Nothing is encoded in
+parallel, because two wasm encodes at once is what makes a laptop stutter.
+
 Stated plainly: the page has to stay open (a background tab is fine), the recording buffer is
 memory only until a clip is cut, and a browser cannot download a Twitch/YouTube/Kick stream URL —
 screen sharing is the supported route. Loudness is not understanding, so a quiet-but-funny moment
