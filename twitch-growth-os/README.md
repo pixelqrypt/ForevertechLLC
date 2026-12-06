@@ -7,6 +7,11 @@ what the room actually said. **AutoClip** then cuts, reframes and renders those 
 MP4s on your machine, and can post them — YouTube directly, everything else through a relay you
 control.
 
+The page also names the job the way people say it, in the languages the audience uses: **clipping**,
+**clip this**, **clippers** (also spelled _clipers_), Spanish _clipear / cliperos_, Portuguese
+_clipes / cortar o clipe_, Chinese 剪辑 / 切片 / 剪这段 / 剪辑师. The document title, description and
+keywords carry the same words, so the site is findable under any of them.
+
 Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md)
 
 ## What actually works
