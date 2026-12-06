@@ -20,7 +20,9 @@ export const DEFAULT_KEYWORDS: string[] = [
   'make a clip',
   'save that clip',
   'cut a clip',
+  'clipping',
   'clippers',
+  'clipers',
   // Spanish
   'clipea esto',
   'clipea eso',
