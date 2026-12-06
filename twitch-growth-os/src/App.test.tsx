@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import App from './App';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -28,5 +28,13 @@ describe('App', () => {
   it('says capture is not running before it is started', () => {
     render(<App />);
     expect(screen.getByText('Not capturing')).toBeDefined();
+  });
+
+  it('keeps the live panel mounted when another tab is opened', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('tab', { name: /Signals/ }));
+    // Radix unmounts an inactive panel by default, and that cleanup stopped
+    // the screen recorder. The panel has to survive a tab click.
+    expect(screen.getByRole('button', { name: /Entire screen/ })).toBeDefined();
   });
 });
