@@ -277,7 +277,13 @@ function App() {
             />
           </div>
 
-          <TabsContent value="live" className="space-y-6">
+          {/* forceMount keeps the panel alive while another tab is open: unmounting
+              it stopped the screen recorder and threw away the clips. */}
+          <TabsContent
+            value="live"
+            forceMount
+            className="space-y-6 data-[state=inactive]:hidden"
+          >
             <LiveClipper
               onAddSource={addSource}
               twitch={growth.credentials}

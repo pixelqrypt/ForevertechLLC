@@ -45,6 +45,12 @@ import {
 import { KeywordListener, speechSupported, type SpeechState } from '@/lib/live/speech';
 import { startLiveTicker, type LiveTicker } from '@/lib/live/ticker';
 import { holdWakeLock, releaseWakeLock } from '@/lib/live/wake-lock';
+import {
+  deleteStoredClip,
+  listStoredClips,
+  saveStoredClip,
+  storedClipBlob,
+} from '@/lib/live/clip-store';
 import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
@@ -95,13 +101,19 @@ const KEYWORD_COOLDOWN_MS = 10_000;
 interface LiveClip {
   id: string;
   title: string;
-  blob: Blob;
-  url: string;
+  /** Null for a clip restored from storage that has not been opened yet. */
+  blob: Blob | null;
+  /** Object URL for playback; null until a restored clip is opened. */
+  url: string | null;
   createdAt: number;
   seconds: number;
   /** Non-empty when the clip is the uncut recording instead of a render. */
   note: string;
   ext: string;
+  /** Bytes, so a restored clip shows its size without loading the file. */
+  size: number;
+  /** Saved in this browser's storage, so it outlives the recording session. */
+  stored: boolean;
 }
 
 interface LiveClipperProps {
@@ -112,11 +124,17 @@ interface LiveClipperProps {
   onSaveYouTube: (credentials: YouTubeCredentials | null) => void;
 }
 
-function download(clip: LiveClip): void {
+function triggerDownload(url: string, clip: LiveClip): void {
   const anchor = document.createElement('a');
-  anchor.href = clip.url;
+  anchor.href = url;
   anchor.download = `${clip.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.${clip.ext}`;
   anchor.click();
+}
+
+/** Bytes for a clip: the one in memory, or the copy this browser stored. */
+async function clipBlob(clip: LiveClip): Promise<Blob | null> {
+  if (clip.blob) return clip.blob;
+  return await storedClipBlob(clip.id);
 }
 
 export function LiveClipper({
@@ -209,6 +227,20 @@ export function LiveClipper({
   useEffect(() => {
     clipsRef.current = clips;
   }, [clips]);
+
+  // Clips cut before a reload are still on this device; show them again.
+  useEffect(() => {
+    const saved = listStoredClips();
+    if (saved.length === 0) return;
+    setClips((previous) => {
+      const known = new Set(previous.map((clip) => clip.id));
+      const restored: LiveClip[] = saved
+        .filter((meta) => !known.has(meta.id))
+        .map((meta) => ({ ...meta, blob: null, url: null, stored: true }));
+      if (restored.length === 0) return previous;
+      return [...previous, ...restored].slice(0, 12);
+    });
+  }, []);
 
   useEffect(() => {
     if (!working) {
@@ -320,9 +352,36 @@ export function LiveClipper({
         seconds,
         note,
         ext,
+        size: blob.size,
+        stored: false,
       };
       setClips((previous) => [clip, ...previous].slice(0, 12));
-      toast.success(note ? 'Saved the recording — see the note on the clip.' : 'Live clip ready.');
+      // Keep it on the device straight away: the clip has to still be there
+      // after Stop, a reload or a visit to another tab.
+      const saved = await saveStoredClip(
+        {
+          id: clip.id,
+          title: clip.title,
+          createdAt,
+          seconds,
+          ext,
+          note,
+          size: clip.size,
+        },
+        blob,
+      );
+      if (saved) {
+        setClips((previous) =>
+          previous.map((item) => (item.id === clip.id ? { ...item, stored: true } : item)),
+        );
+      }
+      toast.success(
+        note
+          ? 'Saved the recording — see the note on the clip.'
+          : saved
+            ? 'Live clip ready — saved in this browser.'
+            : 'Live clip ready — this browser would not store it, so download it now.',
+      );
     } catch (caught) {
       setError(
         caught instanceof Error && caught.message ? caught.message : 'That clip could not be made.',
@@ -559,7 +618,9 @@ export function LiveClipper({
   useEffect(
     () => () => {
       stopCapture();
-      clipsRef.current.forEach((clip) => URL.revokeObjectURL(clip.url));
+      clipsRef.current.forEach((clip) => {
+        if (clip.url) URL.revokeObjectURL(clip.url);
+      });
     },
     [stopCapture],
   );
@@ -612,21 +673,59 @@ export function LiveClipper({
   function removeClip(id: string) {
     setClips((previous) => {
       const target = previous.find((clip) => clip.id === id);
-      if (target) URL.revokeObjectURL(target.url);
+      if (target?.url) URL.revokeObjectURL(target.url);
       return previous.filter((clip) => clip.id !== id);
     });
+    void deleteStoredClip(id);
+  }
+
+  function downloadClip(clip: LiveClip) {
+    if (clip.url) {
+      triggerDownload(clip.url, clip);
+      return;
+    }
+    void (async () => {
+      const blob = await clipBlob(clip);
+      if (!blob) {
+        toast.error('That clip is no longer in this browser’s storage.');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, clip);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    })();
+  }
+
+  /** A restored clip loads its bytes only when it is played. */
+  async function playClip(id: string) {
+    const clip = clipsRef.current.find((item) => item.id === id);
+    if (!clip || clip.url) return;
+    const blob = await clipBlob(clip);
+    if (!blob) {
+      toast.error('That clip is no longer in this browser’s storage.');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    setClips((previous) =>
+      previous.map((item) => (item.id === id ? { ...item, blob, url } : item)),
+    );
   }
 
   async function addToSources(clip: LiveClip) {
+    const blob = await clipBlob(clip);
+    if (!blob) {
+      toast.error('That clip is no longer in this browser’s storage.');
+      return;
+    }
     const id = uid();
     let stored = true;
     try {
-      await putVideoFile(id, clip.blob);
+      await putVideoFile(id, blob);
     } catch {
       stored = false;
-      rememberSessionFile(id, clip.blob);
+      rememberSessionFile(id, blob);
     }
-    const probe = await probeBlob(clip.blob).catch(() => null);
+    const probe = await probeBlob(blob).catch(() => null);
     onAddSource({
       id,
       kind: 'file',
@@ -634,7 +733,7 @@ export function LiveClipper({
       url: null,
       externalId: null,
       fileName: `${clip.title}.${clip.ext}`,
-      fileSize: clip.blob.size,
+      fileSize: blob.size,
       durationS: probe?.durationS ?? clip.seconds,
       width: probe?.width ?? null,
       height: probe?.height ?? null,
@@ -800,9 +899,9 @@ export function LiveClipper({
                   it for a tab — if no audio arrives, use the microphone button below.
                 </li>
                 <li>
-                  Switch to your game — the capture keeps running in a background tab. Only{' '}
-                  <strong>Stop</strong>, closing the tab, or the browser’s own “Stop sharing” ends
-                  it.
+                  Switch to your game, or to another tab here in PixelClip — the capture keeps
+                  running. Only <strong>Stop</strong>, closing this page, or the browser’s own “Stop
+                  sharing” ends it.
                 </li>
               </ol>
 
@@ -1117,10 +1216,11 @@ export function LiveClipper({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Film className="h-4 w-4" />
-                4 · Clips from this session
+                4 · Your clips
               </CardTitle>
               <CardDescription>
-                Download one, or add it to Sources so AutoClip, Clips and the Convert tab can use it.
+                Saved in this browser as they are cut, so they are still here after Stop or a
+                reload. Download one, or add it to Sources so AutoClip, Clips and Convert can use it.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1144,12 +1244,13 @@ export function LiveClipper({
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium">{clip.title}</p>
                           <p className="text-xs text-muted-foreground">
-                            {clip.seconds}s · {(clip.blob.size / 1024 / 1024).toFixed(1)} MB ·{' '}
-                            {new Date(clip.createdAt).toLocaleTimeString()}
+                            {clip.seconds}s · {(clip.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                            {new Date(clip.createdAt).toLocaleTimeString()} ·{' '}
+                            {clip.stored ? 'saved in this browser' : 'this session only'}
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          <Button size="sm" variant="outline" onClick={() => download(clip)}>
+                          <Button size="sm" variant="outline" onClick={() => downloadClip(clip)}>
                             <Download className="h-3.5 w-3.5" />
                             Download
                           </Button>
@@ -1172,12 +1273,24 @@ export function LiveClipper({
                           {clip.note}
                         </p>
                       ) : null}
-                      <video
-                        className="mt-2 w-full rounded border"
-                        src={clip.url}
-                        controls
-                        preload="metadata"
-                      />
+                      {clip.url ? (
+                        <video
+                          className="mt-2 w-full rounded border"
+                          src={clip.url}
+                          controls
+                          preload="metadata"
+                        />
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-2"
+                          onClick={() => void playClip(clip.id)}
+                        >
+                          <Film className="h-3.5 w-3.5" />
+                          Play this clip
+                        </Button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1275,8 +1388,9 @@ export function LiveClipper({
               </p>
               <p className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                Keeps recording and cutting while you play in another window: the heartbeat runs off
-                the recorder itself, and the screen is held awake so it cannot sleep mid-clip.
+                Keeps recording and cutting while you look at another tab here or play in another
+                window: the heartbeat runs off the recorder itself, and the screen is held awake so
+                it cannot sleep mid-clip.
               </p>
               <p className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -1284,9 +1398,10 @@ export function LiveClipper({
                 last 30s” for those.
               </p>
               <RealityNote>
-                Nothing is uploaded and nothing is posted. The capture lives in this tab's memory and
-                is gone when you close it or press Stop — download or add a clip to Sources to keep
-                it.
+                Nothing is uploaded and nothing is posted. A finished clip is saved on this device
+                (the newest 12) and stays after Stop or a reload; the recording buffer itself is in
+                this page's memory, and Remove deletes a saved clip. Download one to keep a copy
+                outside the browser.
               </RealityNote>
             </CardContent>
           </Card>
