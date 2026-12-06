@@ -43,6 +43,8 @@ import {
   parseKeywordInput,
 } from '@/lib/live/keywords';
 import { KeywordListener, speechSupported, type SpeechState } from '@/lib/live/speech';
+import { startLiveTicker, type LiveTicker } from '@/lib/live/ticker';
+import { holdWakeLock, releaseWakeLock } from '@/lib/live/wake-lock';
 import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
@@ -170,7 +172,7 @@ export function LiveClipper({
   const segmentStartRef = useRef(0);
   const startedAtRef = useRef(0);
   const lastLoudAtRef = useRef(0);
-  const timerRef = useRef<number | null>(null);
+  const tickerRef = useRef<LiveTicker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const detectorRef = useRef(new SpikeDetector());
@@ -231,6 +233,9 @@ export function LiveClipper({
       if (!event.data.size) return;
       chunksRef.current.push(event.data);
       setBuffered(segmentBytes(chunksRef.current));
+      // The recorder keeps delivering chunks in a background tab, where page
+      // timers are clamped. This is the heartbeat that survives it.
+      tickerRef.current?.nudge();
     };
     recorder.onerror = () => {
       setError('The screen recorder stopped. Press Start again to keep clipping.');
@@ -382,10 +387,10 @@ export function LiveClipper({
   }, [speechLang]);
 
   const stopCapture = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+    tickerRef.current?.stop();
+    tickerRef.current = null;
+    releaseWakeLock();
+    startedAtRef.current = 0;
     const recorder = recorderRef.current;
     recorderRef.current = null;
     if (recorder && recorder.state !== 'inactive') {
@@ -481,14 +486,19 @@ export function LiveClipper({
 
       detectorRef.current.reset();
       setMoments([]);
-      beginSegment();
       startedAtRef.current = Date.now();
       lastLoudAtRef.current = Date.now();
-      setStatus('live');
 
-      timerRef.current = window.setInterval(() => {
+      const tick = () => {
         const now = Date.now();
         setElapsed(now - startedAtRef.current);
+
+        // A backgrounded tab can suspend the audio graph, which would freeze
+        // loudness detection until the user came back.
+        const context = audioContextRef.current;
+        if (context && context.state === 'suspended') {
+          void context.resume().catch(() => undefined);
+        }
 
         const analyser = analyserRef.current;
         if (analyser) {
@@ -518,7 +528,20 @@ export function LiveClipper({
         });
         if (rotate && !detectorRef.current.isOpen) rotateSegment();
         else if (now - segmentStartRef.current > MAX_SEGMENT_MS) rotateSegment();
-      }, 1_000);
+
+        // Speech recognition stops itself on silence; its restart timer is
+        // clamped in a hidden tab, so flush any pending restart on a real tick.
+        listenerRef.current?.ensureRunning();
+      };
+
+      // Page timers are clamped (or stopped) in a background tab, so the
+      // heartbeat also runs off recorder chunks and a worker timer.
+      tickerRef.current?.stop();
+      tickerRef.current = startLiveTicker({ everyMs: 1_000, onTick: tick });
+      void holdWakeLock();
+
+      beginSegment();
+      setStatus('live');
     } catch (caught) {
       setStatus('idle');
       setError(
@@ -776,7 +799,11 @@ export function LiveClipper({
                   Turn on <strong>Share audio</strong> when the picker offers it. Opera may only offer
                   it for a tab — if no audio arrives, use the microphone button below.
                 </li>
-                <li>Keep this tab open while you play. Recording stops when you press Stop.</li>
+                <li>
+                  Switch to your game — the capture keeps running in a background tab. Only{' '}
+                  <strong>Stop</strong>, closing the tab, or the browser’s own “Stop sharing” ends
+                  it.
+                </li>
               </ol>
 
               {live && !audioSource ? (
@@ -1245,6 +1272,11 @@ export function LiveClipper({
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                 It cannot pull a Twitch, YouTube or Kick stream URL: browsers are blocked from that,
                 and it is against their terms. Sharing the window is the supported route.
+              </p>
+              <p className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                Keeps recording and cutting while you play in another window: the heartbeat runs off
+                the recorder itself, and the screen is held awake so it cannot sleep mid-clip.
               </p>
               <p className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />

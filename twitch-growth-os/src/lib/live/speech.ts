@@ -79,6 +79,7 @@ export class KeywordListener {
   private recognition: RecognitionLike | null = null;
   private running = false;
   private restartTimer: number | null = null;
+  private restartDueAt = 0;
   private lastStartAt = 0;
   private startedOk = false;
 
@@ -130,6 +131,27 @@ export class KeywordListener {
     }
   }
 
+  /**
+   * Re-open the recogniser if the browser dropped it, or flush a restart that
+   * a hidden tab was delaying. Called from the clipper's own heartbeat.
+   */
+  ensureRunning(): void {
+    if (!this.running) return;
+    const now = Date.now();
+    if (this.restartTimer !== null) {
+      // Flush a restart the browser's throttled timer is holding back, but
+      // keep the backoff so a failing recogniser cannot spin.
+      if (now < this.restartDueAt) return;
+      this.clearRestart();
+      const Ctor = recognitionCtor();
+      if (Ctor) this.open(Ctor);
+      return;
+    }
+    if (this.recognition || now - this.lastStartAt < 750) return;
+    const Ctor = recognitionCtor();
+    if (Ctor) this.open(Ctor);
+  }
+
   private clearRestart(): void {
     if (this.restartTimer !== null) {
       window.clearTimeout(this.restartTimer);
@@ -142,6 +164,7 @@ export class KeywordListener {
     this.clearRestart();
     // A recogniser that fails immediately must not spin: back off a little.
     const delay = Date.now() - this.lastStartAt < 1_000 ? 2_500 : (this.options.restartMs ?? 600);
+    this.restartDueAt = Date.now() + delay;
     this.restartTimer = window.setTimeout(() => {
       this.restartTimer = null;
       const Ctor = recognitionCtor();

@@ -123,10 +123,19 @@ into step 5 (`.srt`, `.vtt` or timed lines), **Find spoken words** turns every l
 of the keywords into a candidate, and a normal run of **Detect** merges those with the loudness
 peaks instead of duplicating them.
 
-Stated plainly: the tab has to stay open, the buffer is memory only, and a browser cannot
-download a Twitch/YouTube/Kick stream URL — screen sharing is the supported route. Loudness is
-not understanding, so a quiet-but-funny moment is not found automatically: press the button, or
-say the word.
+**Leaving the tab.** Recording keeps running when the tab is in the background — switching to the
+game is the normal case, not a special one. Loudness sampling, buffer rotation and the elapsed
+timer are driven by the recorder's own one-second chunks (and a worker timer), not only by
+`setInterval`, which browsers clamp to about once a minute in a hidden tab. The screen is held
+awake with the Screen Wake Lock API while capturing, so a sleeping display cannot freeze the
+share, and the lock is re-taken when the tab comes back. Speech recognition, which stops itself
+on silence, is re-opened on the same heartbeat instead of waiting on a throttled timer. Only
+**Stop**, closing the tab, or the browser's own “Stop sharing” ends a capture.
+
+Stated plainly: the tab has to stay open (in the background is fine), the buffer is memory only,
+and a browser cannot download a Twitch/YouTube/Kick stream URL — screen sharing is the supported
+route. Loudness is not understanding, so a quiet-but-funny moment is not found automatically:
+press the button, or say the word.
 
 ## Publishing: what can actually post
 
