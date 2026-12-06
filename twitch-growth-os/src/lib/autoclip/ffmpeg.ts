@@ -31,6 +31,8 @@ export interface FFmpegLike {
 
 let instance: FFmpegLike | null = null;
 let loading: Promise<FFmpegLike> | null = null;
+/** The 32 MB core is useless if the download silently stalls forever. */
+const ENGINE_TIMEOUT_MS = 180_000;
 // writeFile transfers (detaches) the typed array it is given, so the fetched
 // font is cached as an ArrayBuffer and a fresh copy is handed over each render.
 let fontBuffer: ArrayBuffer | null = null;
@@ -41,12 +43,37 @@ export function ffmpegSupported(): boolean {
   return typeof WebAssembly === 'object' && typeof Worker !== 'undefined';
 }
 
+/**
+ * How long one render may take before the caller is told instead of waiting.
+ * Single-threaded wasm encodes roughly in real time on a laptop, so the budget
+ * is generous — but finite, so a wedged engine can never leave a spinner up.
+ */
+export function renderTimeoutMs(durationS: number): number {
+  return Math.min(360_000, Math.max(90_000, Math.round(durationS * 12_000)));
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
 /** Load (once) and return the shared ffmpeg instance. */
 export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
   if (instance) return instance;
   if (loading) return loading;
 
-  loading = (async () => {
+  const task = (async () => {
     const ffmpeg = new FFmpeg();
     if (onLog) {
       ffmpeg.on('log', ({ message }) => onLog(message));
@@ -61,6 +88,11 @@ export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
     instance = ffmpeg as unknown as FFmpegLike;
     return instance;
   })();
+  loading = withTimeout(
+    task,
+    ENGINE_TIMEOUT_MS,
+    'The video engine did not finish loading (about 32 MB, downloaded once). Check the connection, then cut again.',
+  );
 
   try {
     return await loading;
@@ -158,12 +190,18 @@ export interface RenderRequest {
   /** Called when captions were requested but could not be burned in. */
   onNotice?: (message: string) => void;
   onProgress?: (ratio: number) => void;
+  /** What the render is doing, so the UI is never a bare spinner. */
+  onStage?: (stage: RenderStage) => void;
   onLog?: LogHandler;
 }
 
+export type RenderStage = 'engine' | 'preparing' | 'encoding';
+
 /** Cut, crop and optionally burn captions into one clip. Returns an MP4 blob. */
 export async function renderClip(request: RenderRequest): Promise<Blob> {
+  request.onStage?.('engine');
   const ffmpeg = await loadFFmpeg(request.onLog);
+  request.onStage?.('preparing');
   const { width, height } = ASPECTS[request.aspect];
   const durationS = Math.max(0.5, (request.endMs - request.startMs) / 1000);
   const input = `input-${Date.now()}.bin`;
@@ -213,7 +251,12 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       output,
     });
 
-    const code = await ffmpeg.exec(args);
+    request.onStage?.('encoding');
+    const code = await withTimeout(
+      ffmpeg.exec(args),
+      renderTimeoutMs(durationS),
+      `The cut did not finish within ${Math.round(renderTimeoutMs(durationS) / 1000)} s. The clip was not rendered.`,
+    );
     if (code !== 0) {
       throw new Error(`FFmpeg exited with code ${code}. The browser may not be able to decode this file.`);
     }

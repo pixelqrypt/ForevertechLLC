@@ -28,7 +28,7 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ffmpegSupported, renderClip } from '@/lib/autoclip/ffmpeg';
+import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
 import { ASPECTS, type AspectChoice } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
@@ -73,10 +73,14 @@ const DISPLAY_SURFACE: Record<CaptureSurface, 'monitor' | 'browser' | 'window'> 
   window: 'window',
 };
 
-/** The recording is rotated at this age even if the stream never goes quiet. */
-const MAX_SEGMENT_MS = 120_000;
+/**
+ * The recording is rotated at this age even if the stream never goes quiet.
+ * Shorter segments keep the blob handed to the wasm encoder small enough that
+ * a laptop does not run out of memory on the first cut.
+ */
+const MAX_SEGMENT_MS = 90_000;
 /** Earliest a quiet stream is rotated, so a moment is never split in two. */
-const QUIET_SEGMENT_MS = 60_000;
+const QUIET_SEGMENT_MS = 45_000;
 /** One second of chunks keeps memory bounded and the cut close to the moment. */
 const CHUNK_MS = 1_000;
 /** A spoken trigger keeps the seconds just before it, where the sentence starts. */
@@ -139,6 +143,8 @@ export function LiveClipper({
   const [clips, setClips] = useState<LiveClip[]>([]);
   const [working, setWorking] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [stage, setStage] = useState<RenderStage | null>(null);
+  const [workingFor, setWorkingFor] = useState(0);
   const [connecting, setConnecting] = useState<'twitch' | 'youtube' | null>(null);
   const [keywordText, setKeywordText] = useLocalStorage(
     'tgos.live.keywords.v1',
@@ -202,6 +208,18 @@ export function LiveClipper({
     clipsRef.current = clips;
   }, [clips]);
 
+  useEffect(() => {
+    if (!working) {
+      setWorkingFor(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setWorkingFor(Math.round((Date.now() - startedAt) / 1000));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [working]);
+
   const beginSegment = useCallback(() => {
     const stream = streamRef.current;
     const options = optionsRef.current;
@@ -247,6 +265,7 @@ export function LiveClipper({
     busyRef.current = true;
     setWorking(true);
     setProgress(0);
+    setStage(null);
     setError('');
 
     const segmentStart = segmentStartRef.current;
@@ -269,6 +288,7 @@ export function LiveClipper({
             aspect: aspectRef.current,
             meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
             onProgress: (ratio) => setProgress(ratio),
+            onStage: setStage,
           });
           ext = 'mp4';
           seconds = wanted;
@@ -304,6 +324,7 @@ export function LiveClipper({
       busyRef.current = false;
       setWorking(false);
       setProgress(0);
+      setStage(null);
     }
   }, []);
 
@@ -445,7 +466,7 @@ export function LiveClipper({
 
       const mimeType = MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type));
       optionsRef.current = {
-        videoBitsPerSecond: 6_000_000,
+        videoBitsPerSecond: 4_500_000,
         audioBitsPerSecond: 128_000,
         ...(mimeType ? { mimeType } : {}),
       };
@@ -891,7 +912,21 @@ export function LiveClipper({
                 </span>
               </div>
 
-              {working ? <Progress value={progress * 100} /> : null}
+              {working ? (
+                <div className="space-y-1">
+                  <p className="text-[11px] text-muted-foreground">
+                    {stage === 'engine'
+                      ? 'Loading the video engine — 32 MB, downloaded once.'
+                      : stage === 'encoding'
+                        ? 'Encoding the clip…'
+                        : stage === 'preparing'
+                          ? 'Preparing the clip…'
+                          : 'Working…'}{' '}
+                    <span className="tabular-nums">{workingFor}s</span>
+                  </p>
+                  <Progress value={progress * 100} />
+                </div>
+              ) : null}
 
               {moments.length > 0 ? (
                 <div className="space-y-1">

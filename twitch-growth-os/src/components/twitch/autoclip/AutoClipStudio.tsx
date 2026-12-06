@@ -59,7 +59,7 @@ import {
   type AutoClipJob,
   type AutoClipSettings,
 } from '@/lib/autoclip/types';
-import { ffmpegSupported, renderClip } from '@/lib/autoclip/ffmpeg';
+import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postToRelay } from '@/lib/publish/relay';
@@ -183,6 +183,7 @@ export function AutoClipStudio({
     .toUpperCase();
 
   const [renders, setRenders] = useState<Record<string, RenderState>>({});
+  const [renderStage, setRenderStage] = useState<RenderStage | null>(null);
   const [rendered, setRendered] = useState<Record<string, Blob>>({});
   const [rendering, setRendering] = useState(false);
 
@@ -341,6 +342,7 @@ export function AutoClipStudio({
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
+            onStage: (next) => setRenderStage(next),
             onProgress: (ratio) =>
               setRenders((previous) => ({
                 ...previous,
@@ -373,6 +375,7 @@ export function AutoClipStudio({
       }
     } finally {
       setRendering(false);
+      setRenderStage(null);
     }
   }
 
@@ -983,6 +986,15 @@ export function AutoClipStudio({
               </Button>
             }
           >
+            {renderStage ? (
+              <p className="mb-2 text-[11px] text-muted-foreground">
+                {renderStage === 'engine'
+                  ? 'Loading the video engine — 32 MB, downloaded once.'
+                  : renderStage === 'preparing'
+                    ? 'Preparing the clip…'
+                    : 'Encoding the clip…'}
+              </p>
+            ) : null}
             {candidates.length === 0 ? (
               <EmptyState
                 title="No moments yet"

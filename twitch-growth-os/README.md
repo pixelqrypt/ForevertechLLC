@@ -107,8 +107,15 @@ is still going.
    AutoClip settings, so the two tabs stay in step.
 
 The recording is one segment: chunk 0 carries the WebM header, so dropping it would make the
-rest undecodable. The buffer therefore rotates only while the stream is quiet (after 60 s, or
-forced at 120 s), which keeps a moment from being split across two recordings.
+rest undecodable. The buffer therefore rotates only while the stream is quiet (after 45 s, or
+forced at 90 s), which keeps a moment from being split across two recordings and keeps the blob
+handed to the wasm encoder small.
+
+The first cut downloads the 32 MB video engine once and reuses it afterwards; loading is capped at
+3 minutes, and a cut is capped at 90 s–6 min depending on clip length. When either cap is hit the
+clip is not lost: the panel reports it and saves the uncut WebM with a note, so “Cutting…” can
+never sit there forever. The card shows which stage it is on — loading the engine, preparing,
+encoding — with a running second count.
 
 **AutoClip and spoken words.** A video file alone cannot be searched for speech: the browser has
 no way to transcribe it, and AutoClip's file detection is loudness only. With a transcript pasted
