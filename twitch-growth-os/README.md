@@ -147,6 +147,13 @@ blocking the queue. Three cuts may wait behind the running one; a further moment
 moments found” with its Clip button, and the toast says the queue is full. Nothing is encoded in
 parallel, because two wasm encodes at once is what makes a laptop stutter.
 
+**A cut can never hang.** The 32 MB wasm engine is downloaded on first use; if that download stalls
+(a blocker, a flaky line) a cut would sit at “cutting” forever, which is exactly what happened. A
+cut now has a 100 s deadline, and the cutting card carries **Give me the file now**: either way the
+recording captured at detection is handed over as an uncut WebM with a note, saved to the device,
+and the queue moves on. The card also names the stage and the elapsed seconds, so a slow engine
+load is visible instead of silent.
+
 Stated plainly: the page has to stay open (a background tab is fine), the recording buffer is
 memory only until a clip is cut, and a browser cannot download a Twitch/YouTube/Kick stream URL —
 screen sharing is the supported route. Loudness is not understanding, so a quiet-but-funny moment
@@ -171,6 +178,20 @@ fill in.
 TikTok, Meta, X and LinkedIn refuse cross-origin uploads, so the clip is POSTed to a relay you
 run (or a posting service you already pay for), which calls those APIs with your own app
 credentials. The app never ships platform secrets and never pretends a relay is configured.
+
+### Sending finished live clips
+
+The **Publish** tab sends what the Live panel finishes. It lists every finished live clip with
+Play, Download, Send, and where each one has already gone; the destinations, privacy and relay
+settings are the same names AutoClip uses (`tgos.publish.relay.v1`,
+`tgos.publish.relay-token.v1`).
+
+**Auto-send finished clips** posts each clip immediately after its cut completes — YouTube from
+this tab with your Google sign-in, everything else through your relay. It is off until you turn it
+on, a destination marked *not set up* fails with a message rather than pretending, and the send
+runs in the open tab: nothing is queued on a server, so a closed or sleeping PixelClip sends
+nothing. The same clips also appear in the **Clips** tab, so a clip that was never sent is still
+there to play, download or send later.
 
 ### Relay contract
 
@@ -365,7 +386,9 @@ src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling
 `tgos.sessions.v1`, `tgos.active-session.v1`, `tgos.ctas.v1`, `tgos.ideas.v1`,
 `tgos.polls.v1`, `tgos.backlog.v1`, `tgos.twitch.v1`, `tgos.youtube.v1`, `tgos.sources.v1`,
 `tgos.active-source.v1`, `tgos.autoclip.template.v1`, `tgos.autoclip.accent.v1`,
-`tgos.publish.relay.v1`, `tgos.publish.relay-token.v1`. Video blobs live in the
+`tgos.publish.relay.v1`, `tgos.publish.relay-token.v1`, `tgos.live.clips.v1`,
+`tgos.publish.auto.v1` (the Publish tab's destinations and auto-send switch),
+`tgos.publish.results.v1` (what was sent, per clip). Video blobs live in the
 `tgos-video-files` IndexedDB database.
 
 Swapping `useLocalStorage` for a hosted database is the whole migration path: the state

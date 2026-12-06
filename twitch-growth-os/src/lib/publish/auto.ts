@@ -1,0 +1,240 @@
+/**
+ * Auto-posting finished live clips.
+ *
+ * The browser is the client, so a clip is sent from this tab right after it is
+ * cut, to the destinations set in the Publish tab. YouTube accepts a user upload
+ * directly; every other platform goes through the user's own relay. When no
+ * destination is ready this does nothing at all — nothing is queued in the
+ * background, so a closed tab sends nothing.
+ */
+import type { StoredLiveClip } from '@/lib/live/clip-store';
+import { postToRelay } from './relay';
+import { PLATFORMS } from './platforms';
+import type { ClipMetadata, Privacy, PublishPlatform, PublishResult } from './types';
+import { uploadToYouTube } from './youtube';
+
+export const AUTO_PUBLISH_KEY = 'tgos.publish.auto.v1';
+export const PUBLISH_RESULTS_KEY = 'tgos.publish.results.v1';
+export const YOUTUBE_KEY = 'tgos.youtube.v1';
+/** Fired after a send so an open Publish tab refreshes. */
+export const PUBLISHED_EVENT = 'tgos:published';
+
+export interface AutoPublishConfig {
+  /** Send every finished live clip without asking. */
+  enabled: boolean;
+  platforms: PublishPlatform[];
+  privacy: Privacy;
+  relayEndpoint: string;
+  relayToken: string;
+}
+
+export const DEFAULT_AUTO_PUBLISH: AutoPublishConfig = {
+  enabled: false,
+  platforms: ['youtube'],
+  privacy: 'public',
+  relayEndpoint: '',
+  relayToken: '',
+};
+
+const PLATFORM_IDS = new Set<PublishPlatform>(PLATFORMS.map((platform) => platform.id));
+const PRIVACY: Privacy[] = ['public', 'unlisted', 'private'];
+
+function readObject(key: string): Record<string, unknown> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeObject(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private mode or a full quota: the setting just will not survive a reload.
+  }
+}
+
+export function readAutoPublish(): AutoPublishConfig {
+  const stored = readObject(AUTO_PUBLISH_KEY);
+  const platforms = Array.isArray(stored.platforms)
+    ? (stored.platforms as unknown[]).filter(
+        (id): id is PublishPlatform => typeof id === 'string' && PLATFORM_IDS.has(id as PublishPlatform),
+      )
+    : DEFAULT_AUTO_PUBLISH.platforms;
+  return {
+    enabled: stored.enabled === true,
+    platforms,
+    privacy: PRIVACY.includes(stored.privacy as Privacy)
+      ? (stored.privacy as Privacy)
+      : DEFAULT_AUTO_PUBLISH.privacy,
+    relayEndpoint: typeof stored.relayEndpoint === 'string' ? stored.relayEndpoint : '',
+    relayToken: typeof stored.relayToken === 'string' ? stored.relayToken : '',
+  };
+}
+
+export function writeAutoPublish(config: AutoPublishConfig): void {
+  writeObject(AUTO_PUBLISH_KEY, config);
+}
+
+/** What has already been sent, keyed by clip id. */
+export function readPublishResults(): Record<string, PublishResult[]> {
+  const stored = readObject(PUBLISH_RESULTS_KEY);
+  const out: Record<string, PublishResult[]> = {};
+  for (const [clipId, value] of Object.entries(stored)) {
+    if (!Array.isArray(value)) continue;
+    const rows = value.filter(
+      (row): row is PublishResult =>
+        Boolean(row) &&
+        typeof row === 'object' &&
+        typeof (row as PublishResult).platform === 'string' &&
+        typeof (row as PublishResult).ok === 'boolean' &&
+        typeof (row as PublishResult).message === 'string',
+    );
+    if (rows.length > 0) out[clipId] = rows;
+  }
+  return out;
+}
+
+export function recordPublishResults(clipId: string, results: PublishResult[]): void {
+  if (results.length === 0) return;
+  const all = readPublishResults();
+  all[clipId] = results;
+  writeObject(PUBLISH_RESULTS_KEY, all);
+}
+
+/** The Google token the app already stores after Signals → YouTube sign-in. */
+export function readYouTubeToken(): string | null {
+  const stored = readObject(YOUTUBE_KEY);
+  const token = typeof stored.accessToken === 'string' ? stored.accessToken.trim() : '';
+  if (!token) return null;
+  const expiresAt = typeof stored.expiresAt === 'number' ? stored.expiresAt : 0;
+  // A minute of slack, so an upload does not start with a token about to die.
+  if (expiresAt > 0 && expiresAt < Date.now() + 60_000) return null;
+  return token;
+}
+
+export function liveClipMetadata(
+  clip: StoredLiveClip,
+  channel: string,
+  privacy: Privacy,
+): ClipMetadata {
+  const when = new Date(clip.createdAt).toLocaleString();
+  const handle = channel.trim();
+  const description = [
+    handle ? `Live clip from ${handle}'s stream.` : 'Live clip cut in PixelClip.',
+    `Cut at ${when} · ${clip.seconds}s.`,
+    clip.note,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    title: `${clip.title}${handle ? ` — ${handle}` : ''}`,
+    description,
+    tags: ['live clip', 'stream highlight', handle].filter((tag): tag is string => Boolean(tag)),
+    privacy,
+    categoryId: '20',
+  };
+}
+
+export interface SendOptions {
+  channel?: string;
+  accessToken?: string | null;
+  /** Upload progress for the one destination that reports it (YouTube). */
+  onProgress?: (ratio: number) => void;
+}
+
+/** Sends one clip to every selected destination and reports each result. */
+export async function sendLiveClip(
+  clip: StoredLiveClip,
+  blob: Blob,
+  config: AutoPublishConfig,
+  options: SendOptions = {},
+): Promise<PublishResult[]> {
+  const metadata = liveClipMetadata(clip, options.channel ?? '', config.privacy);
+  const fileName = `live-clip-${clip.id}.${clip.ext}`;
+  const results: PublishResult[] = [];
+
+  if (config.platforms.includes('youtube')) {
+    const token = options.accessToken ?? readYouTubeToken();
+    if (!token) {
+      results.push({
+        platform: 'youtube',
+        ok: false,
+        message:
+          'YouTube is not signed in here (or the token expired). Sign in under Signals → YouTube, then send again.',
+      });
+    } else {
+      try {
+        const uploaded = await uploadToYouTube({
+          accessToken: token,
+          file: blob,
+          metadata,
+          onProgress: options.onProgress,
+        });
+        results.push({
+          platform: 'youtube',
+          ok: true,
+          id: uploaded.videoId,
+          url: uploaded.url,
+          message: 'Uploaded to YouTube.',
+        });
+      } catch (error) {
+        results.push({
+          platform: 'youtube',
+          ok: false,
+          message: error instanceof Error ? error.message : 'YouTube refused the upload.',
+        });
+      }
+    }
+  }
+
+  const relayed = config.platforms.filter((platform) => platform !== 'youtube');
+  if (relayed.length > 0) {
+    if (!config.relayEndpoint.trim()) {
+      results.push(
+        ...relayed.map((platform) => ({
+          platform,
+          ok: false,
+          message: 'This platform blocks browser uploads — set your relay endpoint in the Publish tab.',
+        })),
+      );
+    } else {
+      try {
+        const relayResults = await postToRelay(
+          { endpoint: config.relayEndpoint.trim(), token: config.relayToken || undefined },
+          { fileName, file: blob, metadata, platforms: relayed },
+        );
+        results.push(...relayResults);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
+        results.push(...relayed.map((platform) => ({ platform, ok: false, message })));
+      }
+    }
+  }
+
+  recordPublishResults(clip.id, results);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PUBLISHED_EVENT, { detail: { clipId: clip.id } }));
+  }
+  return results;
+}
+
+/**
+ * Called by the Live panel when a clip is finished. Returns null when the
+ * automation is off or has nothing to send to, so an unconfigured app stays
+ * silent instead of failing loudly on every clip.
+ */
+export async function autoPublishClip(
+  clip: StoredLiveClip,
+  blob: Blob,
+  options: SendOptions = {},
+): Promise<PublishResult[] | null> {
+  const config = readAutoPublish();
+  if (!config.enabled || config.platforms.length === 0) return null;
+  return await sendLiveClip(clip, blob, config, options);
+}

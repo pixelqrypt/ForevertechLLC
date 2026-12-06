@@ -1,15 +1,28 @@
 import { useCallback, useState } from 'react';
-import { Activity, Atom, FileVideo, Film, HardDrive, Radio, Scissors, Twitch, Youtube } from 'lucide-react';
+import {
+  Activity,
+  Atom,
+  FileVideo,
+  Film,
+  HardDrive,
+  Radio,
+  Scissors,
+  Twitch,
+  UploadCloud,
+  Youtube,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AutoClipStudio } from '@/components/twitch/autoclip/AutoClipStudio';
 import { ClipStudio } from '@/components/twitch/clips/ClipStudio';
+import { LiveClipsPanel } from '@/components/twitch/clips/LiveClipsPanel';
 import { CommunityBuildRoom } from '@/components/twitch/community/CommunityBuildRoom';
 import { VideoConverter } from '@/components/twitch/convert/VideoConverter';
 import { FunnelConsole } from '@/components/twitch/funnel/FunnelConsole';
 import { LiveClipper } from '@/components/twitch/live/LiveClipper';
 import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
+import { PublishStudio } from '@/components/twitch/publish/PublishStudio';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
 import { ConnectBar } from '@/components/twitch/shared/ConnectBar';
 import {
@@ -236,7 +249,7 @@ function App() {
         </header>
 
         <Tabs value={tab} onValueChange={setTab} className="w-full">
-          <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-9">
+          <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-10">
             <TabsTrigger value="live">Live</TabsTrigger>
             <TabsTrigger value="signals">
               Signals
@@ -259,6 +272,10 @@ function App() {
               Convert
             </TabsTrigger>
             <TabsTrigger value="clips">Clips</TabsTrigger>
+            <TabsTrigger value="publish">
+              <UploadCloud className="mr-1 h-3.5 w-3.5" />
+              Publish
+            </TabsTrigger>
             <TabsTrigger value="autoclip">
               <Scissors className="mr-1 h-3.5 w-3.5" />
               AutoClip
@@ -331,6 +348,11 @@ function App() {
           </TabsContent>
 
           <TabsContent value="clips" className="space-y-6">
+            <LiveClipsPanel
+              title="Live clips you finished"
+              description="Every clip the Live panel cut, kept in this browser. Play it, download it, or send it from the Publish tab."
+              emptyHint="Start a capture in the Live tab. Clips appear here the moment their cut finishes."
+            />
             <ClipStudio
               report={engine.report}
               credentials={growth.credentials}
@@ -342,6 +364,14 @@ function App() {
               setPlans={setPlans}
               onGoToSignals={() => setTab('signals')}
               onSeekSource={seekSource}
+            />
+          </TabsContent>
+
+          <TabsContent value="publish" className="space-y-6">
+            <PublishStudio
+              youtubeCredentials={youtubeCredentials}
+              channel={engine.channel || growth.credentials?.login || ''}
+              onGoToSignals={() => setTab('signals')}
             />
           </TabsContent>
 

@@ -51,6 +51,7 @@ import {
   saveStoredClip,
   storedClipBlob,
 } from '@/lib/live/clip-store';
+import { autoPublishClip } from '@/lib/publish/auto';
 import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
@@ -100,6 +101,21 @@ const KEYWORD_COOLDOWN_MS = 10_000;
 
 /** How many clips may wait behind the one being cut. */
 const MAX_QUEUE = 3;
+/** After this, the uncut recording is handed over so the queue cannot stall. */
+const CUT_DEADLINE_MS = 100_000;
+
+/** Uncut length of the captured window, for the fallback file. */
+function rawSeconds(cut: QueuedCut): number {
+  return Math.max(1, Math.round((cut.capturedAtMs - cut.segmentStartMs) / 1000));
+}
+
+/** What the cut is doing, in words the panel can show next to the timer. */
+function stageLabel(stage: RenderStage | null): string {
+  if (stage === 'engine') return 'Loading the video engine (32 MB, once)';
+  if (stage === 'preparing') return 'Preparing the clip';
+  if (stage === 'encoding') return 'Encoding the clip';
+  return 'Starting the cut';
+}
 
 /** One cut waiting its turn; its bytes are captured when the moment is found. */
 interface QueuedCut {
@@ -117,6 +133,8 @@ interface QueuedCut {
   progress: number;
   stage: RenderStage | null;
   startedAt: number;
+  /** Settled: a clip exists for it, so a late render must not add a second. */
+  done: boolean;
 }
 
 /** What the panel renders for a queued cut (the bytes stay out of state). */
@@ -343,10 +361,68 @@ export function LiveClipper({
     );
   }, []);
 
+  /** Turns a finished — or a given-up — cut into a clip in the list and on disk. */
+  const finishCut = useCallback(
+    async (cut: QueuedCut, blob: Blob, ext: string, seconds: number, note: string) => {
+      if (cut.done) return;
+      cut.done = true;
+      const url = URL.createObjectURL(blob);
+      const createdAt = Date.now();
+      const clip: LiveClip = {
+        id: uid(),
+        title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
+        blob,
+        url,
+        createdAt,
+        seconds,
+        note,
+        ext,
+        size: blob.size,
+        stored: false,
+      };
+      setClips((previous) => [clip, ...previous].slice(0, 12));
+      const meta = {
+        id: clip.id,
+        title: clip.title,
+        createdAt,
+        seconds,
+        ext,
+        note,
+        size: clip.size,
+      };
+      // Keep it on the device straight away: the clip has to still be there
+      // after Stop, a reload or a visit to another tab.
+      const saved = await saveStoredClip(meta, blob);
+      if (saved) {
+        setClips((previous) =>
+          previous.map((item) => (item.id === clip.id ? { ...item, stored: true } : item)),
+        );
+      }
+      toast.success(
+        note
+          ? 'Saved the recording — see the note on the clip.'
+          : saved
+            ? 'Live clip ready — saved in this browser.'
+            : 'Live clip ready — this browser would not store it, so download it now.',
+      );
+      // The Publish tab's auto-send runs from here; it does nothing when off.
+      void autoPublishClip(meta, blob)
+        .then((sent) => {
+          if (!sent) return;
+          const failed = sent.filter((result) => !result.ok);
+          if (failed.length > 0) toast.error(`Auto-send failed: ${failed[0].message}`);
+          else toast.success(`Sent to ${sent.map((result) => result.platform).join(', ')}.`);
+        })
+        .catch(() => undefined);
+    },
+    [],
+  );
+
   /** Cuts one queued clip; everything it needs was captured when it was found. */
   const runCut = useCallback(
     async (cut: QueuedCut) => {
       const patch = (values: Partial<QueuedCut>) => {
+        if (cut.done) return;
         Object.assign(cut, values);
         syncPending();
       };
@@ -357,88 +433,68 @@ export function LiveClipper({
       );
       const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
 
+      if (!ffmpegSupported()) {
+        await finishCut(
+          cut,
+          cut.raw,
+          'webm',
+          rawSeconds(cut),
+          'This browser cannot crop video, so this is the uncut WebM recording.',
+        );
+        return;
+      }
+
       try {
-        let blob = cut.raw;
-        let ext = 'webm';
-        let note = '';
-        let seconds = Math.max(1, Math.round((cut.capturedAtMs - cut.segmentStartMs) / 1000));
-
-        if (ffmpegSupported()) {
-          try {
-            blob = await renderClip({
-              file: cut.raw,
-              startMs: offsets.startMs,
-              endMs: offsets.endMs,
-              aspect: aspectRef.current,
-              meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
-              onProgress: (ratio) => patch({ progress: ratio }),
-              onStage: (next) => patch({ stage: next }),
-              // A live cut has to land while the moment is still fresh.
-              preset: 'ultrafast',
-            });
-            ext = 'mp4';
-            seconds = wanted;
-          } catch (caught) {
-            note =
-              caught instanceof Error && caught.message
-                ? `The crop failed (${caught.message}). This download is the uncut recording.`
-                : 'The crop failed. This download is the uncut recording.';
-          }
-        } else {
-          note = 'This browser cannot crop video, so the download is the uncut WebM recording.';
-        }
-
-        const url = URL.createObjectURL(blob);
-        const createdAt = Date.now();
-        const clip: LiveClip = {
-          id: uid(),
-          title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
-          blob,
-          url,
-          createdAt,
-          seconds,
-          note,
-          ext,
-          size: blob.size,
-          stored: false,
-        };
-        setClips((previous) => [clip, ...previous].slice(0, 12));
-        // Keep it on the device straight away: the clip has to still be there
-        // after Stop, a reload or a visit to another tab.
-        const saved = await saveStoredClip(
-          {
-            id: clip.id,
-            title: clip.title,
-            createdAt,
-            seconds,
-            ext,
-            note,
-            size: clip.size,
-          },
-          blob,
-        );
-        if (saved) {
-          setClips((previous) =>
-            previous.map((item) => (item.id === clip.id ? { ...item, stored: true } : item)),
-          );
-        }
-        toast.success(
-          note
-            ? 'Saved the recording — see the note on the clip.'
-            : saved
-              ? 'Live clip ready — saved in this browser.'
-              : 'Live clip ready — this browser would not store it, so download it now.',
-        );
+        const blob = await renderClip({
+          file: cut.raw,
+          startMs: offsets.startMs,
+          endMs: offsets.endMs,
+          aspect: aspectRef.current,
+          meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
+          onProgress: (ratio) => patch({ progress: ratio }),
+          onStage: (next) => patch({ stage: next }),
+          // A live cut has to land while the moment is still fresh.
+          preset: 'ultrafast',
+        });
+        // The deadline may already have handed over the uncut file.
+        if (cut.done) return;
+        await finishCut(cut, blob, 'mp4', wanted, '');
       } catch (caught) {
-        setError(
-          caught instanceof Error && caught.message ? caught.message : 'That clip could not be made.',
+        if (cut.done) return;
+        const reason = caught instanceof Error && caught.message ? ` (${caught.message})` : '';
+        await finishCut(
+          cut,
+          cut.raw,
+          'webm',
+          rawSeconds(cut),
+          `The crop failed${reason}. This is the uncut recording.`,
         );
       }
     },
-    [syncPending],
+    [finishCut, syncPending],
   );
 
-  /** One clip at a time, oldest first; a cut that fails moves on to the next. */
+  /** The user does not want to wait: hand over the recording that was captured. */
+  const releaseCut = useCallback(
+    (id: string) => {
+      const cut = queueRef.current.find((item) => item.id === id);
+      if (!cut || cut.status !== 'cutting' || cut.done) return;
+      void finishCut(
+        cut,
+        cut.raw,
+        'webm',
+        rawSeconds(cut),
+        'You asked for it straight away, so this is the uncut recording — the crop was skipped.',
+      );
+    },
+    [finishCut],
+  );
+
+  /**
+   * One clip at a time, oldest first. A cut that overruns its deadline hands
+   * over the uncut recording instead of holding the queue forever — that is how
+   * a stalled 32 MB engine download used to leave a clip "cutting" for good.
+   */
   const drainQueue = useCallback(async () => {
     if (drainingRef.current) return;
     drainingRef.current = true;
@@ -450,10 +506,24 @@ export function LiveClipper({
         cut.progress = 0;
         cut.stage = null;
         syncPending();
+        let timer: number | undefined;
+        const deadline = new Promise<'deadline'>((resolve) => {
+          timer = window.setTimeout(() => resolve('deadline'), CUT_DEADLINE_MS);
+        });
         try {
-          await runCut(cut);
+          await Promise.race([runCut(cut).then(() => 'done' as const), deadline]);
         } catch {
-          // runCut reports its own failures; the queue still moves on.
+          // runCut reports its own failures.
+        }
+        if (timer !== undefined) window.clearTimeout(timer);
+        if (!cut.done) {
+          await finishCut(
+            cut,
+            cut.raw,
+            'webm',
+            rawSeconds(cut),
+            `The cut did not finish within ${Math.round(CUT_DEADLINE_MS / 1000)} s, so this is the uncut recording. Play or download it — the moment is not lost.`,
+          );
         }
         queueRef.current.shift();
         syncPending();
@@ -461,7 +531,7 @@ export function LiveClipper({
     } finally {
       drainingRef.current = false;
     }
-  }, [runCut, syncPending]);
+  }, [finishCut, runCut, syncPending]);
 
   /**
    * A moment is shown (and its bytes are kept) the instant it is found, then cut
@@ -494,6 +564,7 @@ export function LiveClipper({
         progress: 0,
         stage: null,
         startedAt: 0,
+        done: false,
       });
       setError('');
       syncPending();
@@ -1370,7 +1441,28 @@ export function LiveClipper({
                         </Badge>
                       </div>
                       {item.status === 'cutting' ? (
-                        <Progress className="mt-2" value={item.progress * 100} />
+                        <div className="mt-2 space-y-2">
+                          <Progress value={item.progress * 100} />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] tabular-nums text-muted-foreground">
+                              {stageLabel(item.stage)} · {workingFor}s
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2"
+                              onClick={() => releaseCut(item.id)}
+                            >
+                              Give me the file now
+                            </Button>
+                          </div>
+                          {item.stage === 'engine' && workingFor > 20 ? (
+                            <p className="text-[11px] text-amber-700">
+                              The 32 MB video engine is still loading. If a blocker or a weak
+                              connection stops it, take the file now — it is the uncut recording.
+                            </p>
+                          ) : null}
+                        </div>
                       ) : null}
                     </li>
                   ))}
