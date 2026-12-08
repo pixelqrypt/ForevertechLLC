@@ -282,6 +282,11 @@ customer, and nothing is shared between accounts.
 Set both in Vercel → Settings → Environment Variables and redeploy. They are compiled into the
 bundle, which is safe: a Client ID is public. No client secret is used anywhere.
 
+The **Sign in** bar sits under the title on every tab, so the Google button is on screen the
+moment the site opens. While the Vercel variable is missing it reads **Turn on Google sign-in**
+and, once opened, offers a one-time field for the Client ID: saving it switches sign-in on in
+that browser immediately, without a redeploy. That value is kept in that browser only.
+
 **Twitch.** Create an app in the Twitch developer console, add this site's root URL as an OAuth
 Redirect URL (`https://<your-domain>/`, plus `http://localhost:5173/` for local work), and copy
 its Client ID. Sign-in uses Twitch's implicit grant (`response_type=token`): the visitor

@@ -23,6 +23,7 @@ import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
 import { Studio } from '@/components/twitch/studio/Studio';
 import { ConnectBar } from '@/components/twitch/shared/ConnectBar';
+import { SignInBar } from '@/components/twitch/shared/SignInBar';
 import {
   SourceLibrary,
   type SeekRequest,
@@ -245,6 +246,16 @@ function App() {
             </p>
           </div>
         </header>
+
+        {/* Above the tabs and above the fold: a visitor opening the site sees
+            the Google button without hunting for it. */}
+        <SignInBar
+          twitch={growth.credentials}
+          onSaveTwitch={growth.saveCredentials}
+          youtube={youtubeCredentials}
+          onSaveYouTube={setYouTubeCredentials}
+          onOpenTab={setTab}
+        />
 
         <Tabs value={tab} onValueChange={setTab} className="w-full">
           <TabsList className="mb-6 grid h-auto w-full grid-cols-3 gap-1 p-1 lg:grid-cols-9">

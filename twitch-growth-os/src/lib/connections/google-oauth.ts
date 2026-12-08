@@ -6,13 +6,56 @@
  * The token is short-lived (about an hour) and belongs to whoever signed in.
  */
 
-const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+const BUILD_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+
+/** Where the owner's one-time value is kept when the build has none. */
+const STORED_KEY = 'tgos.google-client-id.v1';
+
+function readStoredClientId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(STORED_KEY) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+const CLIENT_ID = BUILD_CLIENT_ID || readStoredClientId();
 
 /** The site's public Google Client ID, or '' when it has not been set. */
 export const googleClientId = CLIENT_ID;
 
 /** True when sign-in can be offered. */
 export const googleSignInReady = CLIENT_ID.length > 0;
+
+/** True when the ID came from this browser rather than the build. */
+export const googleClientIdIsStored = !BUILD_CLIENT_ID && CLIENT_ID.length > 0;
+
+/**
+ * Switches sign-in on in this browser when the deployed build has no ID yet,
+ * so the owner does not have to wait for a redeploy. The value is public by
+ * design — a Google OAuth Client ID is not a secret. Reloads so every screen
+ * sees it.
+ */
+export function saveGoogleClientId(id: string): void {
+  const clean = id.trim();
+  if (!clean) return;
+  try {
+    window.localStorage.setItem(STORED_KEY, clean);
+  } catch {
+    return;
+  }
+  window.location.reload();
+}
+
+/** Forgets the value saved in this browser. */
+export function forgetGoogleClientId(): void {
+  try {
+    window.localStorage.removeItem(STORED_KEY);
+  } catch {
+    // Storage blocked; nothing to forget.
+  }
+}
 
 /**
  * `youtube.readonly` covers live chat and "my broadcast";
