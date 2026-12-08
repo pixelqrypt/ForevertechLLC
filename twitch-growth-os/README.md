@@ -64,8 +64,11 @@ cards below it are the same steps with every setting exposed, for when you want 
    sound file is downloaded and no one else's recording is used — then mixed under the clip's own
    audio at its start by the same ffmpeg pass. If the mix fails, the clip still renders with its
    original audio and the panel says the effect was skipped.
-7. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
-   (1080×1920, 1920×1080 or 1080×1080), encodes H.264/AAC and returns an MP4 you can download.
+7. **Render.** ffmpeg.wasm cuts the window, scales it to **fit** the chosen aspect
+   (1080×1920, 1920×1080 or 1080×1080) and fills the short side with a blurred copy of the same
+   frame, so a 16:9 capture in a 9:16 clip keeps everybody who was on screen. Centre-cropping
+   still exists (`framing: 'fill'`) but it is no longer the default, because it cut people off
+   at the edges. It then encodes H.264/AAC and returns an MP4 you can download.
    Rendering is single-threaded WASM, so a 30 s clip takes tens of seconds; nothing is uploaded.
    Live cuts render at 720×1280 and 30 fps instead of full 1080×1920, which is most of the
    reason a live cut now lands instead of hitting its deadline; the platforms re-encode anyway.
@@ -183,9 +186,12 @@ is not found automatically: press the button, or say the word.
 | Facebook | Relay | Page + Graph token with publish rights. |
 | LinkedIn | Relay | App with `w_member_social`. |
 
-**AutoClip & Publish** is one tab: the destinations card sits at the top, the clipping steps under
-it, and the clips the **Live** panel finishes at the bottom. Setting an account up once covers
-both kinds of clip. There is no second tab and no duplicate connect list.
+**AutoClip & Publish** is one tab, numbered top to bottom: **1** connect and choose where clips go,
+**2** pick a recording and press **Find moments and cut**, **3** detection settings, **4** caption
+look, **5** funny line and sound, **6** transcript, then the clips the **Live** panel finished.
+Setting an account up once covers both kinds of clip. There is no second tab and no duplicate
+connect list: the global connect bar is hidden on **Live** and **AutoClip & Publish**, because each
+of those pages already carries its own connect card at the top.
 
 **Connect** is a row of buttons. **Connect YouTube** is a real one-click sign-in (Google's own
 token flow, `youtube.upload`, nothing secret in the page). The other buttons open that network's

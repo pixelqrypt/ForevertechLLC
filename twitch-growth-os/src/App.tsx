@@ -279,14 +279,18 @@ function App() {
             <TabsTrigger value="ops">Ops</TabsTrigger>
           </TabsList>
 
-          <div className="mb-6">
-            <ConnectBar
-              twitch={growth.credentials}
-              onSaveTwitch={growth.saveCredentials}
-              youtube={youtubeCredentials}
-              onSaveYouTube={setYouTubeCredentials}
-            />
-          </div>
+          {/* Live and AutoClip & Publish each carry their own connect card, so
+              the global bar is hidden there: one place to connect per page. */}
+          {tab === 'live' || tab === 'studio' ? null : (
+            <div className="mb-6">
+              <ConnectBar
+                twitch={growth.credentials}
+                onSaveTwitch={growth.saveCredentials}
+                youtube={youtubeCredentials}
+                onSaveYouTube={setYouTubeCredentials}
+              />
+            </div>
+          )}
 
           {/* forceMount keeps the panel alive while another tab is open: unmounting
               it stopped the screen recorder and threw away the clips. */}

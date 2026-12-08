@@ -66,7 +66,7 @@ import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
-import { Panel, SectionHeading } from '../shared/shared';
+import { Panel } from '../shared/shared';
 
 interface AutoClipStudioProps {
   sources: VideoSource[];
@@ -504,27 +504,18 @@ export function AutoClipStudio({
 
   return (
     <div className="space-y-6">
-      <SectionHeading
-        title="Cut clips"
-        description="Pick a recording, press once, and the loud moments become vertical clips with captions, a funny line and a sound — then they post to the destinations above."
-        actions={
-          <Badge variant="outline" className="gap-1.5">
-            <Sparkles className="h-3 w-3" />
-            FFmpeg in the browser
-          </Badge>
-        }
-      />
-
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Film className="h-4 w-4" />
-                1 · Source
+                2 · Pick a recording, then press once
               </CardTitle>
               <CardDescription>
                 A local video file or a direct .mp4/.webm URL — the same media as the Sources tab.
+                “Find moments and cut” then finds the loud moments and renders them with the
+                settings below.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -576,45 +567,33 @@ export function AutoClipStudio({
                   such as YouTube or Twitch — download the video first).
                 </p>
               ) : null}
-            </CardContent>
-          </Card>
 
-          <Card className="border-primary/40 bg-primary/5">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Sparkles className="h-4 w-4" />
-                One press
-              </CardTitle>
-              <CardDescription>
-                Finds the loud moments in the chosen video and cuts them with the settings
-                below — no steps to walk through.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => void onePress()} disabled={!blob || detecting || rendering}>
-                {detecting || rendering ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Scissors className="h-4 w-4" />
-                )}
-                Find moments and cut
-              </Button>
-              <span className="text-[11px] text-muted-foreground">
-                {settings.count} clip{settings.count === 1 ? '' : 's'} ·{' '}
-                {ASPECTS[settings.aspect].label} ·{' '}
-                {soundId === 'none' ? 'no sound' : soundEffect(soundId).label}
-                {memeActive ? ' · meme text' : ''} ·{' '}
-                {targets.enabled ? 'auto-send on' : 'post by hand'}
-              </span>
-              {rendering ? (
-                <span className="text-xs text-muted-foreground">
-                  {renderStage === 'engine'
-                    ? 'Loading the video engine…'
-                    : renderStage === 'preparing'
-                      ? 'Preparing…'
-                      : 'Encoding…'}
+              <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                <Button onClick={() => void onePress()} disabled={!blob || detecting || rendering}>
+                  {detecting || rendering ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Scissors className="h-4 w-4" />
+                  )}
+                  Find moments and cut
+                </Button>
+                <span className="text-[11px] text-muted-foreground">
+                  {settings.count} clip{settings.count === 1 ? '' : 's'} ·{' '}
+                  {ASPECTS[settings.aspect].label} ·{' '}
+                  {soundId === 'none' ? 'no sound' : soundEffect(soundId).label}
+                  {memeActive ? ' · meme text' : ''} ·{' '}
+                  {targets.enabled ? 'auto-send on' : 'post by hand'}
                 </span>
-              ) : null}
+                {rendering ? (
+                  <span className="text-xs text-muted-foreground">
+                    {renderStage === 'engine'
+                      ? 'Loading the video engine…'
+                      : renderStage === 'preparing'
+                        ? 'Preparing…'
+                        : 'Encoding…'}
+                  </span>
+                ) : null}
+              </div>
             </CardContent>
           </Card>
 
@@ -622,7 +601,7 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Scissors className="h-4 w-4" />
-                2 · Detect moments
+                3 · Detect moments
               </CardTitle>
               <CardDescription>
                 Ranks sustained loudness in the audio track. It does not understand speech — paste a transcript
@@ -748,7 +727,7 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Palette className="h-4 w-4" />
-                3 · Look
+                4 · Look
               </CardTitle>
               <CardDescription>
                 Caption style burned into the render. The tiles are CSS approximations; libass draws the real
@@ -849,11 +828,11 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Type className="h-4 w-4" />
-                4 · Meme text (optional)
+                5 · Funny line and sound (optional)
               </CardTitle>
               <CardDescription>
-                Classic meme lines burned over the whole clip: white bold capitals with a black
-                outline. Pick a line below, or type your own. Empty fields add nothing.
+                Both are off until you pick one. The meme lines burn over the whole clip; the sound
+                is mixed under the clip’s own audio.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -956,21 +935,16 @@ export function AutoClipStudio({
                   </div>
                 </div>
               </div>
-            </CardContent>
-          </Card>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Music className="h-4 w-4" />
-                5 · Sound effect (optional)
-              </CardTitle>
-              <CardDescription>
-                Generated in this browser and mixed under the clip’s own audio at its start. No
-                sound file is downloaded and no one else’s recording is used.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
+              <div className="space-y-3 border-t pt-3">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <Music className="h-4 w-4" />
+                  Sound effect
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Generated in this browser and mixed under the clip’s own audio at its start. No
+                  sound file is downloaded and no one else’s recording is used.
+                </p>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {SOUND_EFFECTS.map((effect) => {
                   const selected = soundId === effect.id;
@@ -1011,6 +985,7 @@ export function AutoClipStudio({
                   </p>
                 </div>
               ) : null}
+              </div>
             </CardContent>
           </Card>
 
@@ -1231,33 +1206,6 @@ export function AutoClipStudio({
             )}
           </Panel>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Send className="h-4 w-4" />
-                Posting
-              </CardTitle>
-              <CardDescription>
-                Uses the destinations and privacy set in “1 · Where clips go” at the top of this tab.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-xs text-muted-foreground">
-              <p>
-                {targets.platforms.length === 0
-                  ? 'No destination picked yet — add one above, then press Post.'
-                  : `Post sends to: ${targets.platforms.map((platform) => platformLabel(platform)).join(', ')}.`}
-              </p>
-              <p>
-                {targets.enabled
-                  ? 'Auto-send is on: each clip is uploaded as soon as its cut finishes.'
-                  : 'Auto-send is off: nothing leaves this device until you press Post.'}
-              </p>
-              <p>
-                Captions and meme text are burned into the render; the sound effect is mixed under
-                the clip’s own audio at its start.
-              </p>
-            </CardContent>
-          </Card>
         </div>
       </div>
     </div>

@@ -51,6 +51,23 @@ describe('buildClipArgs', () => {
     expect(vf.indexOf('subtitles=subs.ass')).toBeLessThan(vf.indexOf('subtitles=meme.ass'));
   });
 
+  it('fits the whole picture instead of cropping people off at the edges', () => {
+    const args = buildClipArgs(base);
+    const graph = args[args.indexOf('-vf') + 1];
+    expect(graph).toContain('split=2[bg][fg]');
+    expect(graph).toContain('force_original_aspect_ratio=decrease');
+    expect(graph).toContain('overlay=(W-w)/2:(H-h)/2');
+    expect(graph).toContain('boxblur=10:2');
+  });
+
+  it('still fills the frame and crops the edges when asked', () => {
+    const args = buildClipArgs({ ...base, framing: 'fill' });
+    const graph = args[args.indexOf('-vf') + 1];
+    expect(graph).not.toContain('split=2');
+    expect(graph).toContain('scale=1080:1920:force_original_aspect_ratio=increase');
+    expect(graph).toContain('crop=1080:1920');
+  });
+
   it('renders a live cut at 720x1280 and 30 fps so it finishes in a wasm encoder', () => {
     const args = buildClipArgs({ ...base, maxDimension: 1280, fps: 30 });
     const joined = args.join(' ');

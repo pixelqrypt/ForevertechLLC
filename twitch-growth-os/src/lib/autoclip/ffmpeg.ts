@@ -61,6 +61,11 @@ function even(value: number): number {
   return Math.max(2, Math.round(value / 2) * 2);
 }
 
+/** A blurred background does not need detail: a quarter of the frame is plenty. */
+function blurEdge(value: number): number {
+  return Math.max(2, even(value / 4));
+}
+
 /**
  * The size a clip is rendered at. `maxDimension` shrinks the long edge only.
  * Captions and meme text are drawn at this same size, so nothing is scaled
@@ -157,6 +162,12 @@ export interface FFmpegArgsOptions {
   hasMeme?: boolean;
   input: string;
   output: string;
+  /**
+   * 'fit' (the default) keeps the whole picture and pads the short side with a
+   * blurred copy, so nobody at the edge of a 16:9 capture is cropped out of a
+   * 9:16 clip. 'fill' centre-crops instead and loses the edges.
+   */
+  framing?: 'fit' | 'fill';
   /** Shrink the long edge, so a live cut finishes in a wasm encoder. */
   maxDimension?: number;
   /** Output frame rate. Screen capture can be 60 fps; 30 halves the encode. */
@@ -179,18 +190,32 @@ export interface FFmpegArgsOptions {
  */
 export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   const { width, height } = clipDimensions(options.aspect, options.maxDimension);
-  const filters = [
-    `scale=${width}:${height}:force_original_aspect_ratio=increase`,
-    `crop=${width}:${height}`,
+  // Fit keeps everyone in the frame: the picture is scaled down until it fits,
+  // and the empty space is filled with a blurred copy of the same frame. A fill
+  // crop is still available, but it is the one that cuts people at the edges.
+  const fit = options.framing !== 'fill';
+  const chains = fit
+    ? [
+        'split=2[bg][fg]',
+        `[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},scale=${blurEdge(width)}:${blurEdge(height)},boxblur=10:2,scale=${width}:${height}[bgb]`,
+        `[fg]scale=${width}:${height}:force_original_aspect_ratio=decrease[fgs]`,
+      ]
+    : [
+        `scale=${width}:${height}:force_original_aspect_ratio=increase`,
+        `crop=${width}:${height}`,
+      ];
+
+  const tail = [
+    fit ? '[bgb][fgs]overlay=(W-w)/2:(H-h)/2' : null,
     'setsar=1',
-  ];
-  if (options.hasCaptions) filters.push('subtitles=subs.ass:fontsdir=/');
-  // A second libass pass: meme text sits above the captions, never under them.
-  if (options.hasMeme) filters.push('subtitles=meme.ass:fontsdir=/');
+    options.hasCaptions ? 'subtitles=subs.ass:fontsdir=/' : null,
+    // A second libass pass: meme text sits above the captions, never under them.
+    options.hasMeme ? 'subtitles=meme.ass:fontsdir=/' : null,
+  ].filter((filter): filter is string => filter !== null);
 
   const args = ['-ss', options.startS.toFixed(3), '-i', options.input];
   if (options.sound) args.push('-i', options.sound.file);
-  args.push('-t', options.durationS.toFixed(3), '-vf', filters.join(','));
+  args.push('-t', options.durationS.toFixed(3), '-vf', [...chains, tail.join(',')].join(';'));
   if (options.fps) args.push('-r', String(Math.max(1, Math.round(options.fps))));
 
   if (options.sound) {
@@ -251,6 +276,8 @@ export interface RenderRequest {
   onStage?: (stage: RenderStage) => void;
   /** Speed preset for this render; live clips use the faster one. */
   preset?: 'veryfast' | 'ultrafast';
+  /** 'fit' (default) keeps the whole picture; 'fill' centre-crops. */
+  framing?: 'fit' | 'fill';
   /** Shrink the long edge of the output (live clips cap it to keep up). */
   maxDimension?: number;
   /** Cap the output frame rate, which is most of the encode cost of a capture. */
@@ -318,6 +345,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         input,
         output,
         preset: request.preset,
+        framing: request.framing,
         maxDimension: request.maxDimension,
         fps: request.fps,
         sound:
