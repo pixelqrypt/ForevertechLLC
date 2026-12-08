@@ -9,6 +9,7 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
 import { ASPECTS, type AspectChoice, type Cue } from './types';
 import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
+import { soundWav, type SoundEffectId } from './sound';
 
 // The loader and its worker are bundled (a cross-origin worker cannot be built);
 // only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
@@ -17,6 +18,7 @@ import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
 const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
 const FONT_URL = 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf';
 const FONT_FILE = 'DejaVuSans-Bold.ttf';
+const SOUND_FILE = 'effect.wav';
 
 export interface FFmpegLike {
   load(config: { coreURL: string; wasmURL: string }): Promise<boolean>;
@@ -130,6 +132,14 @@ export interface FFmpegArgsOptions {
   hasMeme?: boolean;
   input: string;
   output: string;
+  /** A generated effect to mix under the clip's own audio. */
+  sound?: {
+    file: string;
+    /** 0–2; 1 is the effect as generated. */
+    volume: number;
+    /** Where in the clip it starts. */
+    atMs: number;
+  } | null;
   /** x264 speed preset; live cuts trade a little size for finishing sooner. */
   preset?: 'veryfast' | 'ultrafast';
 }
@@ -149,15 +159,26 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   // A second libass pass: meme text sits above the captions, never under them.
   if (options.hasMeme) filters.push('subtitles=meme.ass:fontsdir=/');
 
-  return [
-    '-ss',
-    options.startS.toFixed(3),
-    '-i',
-    options.input,
-    '-t',
-    options.durationS.toFixed(3),
-    '-vf',
-    filters.join(','),
+  const args = ['-ss', options.startS.toFixed(3), '-i', options.input];
+  if (options.sound) args.push('-i', options.sound.file);
+  args.push('-t', options.durationS.toFixed(3), '-vf', filters.join(','));
+
+  if (options.sound) {
+    const volume = Math.max(0, Math.min(2, options.sound.volume)).toFixed(2);
+    const delay = Math.max(0, Math.round(options.sound.atMs));
+    // The effect is a second input; [0:a] is the clip's own track. amix halves
+    // both, so a fixed 1.9 gain after it keeps the original level intact.
+    args.push(
+      '-filter_complex',
+      `[1:a]volume=${volume},adelay=${delay}|${delay}[fx];[0:a][fx]amix=inputs=2:duration=first:dropout_transition=0,volume=1.9[aout]`,
+      '-map',
+      '0:v:0',
+      '-map',
+      '[aout]',
+    );
+  }
+
+  args.push(
     '-c:v',
     'libx264',
     '-preset',
@@ -174,8 +195,10 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
     '2',
     '-movflags',
     '+faststart',
+    '-y',
     options.output,
-  ];
+  );
+  return args;
 }
 
 export interface RenderRequest {
@@ -189,6 +212,8 @@ export interface RenderRequest {
   buildCaptions?: (width: number, height: number) => string | null;
   /** Classic top/bottom meme text drawn over the whole clip. */
   meme?: MemeText | null;
+  /** A generated sound mixed under the clip's audio; 'none' adds nothing. */
+  sound?: { effect: SoundEffectId; volume?: number; atMs?: number } | null;
   /** Called when captions were requested but could not be burned in. */
   onNotice?: (message: string) => void;
   onProgress?: (ratio: number) => void;
@@ -231,6 +256,10 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     if (ass) await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
     if (meme) await ffmpeg.writeFile('meme.ass', new TextEncoder().encode(meme));
 
+    const effectWav =
+      request.sound && request.sound.effect !== 'none' ? soundWav(request.sound.effect) : null;
+    if (effectWav) await ffmpeg.writeFile(SOUND_FILE, effectWav);
+
     // One font download serves both passes; writeFile detaches its argument, so
     // loadFont() hands over a fresh copy every time.
     if (ass || meme) {
@@ -245,23 +274,44 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       }
     }
 
-    const args = buildClipArgs({
-      startS: request.startMs / 1000,
-      durationS,
-      aspect: request.aspect,
-      hasCaptions,
-      hasMeme,
-      input,
-      output,
-      preset: request.preset,
-    });
+    const buildArgs = (withSound: boolean) =>
+      buildClipArgs({
+        startS: request.startMs / 1000,
+        durationS,
+        aspect: request.aspect,
+        hasCaptions,
+        hasMeme,
+        input,
+        output,
+        preset: request.preset,
+        sound:
+          withSound && effectWav
+            ? {
+                file: SOUND_FILE,
+                volume: request.sound?.volume ?? 0.8,
+                atMs: request.sound?.atMs ?? 0,
+              }
+            : null,
+      });
 
     request.onStage?.('encoding');
-    const code = await withTimeout(
-      ffmpeg.exec(args),
-      renderTimeoutMs(durationS),
-      `The cut did not finish within ${Math.round(renderTimeoutMs(durationS) / 1000)} s. The clip was not rendered.`,
+    const budget = renderTimeoutMs(durationS);
+    let code = await withTimeout(
+      ffmpeg.exec(buildArgs(true)),
+      budget,
+      `The cut did not finish within ${Math.round(budget / 1000)} s. The clip was not rendered.`,
     );
+    if (code !== 0 && effectWav) {
+      // A clip without the effect still beats no clip: say so and render again.
+      request.onNotice?.(
+        'The sound effect could not be mixed into this clip, so it was rendered with its own audio only.',
+      );
+      code = await withTimeout(
+        ffmpeg.exec(buildArgs(false)),
+        budget,
+        `The cut did not finish within ${Math.round(budget / 1000)} s. The clip was not rendered.`,
+      );
+    }
     if (code !== 0) {
       throw new Error(`FFmpeg exited with code ${code}. The browser may not be able to decode this file.`);
     }
@@ -277,6 +327,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       ffmpeg.deleteFile(output).catch(() => undefined),
       ffmpeg.deleteFile('subs.ass').catch(() => undefined),
       ffmpeg.deleteFile('meme.ass').catch(() => undefined),
+      ffmpeg.deleteFile(SOUND_FILE).catch(() => undefined),
     ]);
   }
 }

@@ -1,0 +1,318 @@
+/**
+ * The one place a clip's destinations are set — shared by the Studio tab's
+ * cutting and by the clips the Live panel finishes.
+ *
+ * YouTube is a genuine one-click connection: Google's token flow runs in the
+ * browser and the site needs only its public client id. The other platforms do
+ * not accept a browser upload at all, so their one button opens the account
+ * page and a single relay field covers all of them. The card never shows a
+ * destination as ready when it is not.
+ */
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Plug,
+  RefreshCw,
+  Send,
+  Youtube,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
+import type { AutoPublishConfig } from '@/lib/publish/auto';
+import { PLATFORMS } from '@/lib/publish/platforms';
+import type { Privacy, PublishPlatform } from '@/lib/publish/types';
+import { fetchMyChannel } from '@/lib/youtube/api';
+import type { YouTubeCredentials } from '@/types/twitch-growth';
+import { toast } from 'sonner';
+import { RealityNote } from '@/components/twitch/shared/shared';
+
+interface PublishTargetsProps {
+  config: AutoPublishConfig;
+  onChange: (next: AutoPublishConfig) => void;
+  youtubeCredentials: YouTubeCredentials | null;
+  onSaveYouTubeCredentials: (credentials: YouTubeCredentials | null) => void;
+}
+
+export function PublishTargets({
+  config,
+  onChange,
+  youtubeCredentials,
+  onSaveYouTubeCredentials,
+}: PublishTargetsProps) {
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState('');
+
+  const youtubeReady = Boolean(youtubeCredentials?.accessToken);
+  const relayReady = config.relayEndpoint.trim().length > 0;
+
+  function togglePlatform(id: PublishPlatform) {
+    onChange({
+      ...config,
+      platforms: config.platforms.includes(id)
+        ? config.platforms.filter((platform) => platform !== id)
+        : [...config.platforms, id],
+    });
+  }
+
+  async function connectYouTube() {
+    setConnecting(true);
+    setConnectError('');
+    try {
+      const token = await connectGoogle();
+      const draft: YouTubeCredentials = {
+        apiKey: '',
+        accessToken: token.accessToken,
+        authKind: 'oauth',
+        expiresAt: token.expiresAt,
+      };
+      const channel = await fetchMyChannel(draft).catch(() => null);
+      onSaveYouTubeCredentials({
+        ...draft,
+        channelTitle: channel?.title,
+        channelId: channel?.id,
+        validatedAt: Date.now(),
+      });
+      if (!config.platforms.includes('youtube')) {
+        onChange({ ...config, platforms: [...config.platforms, 'youtube'] });
+      }
+      toast.success(channel ? `Connected to ${channel.title}.` : 'YouTube connected.');
+    } catch (error) {
+      setConnectError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not finish the Google sign-in.',
+      );
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Plug className="h-4 w-4" />
+          1 · Where clips go
+        </CardTitle>
+        <CardDescription>
+          Connect once, tick the destinations, and every clip you make or finish goes there.
+          Nothing is posted until you press Post, unless you switch auto-send on.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="space-y-2">
+          <Label className="text-xs">Connect</Label>
+          <div className="flex flex-wrap gap-1.5">
+            {youtubeReady ? (
+              <Badge variant="secondary" className="h-8 gap-1.5 px-2.5">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                YouTube
+                {youtubeCredentials?.channelTitle ? ` · ${youtubeCredentials.channelTitle}` : ''}
+              </Badge>
+            ) : (
+              <Button
+                size="sm"
+                className="h-8"
+                onClick={() => void connectYouTube()}
+                disabled={connecting || !googleSignInReady}
+                title={
+                  googleSignInReady
+                    ? 'Google sign-in with youtube.upload'
+                    : 'The site owner adds VITE_GOOGLE_CLIENT_ID to switch this on'
+                }
+              >
+                {connecting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Youtube className="h-3.5 w-3.5" />
+                )}
+                Connect YouTube
+              </Button>
+            )}
+
+            {PLATFORMS.filter((platform) => platform.id !== 'youtube' && platform.connectUrl).map(
+              (platform) => (
+                <Button
+                  key={platform.id}
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  asChild
+                  title={platform.requirement}
+                >
+                  <a href={platform.connectUrl} target="_blank" rel="noreferrer noopener">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {platform.label}
+                  </a>
+                </Button>
+              ),
+            )}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            YouTube connects right here. The rest open that site so you can get your app
+            credentials, then one relay endpoint below covers all of them — those platforms block
+            a browser upload.
+          </p>
+          {youtubeReady ? (
+            <div className="flex flex-wrap gap-1.5">
+              {googleSignInReady ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2"
+                  onClick={() => void connectYouTube()}
+                  disabled={connecting}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh sign-in
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2"
+                onClick={() => onSaveYouTubeCredentials(null)}
+              >
+                Disconnect YouTube
+              </Button>
+            </div>
+          ) : null}
+          {!googleSignInReady && !youtubeReady ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+              Google sign-in is not switched on for this site yet — the owner adds
+              VITE_GOOGLE_CLIENT_ID and redeploys.
+            </p>
+          ) : null}
+          {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
+        </div>
+
+        <div className="space-y-2">
+          <Label className="text-xs">Send to</Label>
+          <div className="space-y-2">
+            {PLATFORMS.map((platform) => {
+              const selected = config.platforms.includes(platform.id);
+              const ready = platform.id === 'youtube' ? youtubeReady : relayReady;
+              return (
+                <div
+                  key={platform.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                      {platform.label}
+                      {ready ? (
+                        <span className="text-[11px] font-normal text-emerald-700">ready</span>
+                      ) : (
+                        <span className="text-[11px] font-normal text-amber-700">not set up</span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">{platform.note}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={selected ? 'default' : 'outline'}
+                    className="h-7 px-2"
+                    aria-pressed={selected}
+                    onClick={() => togglePlatform(platform.id)}
+                  >
+                    {selected ? 'Sending here' : 'Add'}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant={config.enabled ? 'default' : 'outline'}
+            onClick={() => onChange({ ...config, enabled: !config.enabled })}
+          >
+            <Send className="h-4 w-4" />
+            {config.enabled ? 'Auto-send is on' : 'Auto-send finished clips'}
+          </Button>
+          <div className="w-40">
+            <Select
+              value={config.privacy}
+              onValueChange={(value) => onChange({ ...config, privacy: value as Privacy })}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="public">Public</SelectItem>
+                <SelectItem value="unlisted">Unlisted</SelectItem>
+                <SelectItem value="private">Private</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {config.enabled
+              ? 'Each clip is sent the moment its cut finishes, while this tab is open.'
+              : 'Nothing is sent until you press Post or Send.'}
+          </span>
+        </div>
+
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer text-xs font-medium">
+            Your relay (needed for TikTok, Instagram, X, Facebook, LinkedIn)
+          </summary>
+          <div className="mt-3 space-y-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="relay-endpoint" className="text-xs">
+                Relay endpoint
+              </Label>
+              <Input
+                id="relay-endpoint"
+                value={config.relayEndpoint}
+                onChange={(event) => onChange({ ...config, relayEndpoint: event.target.value })}
+                placeholder="https://your-relay.example.com/publish"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="relay-token" className="text-xs">
+                Relay token (optional)
+              </Label>
+              <Input
+                id="relay-token"
+                type="password"
+                autoComplete="off"
+                value={config.relayToken}
+                onChange={(event) => onChange({ ...config, relayToken: event.target.value })}
+                placeholder="Bearer token your relay expects"
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              One relay serves every non-YouTube destination. It receives a multipart POST with{' '}
+              <code>platforms</code>, <code>metadata</code>, <code>fileName</code> and{' '}
+              <code>file</code>, and answers{' '}
+              <code>{'{"results":[{"platform":"tiktok","ok":true,"url":"…"}]}'}</code>. The
+              contract is in <code>README.md</code>.
+            </p>
+          </div>
+        </details>
+
+        <RealityNote>
+          YouTube uploads straight from this tab with your own Google sign-in. TikTok, Instagram,
+          X, Facebook and LinkedIn refuse direct browser uploads, so they only work through a
+          relay holding their app credentials — that part needs a server you (or a posting
+          service) run. Auto-send runs while PixelClip is open; nothing is queued in the
+          background.
+        </RealityNote>
+      </CardContent>
+    </Card>
+  );
+}

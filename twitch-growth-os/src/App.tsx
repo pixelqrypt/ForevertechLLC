@@ -8,12 +8,10 @@ import {
   Radio,
   Scissors,
   Twitch,
-  UploadCloud,
   Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { AutoClipStudio } from '@/components/twitch/autoclip/AutoClipStudio';
 import { ClipStudio } from '@/components/twitch/clips/ClipStudio';
 import { LiveClipsPanel } from '@/components/twitch/clips/LiveClipsPanel';
 import { CommunityBuildRoom } from '@/components/twitch/community/CommunityBuildRoom';
@@ -22,8 +20,8 @@ import { FunnelConsole } from '@/components/twitch/funnel/FunnelConsole';
 import { LiveClipper } from '@/components/twitch/live/LiveClipper';
 import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
-import { PublishStudio } from '@/components/twitch/publish/PublishStudio';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
+import { Studio } from '@/components/twitch/studio/Studio';
 import { ConnectBar } from '@/components/twitch/shared/ConnectBar';
 import {
   SourceLibrary,
@@ -249,7 +247,7 @@ function App() {
         </header>
 
         <Tabs value={tab} onValueChange={setTab} className="w-full">
-          <TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1 lg:grid-cols-10">
+          <TabsList className="mb-6 grid h-auto w-full grid-cols-3 gap-1 p-1 lg:grid-cols-9">
             <TabsTrigger value="live">Live</TabsTrigger>
             <TabsTrigger value="signals">
               Signals
@@ -272,13 +270,9 @@ function App() {
               Convert
             </TabsTrigger>
             <TabsTrigger value="clips">Clips</TabsTrigger>
-            <TabsTrigger value="publish">
-              <UploadCloud className="mr-1 h-3.5 w-3.5" />
-              Publish
-            </TabsTrigger>
-            <TabsTrigger value="autoclip">
+            <TabsTrigger value="studio">
               <Scissors className="mr-1 h-3.5 w-3.5" />
-              AutoClip
+              AutoClip &amp; Publish
             </TabsTrigger>
             <TabsTrigger value="community">Community</TabsTrigger>
             <TabsTrigger value="funnel">Funnel</TabsTrigger>
@@ -367,20 +361,13 @@ function App() {
             />
           </TabsContent>
 
-          <TabsContent value="publish" className="space-y-6">
-            <PublishStudio
-              youtubeCredentials={youtubeCredentials}
-              channel={engine.channel || growth.credentials?.login || ''}
-              onGoToSignals={() => setTab('signals')}
-            />
-          </TabsContent>
-
-          <TabsContent value="autoclip" className="space-y-6">
-            <AutoClipStudio
+          <TabsContent value="studio" className="space-y-6">
+            <Studio
               sources={sources}
               activeSourceId={activeSourceId}
               youtubeCredentials={youtubeCredentials}
               onSaveYouTubeCredentials={setYouTubeCredentials}
+              channel={engine.channel || growth.credentials?.login || ''}
             />
           </TabsContent>
 

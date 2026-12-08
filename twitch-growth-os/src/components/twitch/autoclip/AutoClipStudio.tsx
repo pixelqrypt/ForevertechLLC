@@ -3,16 +3,15 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
-  ExternalLink,
   Film,
   Loader2,
+  Music,
   Palette,
   RefreshCw,
   Scissors,
   Send,
   Sparkles,
   Type,
-  Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,8 +24,6 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useLocalStorage } from '@/lib/storage';
-import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
-import { fetchMyChannel } from '@/lib/youtube/api';
 import { loadSourceBlob } from '@/lib/sources/blob';
 import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url';
 import { detectFromAudio } from '@/lib/autoclip/detect';
@@ -47,6 +44,8 @@ import {
   memeIsEmpty,
   type MemeText,
 } from '@/lib/autoclip/meme';
+import { MEME_PRESETS } from '@/lib/autoclip/meme-presets';
+import { SOUND_EFFECTS, soundEffect, type SoundEffectId } from '@/lib/autoclip/sound';
 import { buildJobs, buildMetadata, clipFileName, timestampLabel } from '@/lib/autoclip/plan';
 import {
   ASPECTS,
@@ -60,19 +59,21 @@ import {
   type AutoClipSettings,
 } from '@/lib/autoclip/types';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
-import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
+import { platformLabel } from '@/lib/publish/platforms';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postToRelay } from '@/lib/publish/relay';
-import type { Privacy, PublishPlatform, PublishResult } from '@/lib/publish/types';
+import type { AutoPublishConfig } from '@/lib/publish/auto';
+import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
-import { Panel, RealityNote, SectionHeading } from '../shared/shared';
+import { Panel, SectionHeading } from '../shared/shared';
 
 interface AutoClipStudioProps {
   sources: VideoSource[];
   activeSourceId: string | null;
   youtubeCredentials: YouTubeCredentials | null;
-  onSaveYouTubeCredentials: (credentials: YouTubeCredentials | null) => void;
+  /** Destinations saved by the Studio tab's one connection card. */
+  targets: AutoPublishConfig;
 }
 
 interface RenderState {
@@ -121,7 +122,7 @@ export function AutoClipStudio({
   sources,
   activeSourceId,
   youtubeCredentials,
-  onSaveYouTubeCredentials,
+  targets,
 }: AutoClipStudioProps) {
   const clippable = useMemo(() => sources.filter((source) => CLIPPABLE.has(source.kind)), [sources]);
   const skipped = sources.length - clippable.length;
@@ -187,15 +188,11 @@ export function AutoClipStudio({
   const [rendered, setRendered] = useState<Record<string, Blob>>({});
   const [rendering, setRendering] = useState(false);
 
-  const [relayEndpoint, setRelayEndpoint] = useLocalStorage('tgos.publish.relay.v1', '');
-  const [relayToken, setRelayToken] = useLocalStorage('tgos.publish.relay-token.v1', '');
-  const [privacy, setPrivacy] = useState<Privacy>('public');
-  const [platforms, setPlatforms] = useState<PublishPlatform[]>(['youtube']);
+  const [soundId, setSoundId] = useLocalStorage<SoundEffectId>('tgos.autoclip.sound.v1', 'none');
+  const [soundVolume, setSoundVolume] = useLocalStorage<number>('tgos.autoclip.sound-volume.v1', 0.8);
   const [postingId, setPostingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [results, setResults] = useState<Record<string, PublishResult[]>>({});
-  const [connectingYouTube, setConnectingYouTube] = useState(false);
-  const [connectError, setConnectError] = useState('');
 
   useEffect(() => {
     // Another tab (or this app's own preview frame) writing to the same
@@ -242,11 +239,11 @@ export function AutoClipStudio({
     };
   }, [source?.id, source?.kind]);
 
-  async function detect() {
-    if (!blob) return;
+  async function detect(): Promise<AutoClipCandidate[] | null> {
+    if (!blob) return null;
     if (!ffmpegSupported()) {
       toast.error('This browser cannot run WebAssembly workers, which the clipper needs.');
-      return;
+      return null;
     }
     setDetecting(true);
     setDetectProgress(0);
@@ -272,8 +269,10 @@ export function AutoClipStudio({
             ? `Found ${spoken.length} spoken trigger${spoken.length === 1 ? '' : 's'} and ${found.length - spoken.length} loud stretch${found.length - spoken.length === 1 ? '' : 'es'}.`
             : `Found ${found.length} loud stretch${found.length === 1 ? '' : 'es'} to cut.`,
       );
+      return found;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Detection failed.');
+      return null;
     } finally {
       setDetecting(false);
       setDetectProgress(0);
@@ -307,8 +306,8 @@ export function AutoClipStudio({
     toast.success(`Found ${found.length} line${found.length === 1 ? '' : 's'} where your word is said.`);
   }
 
-  async function renderAll() {
-    if (!blob || jobs.length === 0) return;
+  async function cutJobs(list: AutoClipJob[]) {
+    if (!blob || list.length === 0) return;
     if (!ffmpegSupported()) {
       toast.error('This browser cannot run WebAssembly workers, which the clipper needs.');
       return;
@@ -316,7 +315,7 @@ export function AutoClipStudio({
     setRendering(true);
     try {
       let clipsWithoutCaptions = 0;
-      for (const job of jobs) {
+      for (const job of list) {
         if (rendered[job.id]) continue;
         const windowCues = cues.length ? cuesInWindow(cues, job.startMs, job.endMs) : [];
         setRenders((previous) => ({ ...previous, [job.id]: { status: 'rendering', progress: 0 } }));
@@ -328,6 +327,7 @@ export function AutoClipStudio({
             aspect: settings.aspect,
             cues: windowCues,
             meme,
+            sound: { effect: soundId, volume: soundVolume },
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
                 ? (width, height) =>
@@ -355,6 +355,12 @@ export function AutoClipStudio({
             [job.id]: { status: 'done', progress: 1, size: clip.size },
           }));
           if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
+
+          // Auto-send: the clip goes out at the moment its cut ends, to the
+          // destinations saved in the connection card above this panel.
+          if (targets.enabled && targets.platforms.length > 0) {
+            await publishClip(job, clip);
+          }
         } catch (error) {
           setRenders((previous) => ({
             ...previous,
@@ -379,6 +385,23 @@ export function AutoClipStudio({
     }
   }
 
+  /** Cut the clips already listed in the side panel. */
+  async function renderAll() {
+    await cutJobs(jobs);
+  }
+
+  /** One press: find the loud moments, then cut every one of them. */
+  async function onePress() {
+    if (!blob) {
+      toast.error('Pick a source with a video file first.');
+      return;
+    }
+    const found = await detect();
+    if (!found || found.length === 0) return;
+    setExcluded([]);
+    await cutJobs(buildJobs(found, cues));
+  }
+
   async function matchAccent(file: File) {
     setMatching(true);
     try {
@@ -393,66 +416,28 @@ export function AutoClipStudio({
     }
   }
 
-  function togglePlatform(platform: PublishPlatform) {
-    setPlatforms((previous) =>
-      previous.includes(platform)
-        ? previous.filter((item) => item !== platform)
-        : [...previous, platform],
-    );
-  }
-
-  async function connectYouTube() {
-    setConnectingYouTube(true);
-    setConnectError('');
-    try {
-      const token = await connectGoogle();
-      const draft: YouTubeCredentials = {
-        apiKey: '',
-        accessToken: token.accessToken,
-        authKind: 'oauth',
-        expiresAt: token.expiresAt,
-      };
-      const channel = await fetchMyChannel(draft).catch(() => null);
-      onSaveYouTubeCredentials({
-        ...draft,
-        channelTitle: channel?.title,
-        channelId: channel?.id,
-        validatedAt: Date.now(),
-      });
-      toast.success(channel ? `Connected to ${channel.title}` : 'YouTube connected.');
-    } catch (error) {
-      setConnectError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Could not finish the Google sign-in.',
-      );
-    } finally {
-      setConnectingYouTube(false);
-    }
-  }
-
-  async function publish(job: AutoClipJob) {
-    const clip = rendered[job.id];
-    if (!clip) return;
-    if (platforms.length === 0) {
-      toast.error('Pick at least one platform.');
+  /** Upload one rendered clip to every destination the connection card saved. */
+  async function publishClip(job: AutoClipJob, clip: Blob) {
+    const destinations = targets.platforms;
+    if (destinations.length === 0) {
+      toast.error('Pick at least one destination in “Where clips go”.');
       return;
     }
 
     const metadata = {
       ...buildMetadata(job, { sourceTitle: source?.title ?? 'this recording' }),
-      privacy,
+      privacy: targets.privacy,
     };
     const output: PublishResult[] = [];
     setPostingId(job.id);
 
     try {
-      if (platforms.includes('youtube')) {
+      if (destinations.includes('youtube')) {
         if (!youtubeCredentials?.accessToken) {
           output.push({
             platform: 'youtube',
             ok: false,
-            message: 'Connect YouTube in Signals → YouTube first — uploading needs your own sign-in.',
+            message: 'Connect YouTube above (or in Signals) first — uploading needs your own sign-in.',
           });
         } else {
           try {
@@ -474,23 +459,23 @@ export function AutoClipStudio({
         }
       }
 
-      const relayed = platforms.filter((platform) => platform !== 'youtube');
+      const relayed = destinations.filter((platform) => platform !== 'youtube');
       if (relayed.length > 0) {
-        if (!relayEndpoint.trim()) {
+        if (!targets.relayEndpoint.trim()) {
           output.push(
             ...relayed.map((platform) => ({
               platform,
               ok: false,
               message:
-                'This platform blocks browser uploads. Set a relay endpoint below to post here.',
+                'This platform blocks browser uploads. Set your relay endpoint in “Where clips go” to post here.',
             })),
           );
         } else {
           try {
             const relayResults = await postToRelay(
-              { endpoint: relayEndpoint.trim(), token: relayToken || undefined },
+              { endpoint: targets.relayEndpoint.trim(), token: targets.relayToken || undefined },
               {
-                fileName: clipFileName(job, jobs.findIndex((item) => item.id === job.id)),
+                fileName: clipFileName(job, Math.max(0, jobs.findIndex((item) => item.id === job.id))),
                 file: clip,
                 metadata,
                 platforms: relayed,
@@ -510,11 +495,17 @@ export function AutoClipStudio({
     }
   }
 
+  async function publish(job: AutoClipJob) {
+    const clip = rendered[job.id];
+    if (!clip) return;
+    await publishClip(job, clip);
+  }
+
   return (
     <div className="space-y-6">
       <SectionHeading
-        title="AutoClip"
-        description="Cut your recording into short clips in the browser: find the loud stretches, reframe to 9:16, burn captions from a transcript, then post."
+        title="Cut clips"
+        description="Pick a recording, press once, and the loud moments become vertical clips with captions, a funny line and a sound — then they post to the destinations above."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Sparkles className="h-3 w-3" />
@@ -583,6 +574,45 @@ export function AutoClipStudio({
                   {skipped} source{skipped === 1 ? '' : 's'} in your library cannot be clipped here (page links
                   such as YouTube or Twitch — download the video first).
                 </p>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card className="border-primary/40 bg-primary/5">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="h-4 w-4" />
+                One press
+              </CardTitle>
+              <CardDescription>
+                Finds the loud moments in the chosen video and cuts them with the settings
+                below — no steps to walk through.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-center gap-2">
+              <Button onClick={() => void onePress()} disabled={!blob || detecting || rendering}>
+                {detecting || rendering ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Scissors className="h-4 w-4" />
+                )}
+                Find moments and cut
+              </Button>
+              <span className="text-[11px] text-muted-foreground">
+                {settings.count} clip{settings.count === 1 ? '' : 's'} ·{' '}
+                {ASPECTS[settings.aspect].label} ·{' '}
+                {soundId === 'none' ? 'no sound' : soundEffect(soundId).label}
+                {memeActive ? ' · meme text' : ''} ·{' '}
+                {targets.enabled ? 'auto-send on' : 'post by hand'}
+              </span>
+              {rendering ? (
+                <span className="text-xs text-muted-foreground">
+                  {renderStage === 'engine'
+                    ? 'Loading the video engine…'
+                    : renderStage === 'preparing'
+                      ? 'Preparing…'
+                      : 'Encoding…'}
+                </span>
               ) : null}
             </CardContent>
           </Card>
@@ -822,10 +852,35 @@ export function AutoClipStudio({
               </CardTitle>
               <CardDescription>
                 Classic meme lines burned over the whole clip: white bold capitals with a black
-                outline. Empty fields add nothing.
+                outline. Pick a line below, or type your own. Empty fields add nothing.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Funny lines · one click</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {MEME_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      title={`${preset.top} / ${preset.bottom}`}
+                      onClick={() => {
+                        setMemeTop(preset.top);
+                        setMemeBottom(preset.bottom);
+                      }}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Fills both lines — edit them afterwards if you want a different punchline.
+                </p>
+              </div>
+
               <div className="flex flex-col gap-4 sm:flex-row">
                 <div
                   className="flex w-[140px] shrink-0 flex-col justify-between self-start overflow-hidden rounded border bg-gradient-to-b from-zinc-700 to-zinc-950 p-1.5 text-center"
@@ -905,7 +960,62 @@ export function AutoClipStudio({
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">5 · Transcript (optional)</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Music className="h-4 w-4" />
+                5 · Sound effect (optional)
+              </CardTitle>
+              <CardDescription>
+                Generated in this browser and mixed under the clip’s own audio at its start. No
+                sound file is downloaded and no one else’s recording is used.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {SOUND_EFFECTS.map((effect) => {
+                  const selected = soundId === effect.id;
+                  return (
+                    <Button
+                      key={effect.id}
+                      type="button"
+                      size="sm"
+                      variant={selected ? 'default' : 'outline'}
+                      aria-pressed={selected}
+                      title={effect.note}
+                      onClick={() => setSoundId(effect.id)}
+                    >
+                      {effect.label}
+                    </Button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-muted-foreground">{soundEffect(soundId).note}</p>
+              {soundId !== 'none' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="sound-volume" className="text-xs">
+                    Effect volume · {Math.round(soundVolume * 100)}%
+                  </Label>
+                  <input
+                    id="sound-volume"
+                    type="range"
+                    min={10}
+                    max={150}
+                    step={5}
+                    value={Math.round(soundVolume * 100)}
+                    onChange={(event) => setSoundVolume(Number(event.target.value) / 100)}
+                    className="w-full accent-foreground"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    If the browser cannot mix it, the clip still renders with its own audio and
+                    you get a warning saying so.
+                  </p>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">6 · Transcript (optional)</CardTitle>
               <CardDescription>
                 Paste an .srt / .vtt file or transcript text. Captions and titles come only from these lines.
               </CardDescription>
@@ -973,7 +1083,7 @@ export function AutoClipStudio({
             description={
               candidates.length === 0
                 ? 'Detected moments appear here. Nothing is generated until you ask.'
-                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}${memeActive ? ' · meme text' : ''}`
+                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}${memeActive ? ' · meme text' : ''}${soundId === 'none' ? '' : ` · ${soundEffect(soundId).label}`}`
             }
             actions={
               <Button
@@ -1072,7 +1182,7 @@ export function AutoClipStudio({
                             <Button
                               size="sm"
                               onClick={() => void publish(job)}
-                              disabled={postingId !== null || platforms.length === 0}
+                              disabled={postingId !== null || targets.platforms.length === 0}
                             >
                               {postingId === job.id ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1124,166 +1234,27 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Send className="h-4 w-4" />
-                6 · Publishing
+                Posting
               </CardTitle>
               <CardDescription>
-                Connect the accounts you post from, then press Post on a rendered clip.
+                Uses the destinations and privacy set in “1 · Where clips go” at the top of this tab.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label>Connect your accounts</Label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {PLATFORMS.filter(
-                    (platform) => platform.connectUrl && platform.id !== 'youtube',
-                  ).map((platform) => (
-                    <Button
-                      key={platform.id}
-                      variant="outline"
-                      size="sm"
-                      className="justify-start"
-                      asChild
-                    >
-                      <a href={platform.connectUrl} target="_blank" rel="noreferrer noopener">
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        {platform.label}
-                      </a>
-                    </Button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Each button opens that site in a new tab so you can sign in or connect the account.
-                </p>
-              </div>
-
-              <div className="space-y-2 rounded-md border p-2.5">
-                <p className="flex items-center gap-1.5 text-xs font-medium">
-                  <Youtube className="h-3.5 w-3.5" />
-                  YouTube
-                </p>
-                {youtubeCredentials?.accessToken ? (
-                  <>
-                    <p className="text-xs text-muted-foreground">
-                      Connected
-                      {youtubeCredentials.channelTitle ? ` as ${youtubeCredentials.channelTitle}` : ''}. The
-                      sign-in must include youtube.upload.
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {googleSignInReady ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void connectYouTube()}
-                          disabled={connectingYouTube}
-                        >
-                          {connectingYouTube ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <RefreshCw className="h-3.5 w-3.5" />
-                          )}
-                          Reconnect
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onSaveYouTubeCredentials(null)}
-                        disabled={connectingYouTube}
-                      >
-                        Disconnect
-                      </Button>
-                    </div>
-                  </>
-                ) : googleSignInReady ? (
-                  <>
-                    <Button size="sm" onClick={() => void connectYouTube()} disabled={connectingYouTube}>
-                      {connectingYouTube ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Youtube className="h-3.5 w-3.5" />
-                      )}
-                      Connect with Google
-                    </Button>
-                    <p className="text-xs text-muted-foreground">
-                      Opens Google’s own window and asks only for youtube.readonly and youtube.upload.
-                    </p>
-                  </>
-                ) : (
-                  <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-                    Google sign-in is not switched on for this site yet — the owner adds
-                    VITE_GOOGLE_CLIENT_ID and redeploys. The YouTube button above opens YouTube meanwhile.
-                  </p>
-                )}
-                {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
-              </div>
-
-              <div className="space-y-2">
-                <Label>Post to</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {PLATFORMS.map((platform) => {
-                    const selected = platforms.includes(platform.id);
-                    return (
-                      <Button
-                        key={platform.id}
-                        type="button"
-                        size="sm"
-                        variant={selected ? 'default' : 'outline'}
-                        aria-pressed={selected}
-                        title={platform.requirement}
-                        onClick={() => togglePlatform(platform.id)}
-                      >
-                        {platform.label}
-                      </Button>
-                    );
-                  })}
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Filled buttons are where Post sends. YouTube uploads from this tab; the rest need your relay.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>Privacy</Label>
-                <Select value={privacy} onValueChange={(value) => setPrivacy(value as Privacy)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="public">Public</SelectItem>
-                    <SelectItem value="unlisted">Unlisted</SelectItem>
-                    <SelectItem value="private">Private</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <details className="rounded-md border px-3 py-2">
-                <summary className="cursor-pointer text-xs font-medium">Advanced: your own relay</summary>
-                <div className="mt-3 space-y-2">
-                  <Input
-                    value={relayEndpoint}
-                    onChange={(event) => setRelayEndpoint(event.target.value)}
-                    placeholder="https://your-relay.example.com/publish"
-                  />
-                  <Input
-                    type="password"
-                    value={relayToken}
-                    onChange={(event) => setRelayToken(event.target.value)}
-                    placeholder="Bearer token (optional)"
-                    autoComplete="off"
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    TikTok, Instagram, X, Facebook and LinkedIn refuse cross-origin uploads, so the clip goes to
-                    your relay, which posts with your own app credentials. The request contract is in the
-                    README.
-                  </p>
-                </div>
-              </details>
-
-              <RealityNote>
-                Rendering happens on this device; nothing is uploaded until you press Post. Detection is a
-                loudness heuristic, captions are only what your transcript says, and a platform can still reject
-                a clip for its own reasons.
-              </RealityNote>
+            <CardContent className="space-y-2 text-xs text-muted-foreground">
+              <p>
+                {targets.platforms.length === 0
+                  ? 'No destination picked yet — add one above, then press Post.'
+                  : `Post sends to: ${targets.platforms.map((platform) => platformLabel(platform)).join(', ')}.`}
+              </p>
+              <p>
+                {targets.enabled
+                  ? 'Auto-send is on: each clip is uploaded as soon as its cut finishes.'
+                  : 'Auto-send is off: nothing leaves this device until you press Post.'}
+              </p>
+              <p>
+                Captions and meme text are burned into the render; the sound effect is mixed under
+                the clip’s own audio at its start.
+              </p>
             </CardContent>
           </Card>
         </div>

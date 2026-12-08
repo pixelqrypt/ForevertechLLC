@@ -23,7 +23,7 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
 | **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
-| **AutoClip**   | Loudness-based moment detection, platform presets (Shorts, TikTok, Reels, YouTube, square), burned-in captions and meme text, real FFmpeg renders in the browser. |
+| **AutoClip & Publish** | One press finds loud moments and cuts them, with platform presets, burned-in captions, one-click meme lines, generated sound effects and real FFmpeg renders — then posts to the connected accounts. |
 | **Live**       | Screen-capture clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect.      |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
 | **Funnel**     | CTA library, UTM campaign links attributed to session + prompt, launch history.                                                   |
@@ -37,7 +37,9 @@ no server-side database and no telemetry. The one exception is deliberate: a vid
 
 [AutoClip](https://github.com/zhouxiaoka/autoclip) (MIT) is a Python/Tauri desktop app built on
 FFmpeg, Whisper and yt-dlp. That stack cannot run inside a static website, so this app
-reimplements the part that matters on top of **ffmpeg.wasm**:
+reimplements the part that matters on top of **ffmpeg.wasm**. The panel opens with a single
+**Find moments and cut** button that runs the detection and the renders in one go; the numbered
+cards below it are the same steps with every setting exposed, for when you want to change one.
 
 1. **Source.** A local video file (from IndexedDB) or a direct `.mp4`/`.webm` URL. Page links
    such as a YouTube watch page cannot be downloaded by a browser — add the file instead.
@@ -53,10 +55,16 @@ reimplements the part that matters on top of **ffmpeg.wasm**:
    as the Brand/Neon accent, so captions match the channel instead of a preset.
 5. **Meme text.** Optional top and bottom lines, drawn as a second libass pass over the whole
    clip: white bold capitals with a black outline, sized to fit the frame and cut with `…`
-   rather than running off the edge. When captions are on, the caption block moves up so the two
+   rather than running off the edge. Twelve **funny lines** fill both fields in one click and are
+   plain editable text afterwards. When captions are on, the caption block moves up so the two
    never overlap. This follows [meme-maker](https://github.com/SudoDEMON/meme-maker) (ISC), which
    draws top/bottom captions before the crop; here the same idea is an ASS overlay.
-6. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
+6. **Sound effect.** Optional: Boom, Impact, Ding, Pop, Whoosh, Horn or Drum roll, with a volume
+   slider. Each one is **synthesised in this file as a WAV** (`src/lib/autoclip/sound.ts`) — no
+   sound file is downloaded and no one else's recording is used — then mixed under the clip's own
+   audio at its start by the same ffmpeg pass. If the mix fails, the clip still renders with its
+   original audio and the panel says the effect was skipped.
+7. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
    (1080×1920, 1920×1080 or 1080×1080), encodes H.264/AAC and returns an MP4 you can download.
    Rendering is single-threaded WASM, so a 30 s clip takes tens of seconds; nothing is uploaded.
 
@@ -170,28 +178,23 @@ is not found automatically: press the button, or say the word.
 | Facebook | Relay | Page + Graph token with publish rights. |
 | LinkedIn | Relay | App with `w_member_social`. |
 
-AutoClip's Publishing panel is a row of **connect buttons**: each one opens that network's own
-site in a new tab to sign in, YouTube also has a **Connect with Google** button that runs the
-real sign-in, and the **Post to** buttons choose where Post sends. There is no checkbox list to
-fill in.
+**AutoClip & Publish** is one tab: the destinations card sits at the top, the clipping steps under
+it, and the clips the **Live** panel finishes at the bottom. Setting an account up once covers
+both kinds of clip. There is no second tab and no duplicate connect list.
 
-TikTok, Meta, X and LinkedIn refuse cross-origin uploads, so the clip is POSTed to a relay you
-run (or a posting service you already pay for), which calls those APIs with your own app
-credentials. The app never ships platform secrets and never pretends a relay is configured.
+**Connect** is a row of buttons. **Connect YouTube** is a real one-click sign-in (Google's own
+token flow, `youtube.upload`, nothing secret in the page). The other buttons open that network's
+site so you can create the app credentials, and a single relay endpoint below covers all of them
+— those platforms reject a browser upload, so a relay (or a posting service you already pay for)
+is the only honest route. The app never ships platform secrets and never shows a destination as
+ready when it is not.
 
-### Sending finished live clips
-
-The **Publish** tab sends what the Live panel finishes. It lists every finished live clip with
-Play, Download, Send, and where each one has already gone; the destinations, privacy and relay
-settings are the same names AutoClip uses (`tgos.publish.relay.v1`,
-`tgos.publish.relay-token.v1`).
-
-**Auto-send finished clips** posts each clip immediately after its cut completes — YouTube from
-this tab with your Google sign-in, everything else through your relay. It is off until you turn it
-on, a destination marked *not set up* fails with a message rather than pretending, and the send
-runs in the open tab: nothing is queued on a server, so a closed or sleeping PixelClip sends
-nothing. The same clips also appear in the **Clips** tab, so a clip that was never sent is still
-there to play, download or send later.
+**Send to** chooses the destinations; **Auto-send finished clips** posts each clip the moment its
+cut finishes, from either the file clipper or the Live panel. It is off until you turn it on, a
+destination marked *not set up* fails with a message rather than pretending, and the send runs in
+the open tab: nothing is queued on a server, so a closed or sleeping PixelClip sends nothing.
+The same clips also appear in the **Clips** tab, so a clip that was never sent is still there to
+play, download or send later.
 
 ### Relay contract
 
@@ -356,6 +359,10 @@ src/lib/autoclip/transcript.ts    SRT/VTT parsing, caption text, ASS documents f
 src/lib/autoclip/ffmpeg.ts        ffmpeg.wasm loader, filter graph, render + progress
 src/lib/autoclip/templates.ts     Six libass caption templates, ASS colours, accent handling
 src/lib/autoclip/meme.ts          Classic top/bottom meme text, auto-fit sizes, ASS overlay
+src/lib/autoclip/meme-presets.ts  Twelve one-click funny lines for the top/bottom fields
+src/lib/autoclip/sound.ts         Sound effects synthesised to a WAV, mixed in by ffmpeg
+src/components/twitch/studio/Studio.tsx  Merged AutoClip + Publish tab (targets, clips, live clips)
+src/components/twitch/publish/PublishTargets.tsx  One-click connect, destinations, relay, auto-send
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
 src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
@@ -386,8 +393,9 @@ src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling
 `tgos.sessions.v1`, `tgos.active-session.v1`, `tgos.ctas.v1`, `tgos.ideas.v1`,
 `tgos.polls.v1`, `tgos.backlog.v1`, `tgos.twitch.v1`, `tgos.youtube.v1`, `tgos.sources.v1`,
 `tgos.active-source.v1`, `tgos.autoclip.template.v1`, `tgos.autoclip.accent.v1`,
-`tgos.publish.relay.v1`, `tgos.publish.relay-token.v1`, `tgos.live.clips.v1`,
-`tgos.publish.auto.v1` (the Publish tab's destinations and auto-send switch),
+`tgos.autoclip.meme-top.v1`, `tgos.autoclip.meme-bottom.v1`, `tgos.autoclip.sound.v1`,
+`tgos.autoclip.sound-volume.v1`, `tgos.live.clips.v1`,
+`tgos.publish.auto.v1` (the merged tab's destinations, privacy, relay and auto-send switch),
 `tgos.publish.results.v1` (what was sent, per clip). Video blobs live in the
 `tgos-video-files` IndexedDB database.
 
@@ -458,7 +466,7 @@ a redeploy — attach a persistent disk and set `MEDIA_DIR` to its mount path if
 **Render (the posting relay).** Separate and optional: TikTok, Instagram, X, Facebook and LinkedIn
 reject browser uploads, so a relay (`src/lib/publish/relay.ts` documents the contract) must hold
 your platform app credentials. It is not included here: deploy it with your own client IDs and
-secrets, and paste its URL and relay token into **AutoClip → Publish**.
+secrets, and paste its URL and relay token into **AutoClip & Publish → Where clips go**.
 
 This workspace has no Vercel token, so deployment is the one step that has to run from your side:
 `npx vercel --prod` after `vercel login`, or the dashboard's Git import.
