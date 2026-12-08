@@ -47,11 +47,36 @@ export function ffmpegSupported(): boolean {
 
 /**
  * How long one render may take before the caller is told instead of waiting.
- * Single-threaded wasm encodes roughly in real time on a laptop, so the budget
- * is generous — but finite, so a wedged engine can never leave a spinner up.
+ * A single-threaded wasm encode is several times slower than real time, so the
+ * floor is minutes rather than seconds: 90 s was short enough that a working
+ * cut on a laptop was abandoned halfway. Still finite, so a wedged engine can
+ * never leave a spinner up forever.
  */
 export function renderTimeoutMs(durationS: number): number {
-  return Math.min(360_000, Math.max(90_000, Math.round(durationS * 12_000)));
+  return Math.min(360_000, Math.max(180_000, Math.round(durationS * 10_000)));
+}
+
+/** yuv420p needs even dimensions, and x264 refuses odd ones. */
+function even(value: number): number {
+  return Math.max(2, Math.round(value / 2) * 2);
+}
+
+/**
+ * The size a clip is rendered at. `maxDimension` shrinks the long edge only.
+ * Captions and meme text are drawn at this same size, so nothing is scaled
+ * twice and the text keeps its proportions.
+ */
+export function clipDimensions(
+  aspect: AspectChoice,
+  maxDimension?: number,
+): { width: number; height: number } {
+  const base = ASPECTS[aspect];
+  const long = Math.max(base.width, base.height);
+  if (!maxDimension || long <= maxDimension) {
+    return { width: base.width, height: base.height };
+  }
+  const scale = maxDimension / long;
+  return { width: even(base.width * scale), height: even(base.height * scale) };
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
@@ -132,6 +157,10 @@ export interface FFmpegArgsOptions {
   hasMeme?: boolean;
   input: string;
   output: string;
+  /** Shrink the long edge, so a live cut finishes in a wasm encoder. */
+  maxDimension?: number;
+  /** Output frame rate. Screen capture can be 60 fps; 30 halves the encode. */
+  fps?: number;
   /** A generated effect to mix under the clip's own audio. */
   sound?: {
     file: string;
@@ -149,7 +178,7 @@ export interface FFmpegArgsOptions {
  * `-ss` before `-i` seeks by keyframe and keeps the encode short.
  */
 export function buildClipArgs(options: FFmpegArgsOptions): string[] {
-  const { width, height } = ASPECTS[options.aspect];
+  const { width, height } = clipDimensions(options.aspect, options.maxDimension);
   const filters = [
     `scale=${width}:${height}:force_original_aspect_ratio=increase`,
     `crop=${width}:${height}`,
@@ -162,6 +191,7 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   const args = ['-ss', options.startS.toFixed(3), '-i', options.input];
   if (options.sound) args.push('-i', options.sound.file);
   args.push('-t', options.durationS.toFixed(3), '-vf', filters.join(','));
+  if (options.fps) args.push('-r', String(Math.max(1, Math.round(options.fps))));
 
   if (options.sound) {
     const volume = Math.max(0, Math.min(2, options.sound.volume)).toFixed(2);
@@ -221,6 +251,10 @@ export interface RenderRequest {
   onStage?: (stage: RenderStage) => void;
   /** Speed preset for this render; live clips use the faster one. */
   preset?: 'veryfast' | 'ultrafast';
+  /** Shrink the long edge of the output (live clips cap it to keep up). */
+  maxDimension?: number;
+  /** Cap the output frame rate, which is most of the encode cost of a capture. */
+  fps?: number;
   onLog?: LogHandler;
 }
 
@@ -231,7 +265,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
   request.onStage?.('engine');
   const ffmpeg = await loadFFmpeg(request.onLog);
   request.onStage?.('preparing');
-  const { width, height } = ASPECTS[request.aspect];
+  const { width, height } = clipDimensions(request.aspect, request.maxDimension);
   const durationS = Math.max(0.5, (request.endMs - request.startMs) / 1000);
   const input = `input-${Date.now()}.bin`;
   const output = `clip-${Date.now()}.mp4`;
@@ -284,6 +318,8 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         input,
         output,
         preset: request.preset,
+        maxDimension: request.maxDimension,
+        fps: request.fps,
         sound:
           withSound && effectWav
             ? {

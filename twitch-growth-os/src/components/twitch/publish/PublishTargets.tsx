@@ -31,8 +31,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
-import type { AutoPublishConfig } from '@/lib/publish/auto';
-import { PLATFORMS } from '@/lib/publish/platforms';
+import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
 import { fetchMyChannel } from '@/lib/youtube/api';
 import type { YouTubeCredentials } from '@/types/twitch-growth';
@@ -55,16 +55,40 @@ export function PublishTargets({
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
 
-  const youtubeReady = Boolean(youtubeCredentials?.accessToken);
+  const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
+  const youtubeReady = youtubeTokenReady(youtubeCredentials);
   const relayReady = config.relayEndpoint.trim().length > 0;
 
+  function readyFor(id: PublishPlatform): boolean {
+    return id === 'youtube' ? youtubeReady : relayReady;
+  }
+
+  const unreadySelected = config.platforms.filter((id) => !readyFor(id));
+
   function togglePlatform(id: PublishPlatform) {
-    onChange({
-      ...config,
-      platforms: config.platforms.includes(id)
-        ? config.platforms.filter((platform) => platform !== id)
-        : [...config.platforms, id],
-    });
+    if (config.platforms.includes(id)) {
+      onChange({
+        ...config,
+        platforms: config.platforms.filter((platform) => platform !== id),
+      });
+      return;
+    }
+    // A destination that is not set up would only produce a failure, so it is
+    // not selectable: the message says exactly what is missing instead.
+    if (!readyFor(id)) {
+      toast.error(
+        id === 'youtube'
+          ? 'YouTube is not connected yet. Press Connect YouTube above, then add it here.'
+          : `${platformLabel(id)} needs your own relay. Open “Your relay” below, paste the endpoint, then add it here.`,
+      );
+      return;
+    }
+    onChange({ ...config, platforms: [...config.platforms, id] });
+  }
+
+  /** One click fixes a saved selection whose destination is not set up. */
+  function stopSendingUnready() {
+    onChange({ ...config, platforms: config.platforms.filter((id) => readyFor(id)) });
   }
 
   async function connectYouTube() {
@@ -166,7 +190,7 @@ export function PublishTargets({
             credentials, then one relay endpoint below covers all of them — those platforms block
             a browser upload.
           </p>
-          {youtubeReady ? (
+          {youtubeConnected ? (
             <div className="flex flex-wrap gap-1.5">
               {googleSignInReady ? (
                 <Button
@@ -196,15 +220,38 @@ export function PublishTargets({
               VITE_GOOGLE_CLIENT_ID and redeploys.
             </p>
           ) : null}
+          {youtubeConnected && !youtubeReady ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+              The YouTube sign-in expired — Google tokens last about an hour. Press Connect YouTube
+              again before sending, or the upload is refused.
+            </p>
+          ) : null}
           {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
         </div>
 
         <div className="space-y-2">
           <Label className="text-xs">Send to</Label>
+          {unreadySelected.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+              <span>
+                {unreadySelected.map(platformLabel).join(', ')}{' '}
+                {unreadySelected.length === 1 ? 'is' : 'are'} selected but not set up, so nothing
+                posts there.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={stopSendingUnready}
+              >
+                Stop sending there
+              </Button>
+            </div>
+          ) : null}
           <div className="space-y-2">
             {PLATFORMS.map((platform) => {
               const selected = config.platforms.includes(platform.id);
-              const ready = platform.id === 'youtube' ? youtubeReady : relayReady;
+              const ready = readyFor(platform.id);
               return (
                 <div
                   key={platform.id}

@@ -67,10 +67,13 @@ cards below it are the same steps with every setting exposed, for when you want 
 7. **Render.** ffmpeg.wasm cuts the window, scales and centre-crops to the chosen aspect
    (1080×1920, 1920×1080 or 1080×1080), encodes H.264/AAC and returns an MP4 you can download.
    Rendering is single-threaded WASM, so a 30 s clip takes tens of seconds; nothing is uploaded.
+   Live cuts render at 720×1280 and 30 fps instead of full 1080×1920, which is most of the
+   reason a live cut now lands instead of hitting its deadline; the platforms re-encode anyway.
 
 The first render downloads the FFmpeg core (~32 MB) from unpkg; the loader and its worker are
-bundled with the app. Rendering runs on the device, so a phone or a low-power laptop will be
-slow.
+bundled with the app. On the **Live** tab that download starts as soon as the tab opens, so the
+first cut does not have to pay for it. Rendering runs on the device, so a phone or a low-power
+laptop will be slow.
 
 **A YouTube link is not a source.** YouTube serves no CORS headers and its terms do not allow
 ripping, so the app cannot fetch a watch page — the **Convert** tab states this plainly and turns
@@ -155,12 +158,14 @@ blocking the queue. Three cuts may wait behind the running one; a further moment
 moments found” with its Clip button, and the toast says the queue is full. Nothing is encoded in
 parallel, because two wasm encodes at once is what makes a laptop stutter.
 
-**A cut can never hang.** The 32 MB wasm engine is downloaded on first use; if that download stalls
-(a blocker, a flaky line) a cut would sit at “cutting” forever, which is exactly what happened. A
-cut now has a 100 s deadline, and the cutting card carries **Give me the file now**: either way the
-recording captured at detection is handed over as an uncut WebM with a note, saved to the device,
-and the queue moves on. The card also names the stage and the elapsed seconds, so a slow engine
-load is visible instead of silent.
+**A cut can never hang.** The 32 MB wasm engine is downloaded when the Live tab opens; the card
+says *loading*, *ready* or *could not load* (with a retry button), so a blocker or flaky line is
+named instead of turning into a silent wait. A cut's deadline is the render's own budget — it
+grows with the clip length, with 15 s of slack on top — rather than the fixed 100 s that used to
+fire in the middle of a cut that was still encoding. The cutting card carries **Give me the file
+now**: either route hands over the recording captured at detection as an uncut WebM with a note,
+saved to the device, and the queue moves on. The card also names the stage and the elapsed
+seconds.
 
 Stated plainly: the page has to stay open (a background tab is fine), the recording buffer is
 memory only until a clip is cut, and a browser cannot download a Twitch/YouTube/Kick stream URL —
@@ -171,7 +176,7 @@ is not found automatically: press the button, or say the word.
 
 | Platform | Transport | What it needs |
 | -------- | --------- | ------------- |
-| YouTube / Shorts | **Direct from this tab** | OAuth token with `youtube.upload` (Signals → YouTube). |
+| YouTube / Shorts | **Direct from this tab** | OAuth token with `youtube.upload` (Connect YouTube in AutoClip & Publish). |
 | TikTok | Relay | Content Posting API app, audited by TikTok. |
 | Instagram Reels | Relay | Business/Creator account, Graph API token. |
 | X | Relay | API v2 access with media upload. |
@@ -190,11 +195,13 @@ is the only honest route. The app never ships platform secrets and never shows a
 ready when it is not.
 
 **Send to** chooses the destinations; **Auto-send finished clips** posts each clip the moment its
-cut finishes, from either the file clipper or the Live panel. It is off until you turn it on, a
-destination marked *not set up* fails with a message rather than pretending, and the send runs in
-the open tab: nothing is queued on a server, so a closed or sleeping PixelClip sends nothing.
-The same clips also appear in the **Clips** tab, so a clip that was never sent is still there to
-play, download or send later.
+cut finishes, from either the file clipper or the Live panel. It is off until you turn it on. A
+destination marked *not set up* cannot be added at all — pressing **Add** says what is missing
+instead of failing later — and a selection saved before it was set up shows a **Stop sending
+there** button. Under each clip, a failed platform now prints the reason it gave, not just the
+word *failed*. The send runs in the open tab: nothing is queued on a server, so a closed or
+sleeping PixelClip sends nothing. The same clips also appear in the **Clips** tab, so a clip that
+was never sent is still there to play, download or send later.
 
 ### Relay contract
 

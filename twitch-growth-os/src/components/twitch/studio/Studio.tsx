@@ -78,7 +78,9 @@ export function Studio({
     try {
       const sent = await sendLiveClip(clip, blob, config, {
         channel,
-        accessToken: youtubeCredentials?.accessToken ?? readYouTubeToken(),
+        // That reader also rejects a token an hour old, so an expired sign-in
+        // reports itself instead of being sent to Google.
+        accessToken: readYouTubeToken(),
         onProgress: setProgress,
       });
       setResults(readPublishResults());

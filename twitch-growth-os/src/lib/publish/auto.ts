@@ -2,8 +2,8 @@
  * Auto-posting finished live clips.
  *
  * The browser is the client, so a clip is sent from this tab right after it is
- * cut, to the destinations set in the Publish tab. YouTube accepts a user upload
- * directly; every other platform goes through the user's own relay. When no
+ * cut, to the destinations set in AutoClip & Publish. YouTube accepts a user
+ * upload directly; every other platform goes through the user's own relay. When no
  * destination is ready this does nothing at all — nothing is queued in the
  * background, so a closed tab sends nothing.
  */
@@ -16,7 +16,7 @@ import { uploadToYouTube } from './youtube';
 export const AUTO_PUBLISH_KEY = 'tgos.publish.auto.v1';
 export const PUBLISH_RESULTS_KEY = 'tgos.publish.results.v1';
 export const YOUTUBE_KEY = 'tgos.youtube.v1';
-/** Fired after a send so an open Publish tab refreshes. */
+/** Fired after a send so an open AutoClip & Publish tab refreshes. */
 export const PUBLISHED_EVENT = 'tgos:published';
 
 export interface AutoPublishConfig {
@@ -106,7 +106,21 @@ export function recordPublishResults(clipId: string, results: PublishResult[]): 
   writeObject(PUBLISH_RESULTS_KEY, all);
 }
 
-/** The Google token the app already stores after Signals → YouTube sign-in. */
+/**
+ * Whether saved YouTube credentials still hold a token that can upload.
+ * A token lasts about an hour, so an expired one must read as "not connected"
+ * instead of producing a failed upload.
+ */
+export function youtubeTokenReady(
+  credentials: { accessToken?: string | null; expiresAt?: number } | null,
+): boolean {
+  const token = credentials?.accessToken?.trim();
+  if (!token) return false;
+  const expiresAt = credentials?.expiresAt ?? 0;
+  return !(expiresAt > 0 && expiresAt < Date.now() + 60_000);
+}
+
+/** The Google token the app already stores after the YouTube sign-in. */
 export function readYouTubeToken(): string | null {
   const stored = readObject(YOUTUBE_KEY);
   const token = typeof stored.accessToken === 'string' ? stored.accessToken.trim() : '';
@@ -166,7 +180,7 @@ export async function sendLiveClip(
         platform: 'youtube',
         ok: false,
         message:
-          'YouTube is not signed in here (or the token expired). Sign in under Signals → YouTube, then send again.',
+          'YouTube is not connected here (or the sign-in expired). Press Connect YouTube under “1 · Where clips go”, then send again.',
       });
     } else {
       try {
@@ -200,7 +214,8 @@ export async function sendLiveClip(
         ...relayed.map((platform) => ({
           platform,
           ok: false,
-          message: 'This platform blocks browser uploads — set your relay endpoint in the Publish tab.',
+          message:
+            'No relay is set up, so this platform cannot receive the clip — it refuses browser uploads. Add your relay endpoint under “1 · Where clips go”.',
         })),
       );
     } else {

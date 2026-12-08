@@ -344,7 +344,7 @@ function App() {
           <TabsContent value="clips" className="space-y-6">
             <LiveClipsPanel
               title="Live clips you finished"
-              description="Every clip the Live panel cut, kept in this browser. Play it, download it, or send it from the Publish tab."
+              description="Every clip the Live panel cut, kept in this browser. Play it, download it, or send it from AutoClip & Publish."
               emptyHint="Start a capture in the Live tab. Clips appear here the moment their cut finishes."
             />
             <ClipStudio

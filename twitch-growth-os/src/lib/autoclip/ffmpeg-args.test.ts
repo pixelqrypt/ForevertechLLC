@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildClipArgs } from './ffmpeg';
+import { buildClipArgs, clipDimensions } from './ffmpeg';
 
 const base = {
   startS: 12.5,
@@ -49,5 +49,25 @@ describe('buildClipArgs', () => {
     const args = buildClipArgs({ ...base, hasCaptions: true, hasMeme: true });
     const vf = args[args.indexOf('-vf') + 1];
     expect(vf.indexOf('subtitles=subs.ass')).toBeLessThan(vf.indexOf('subtitles=meme.ass'));
+  });
+
+  it('renders a live cut at 720x1280 and 30 fps so it finishes in a wasm encoder', () => {
+    const args = buildClipArgs({ ...base, maxDimension: 1280, fps: 30 });
+    const joined = args.join(' ');
+    expect(joined).toContain('scale=720:1280');
+    expect(joined).toContain('crop=720:1280');
+    expect(args[args.indexOf('-r') + 1]).toBe('30');
+  });
+
+  it('keeps full resolution and the source frame rate when nothing is capped', () => {
+    const args = buildClipArgs(base);
+    expect(args.join(' ')).toContain('scale=1080:1920');
+    expect(args).not.toContain('-r');
+  });
+
+  it('shrinks a landscape clip to 1280x720 without touching a square one', () => {
+    expect(clipDimensions('landscape', 1280)).toEqual({ width: 1280, height: 720 });
+    expect(clipDimensions('vertical', 1280)).toEqual({ width: 720, height: 1280 });
+    expect(clipDimensions('square', 1280)).toEqual({ width: 1080, height: 1080 });
   });
 });

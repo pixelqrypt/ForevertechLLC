@@ -12,6 +12,7 @@ import {
   MonitorPlay,
   Plug,
   Radio,
+  RefreshCw,
   Scissors,
   Speech,
   Square,
@@ -28,7 +29,7 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
+import { ffmpegSupported, loadFFmpeg, renderClip, renderTimeoutMs, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
 import { ASPECTS, type AspectChoice } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
@@ -101,8 +102,21 @@ const KEYWORD_COOLDOWN_MS = 10_000;
 
 /** How many clips may wait behind the one being cut. */
 const MAX_QUEUE = 3;
-/** After this, the uncut recording is handed over so the queue cannot stall. */
-const CUT_DEADLINE_MS = 100_000;
+/**
+ * Extra time on top of the render's own budget before the uncut recording is
+ * handed over. The render reports its own failure first, so this is only there
+ * for a wedged engine — the old fixed 100 s fired in the middle of a cut that
+ * was still working.
+ */
+const CUT_DEADLINE_SLACK_MS = 15_000;
+
+/**
+ * Live cuts render at 720p, 30 fps. A single-threaded wasm encode cannot finish
+ * full 1080×1920 in the time a live clip is worth watching for, and every
+ * platform re-encodes the file anyway.
+ */
+const LIVE_CUT_MAX_DIMENSION = 1280;
+const LIVE_CUT_FPS = 30;
 
 /** Uncut length of the captured window, for the fallback file. */
 function rawSeconds(cut: QueuedCut): number {
@@ -224,6 +238,9 @@ export function LiveClipper({
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [heard, setHeard] = useState('');
   const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
+  // The 32 MB engine is fetched while the stream is watched, not inside the cut.
+  const [engine, setEngine] = useState<'unknown' | 'loading' | 'ready' | 'failed'>('unknown');
+  const [engineError, setEngineError] = useState('');
   const keywords = useMemo(() => parseKeywordInput(keywordText), [keywordText]);
 
   const meme = useMemo<MemeText>(
@@ -254,6 +271,7 @@ export function LiveClipper({
   const speechLangRef = useRef(speechLang);
   const listenerRef = useRef<KeywordListener | null>(null);
   const lastKeywordAtRef = useRef(0);
+  const engineRef = useRef<'unknown' | 'loading' | 'ready' | 'failed'>('unknown');
 
   useEffect(() => {
     keywordsRef.current = keywords;
@@ -277,6 +295,40 @@ export function LiveClipper({
   useEffect(() => {
     clipsRef.current = clips;
   }, [clips]);
+
+  /** Fetch the encoder before it is needed, and say so when it cannot load. */
+  const warmEngine = useCallback(() => {
+    if (engineRef.current === 'ready' || engineRef.current === 'loading') return;
+    if (!ffmpegSupported()) {
+      engineRef.current = 'failed';
+      setEngine('failed');
+      setEngineError(
+        'This browser cannot run WebAssembly workers, so a clip stays the uncut recording.',
+      );
+      return;
+    }
+    engineRef.current = 'loading';
+    setEngine('loading');
+    setEngineError('');
+    void loadFFmpeg()
+      .then(() => {
+        engineRef.current = 'ready';
+        setEngine('ready');
+      })
+      .catch((caught: unknown) => {
+        engineRef.current = 'failed';
+        setEngine('failed');
+        setEngineError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : 'The video engine could not load.',
+        );
+      });
+  }, []);
+
+  useEffect(() => {
+    warmEngine();
+  }, [warmEngine]);
 
   // Clips cut before a reload are still on this device; show them again.
   useEffect(() => {
@@ -450,6 +502,9 @@ export function LiveClipper({
           startMs: offsets.startMs,
           endMs: offsets.endMs,
           aspect: aspectRef.current,
+          // 720p at 30 fps keeps a live cut inside a wasm encode's budget.
+          maxDimension: LIVE_CUT_MAX_DIMENSION,
+          fps: LIVE_CUT_FPS,
           meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
           onProgress: (ratio) => patch({ progress: ratio }),
           onStage: (next) => patch({ stage: next }),
@@ -506,9 +561,12 @@ export function LiveClipper({
         cut.progress = 0;
         cut.stage = null;
         syncPending();
+        // The render's own budget (which grows with clip length) plus a little
+        // slack, so this only fires when the engine is genuinely wedged.
+        const budgetMs = renderTimeoutMs(clipSecondsRef.current) + CUT_DEADLINE_SLACK_MS;
         let timer: number | undefined;
         const deadline = new Promise<'deadline'>((resolve) => {
-          timer = window.setTimeout(() => resolve('deadline'), CUT_DEADLINE_MS);
+          timer = window.setTimeout(() => resolve('deadline'), budgetMs);
         });
         try {
           await Promise.race([runCut(cut).then(() => 'done' as const), deadline]);
@@ -522,7 +580,7 @@ export function LiveClipper({
             cut.raw,
             'webm',
             rawSeconds(cut),
-            `The cut did not finish within ${Math.round(CUT_DEADLINE_MS / 1000)} s, so this is the uncut recording. Play or download it — the moment is not lost.`,
+            `The cut did not finish within ${Math.round(budgetMs / 1000)} s, so this is the uncut recording. The moment is not lost — play or download it, then press Clip again for the cropped version.`,
           );
         }
         queueRef.current.shift();
@@ -694,6 +752,7 @@ export function LiveClipper({
     }
 
     setStatus('starting');
+    warmEngine();
     try {
       // `displaySurface` only biases which tab of the picker opens; the browser
       // still shows screen, window and tab, so nothing is hidden from the user.
@@ -791,7 +850,7 @@ export function LiveClipper({
       );
     }
     },
-    [beginSegment, handleMoment, rotateSegment, stopCapture, wireAnalyser],
+    [beginSegment, handleMoment, rotateSegment, stopCapture, warmEngine, wireAnalyser],
   );
 
   useEffect(
@@ -1225,6 +1284,28 @@ export function LiveClipper({
                     : 'Vertical, captions and meme text come from AutoClip when they are set.'}
                 </span>
               </div>
+
+              {engine === 'failed' ? (
+                <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
+                  <p>
+                    The video engine could not load, so every clip would stay an uncut recording.{' '}
+                    {engineError} Press Clip again once it loads — the uncut file is never lost.
+                  </p>
+                  <Button size="sm" variant="outline" className="h-7 px-2" onClick={warmEngine}>
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Try loading it again
+                  </Button>
+                </div>
+              ) : engine === 'loading' ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Loading the video engine (32 MB, once) so clips can be cropped — this runs while
+                  you record.
+                </p>
+              ) : engine === 'ready' ? (
+                <p className="text-[11px] text-emerald-700">
+                  Video engine ready — every cut runs on this device.
+                </p>
+              ) : null}
 
               {activeCut ? (
                 <div className="space-y-1">

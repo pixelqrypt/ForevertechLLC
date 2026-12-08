@@ -1,7 +1,7 @@
 /**
  * Finished live clips, read back from the browser's own store.
  *
- * Used by the Clips tab (Play / Download / Remove) and by the Publish tab
+ * Used by the Clips tab (Play / Download / Remove) and by AutoClip & Publish
  * (the same, plus Send). Bytes are loaded only when a clip is played or
  * downloaded, so a dozen clips do not all sit in memory.
  */
@@ -149,6 +149,15 @@ export function LiveClipsPanel({
             {clips.map((clip) => {
               const sent = results?.[clip.id];
               const url = urlsRef.current.get(clip.id) ?? null;
+              // The same reason usually applies to every relayed platform, so
+              // group it instead of repeating one sentence three times.
+              const failures: { message: string; platforms: string[] }[] = [];
+              for (const result of sent ?? []) {
+                if (result.ok) continue;
+                const hit = failures.find((item) => item.message === result.message);
+                if (hit) hit.platforms.push(result.platform);
+                else failures.push({ message: result.message, platforms: [result.platform] });
+              }
               return (
                 <li key={clip.id} className="rounded-lg border p-2.5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -173,6 +182,18 @@ export function LiveClipsPanel({
                             </Badge>
                           ))}
                         </p>
+                      ) : null}
+                      {failures.length > 0 ? (
+                        <ul className="mt-1 space-y-0.5 text-[11px] text-amber-700">
+                          {failures.map((failure) => (
+                            <li key={failure.message}>
+                              <span className="font-medium">
+                                {failure.platforms.join(', ')}:
+                              </span>{' '}
+                              {failure.message}
+                            </li>
+                          ))}
+                        </ul>
                       ) : null}
                     </div>
                     <div className="flex flex-wrap gap-1.5">

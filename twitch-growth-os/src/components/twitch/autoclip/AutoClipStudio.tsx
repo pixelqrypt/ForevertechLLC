@@ -62,7 +62,7 @@ import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ff
 import { platformLabel } from '@/lib/publish/platforms';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postToRelay } from '@/lib/publish/relay';
-import type { AutoPublishConfig } from '@/lib/publish/auto';
+import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
@@ -433,11 +433,12 @@ export function AutoClipStudio({
 
     try {
       if (destinations.includes('youtube')) {
-        if (!youtubeCredentials?.accessToken) {
+        if (!youtubeTokenReady(youtubeCredentials) || !youtubeCredentials?.accessToken) {
           output.push({
             platform: 'youtube',
             ok: false,
-            message: 'Connect YouTube above (or in Signals) first — uploading needs your own sign-in.',
+            message:
+              'YouTube is not connected here (or the sign-in expired). Press Connect YouTube under “1 · Where clips go”, then post again.',
           });
         } else {
           try {
@@ -467,7 +468,7 @@ export function AutoClipStudio({
               platform,
               ok: false,
               message:
-                'This platform blocks browser uploads. Set your relay endpoint in “Where clips go” to post here.',
+                'No relay is set up, so this platform cannot receive the clip — it refuses browser uploads. Add your relay endpoint under “1 · Where clips go”.',
             })),
           );
         } else {
