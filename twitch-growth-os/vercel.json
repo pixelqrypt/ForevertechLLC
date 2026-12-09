@@ -8,10 +8,6 @@
     "api/*.js": {
       "memory": 1024,
       "maxDuration": 30
-    },
-    "api/social.js": {
-      "memory": 1024,
-      "maxDuration": 60
     }
   },
   "rewrites": [

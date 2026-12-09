@@ -29,9 +29,12 @@ import { del } from '@vercel/blob';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const BLOB_HOST_SUFFIX = '.blob.vercel-storage.com';
-/** Instagram reads the video asynchronously; this is how long we wait. */
-const IG_POLLS = 12;
-const IG_POLL_MS = 3000;
+/**
+ * Instagram reads the video asynchronously; this is how long we wait. Eight
+ * polls of 2.5 s fit inside the function's 30 s limit with room to answer.
+ */
+const IG_POLLS = 8;
+const IG_POLL_MS = 2500;
 const MAX_BYTES = 200 * 1024 * 1024;
 
 const CORS = {
