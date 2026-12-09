@@ -361,6 +361,60 @@ export function PublishTargets({
           </div>
         </details>
 
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer text-xs font-medium">
+            The text every post uses (template)
+          </summary>
+          <div className="mt-3 space-y-2 text-[11px] text-muted-foreground">
+            <p className="font-medium text-foreground">Title</p>
+            <p>The app fills it with the first line of your transcript.</p>
+            <p className="italic">Example: chat lost it — pixelqrypt</p>
+            <p className="font-medium text-foreground">Text under the clip</p>
+            <p className="italic">
+              Clip from my stream at 0:42. Cut, reframed and captioned in the browser.
+            </p>
+            <ol className="list-decimal space-y-1 pl-4">
+              <li>Paste a transcript in the AutoClip tab, so the title comes from real words.</li>
+              <li>
+                Each clip shows a “Post check” under its Post button. It lists the words to fix and
+                the exact title that will go out.
+              </li>
+              <li>Keep the title under 100 characters, with no link and three hashtags at most.</li>
+            </ol>
+            <p>
+              YouTube decides flags and claims. This check reads the words only. It cannot hear the
+              music or know who recorded the stream. Post clips of your own stream, and use music
+              you own or the platform&apos;s own sound library.
+            </p>
+            <p className="flex flex-wrap gap-x-3 gap-y-1">
+              <a
+                className="underline"
+                href="https://support.google.com/youtube/answer/2801973"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Why YouTube flags a video
+              </a>
+              <a
+                className="underline"
+                href="https://support.google.com/youtube/answer/2797449"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Copyright basics
+              </a>
+              <a
+                className="underline"
+                href="https://studio.youtube.com/"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Studio · see a claim
+              </a>
+            </p>
+          </div>
+        </details>
+
         <RealityNote>
           YouTube uploads straight from this tab with your own Google sign-in. Instagram and
           Facebook post through this site's relay once its Page token is in Vercel. TikTok, X and

@@ -60,6 +60,7 @@ import {
 } from '@/lib/autoclip/types';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { platformLabel } from '@/lib/publish/platforms';
+import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
@@ -1094,6 +1095,13 @@ export function AutoClipStudio({
                   const clip = rendered[job.id];
                   const jobResults = results[job.id];
                   const captionLines = cuesInWindow(cues, job.startMs, job.endMs).length;
+                  // Exactly what will be posted: tidied once here so the check and
+                  // the upload read the same words.
+                  const postText = tidyMetadata({
+                    ...buildMetadata(job, { sourceTitle: source?.title ?? 'this recording' }),
+                    privacy: targets.privacy,
+                  });
+                  const issues = postIssues(postText);
                   return (
                     <li key={job.id} className="rounded-lg border p-3">
                       <div className="flex items-start gap-2">
@@ -1167,6 +1175,25 @@ export function AutoClipStudio({
                               )}
                               Post
                             </Button>
+                          </div>
+
+                          <div className="rounded-md border bg-muted/40 px-2 py-1.5 text-[11px]">
+                            <p className="font-medium">Post check</p>
+                            <p className="truncate text-muted-foreground">Title: {postText.title}</p>
+                            {issues.length === 0 ? (
+                              <p className="text-emerald-700">No words to fix.</p>
+                            ) : (
+                              <ul className="mt-1 space-y-1 text-amber-700">
+                                {issues.map((issue) => (
+                                  <li key={`${issue.field}-${issue.message}`}>
+                                    {issue.message} {issue.hint}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            <p className="mt-1 text-muted-foreground">
+                              This reads the words only, not the music or the video.
+                            </p>
                           </div>
 
                           {postingId === job.id && uploadProgress > 0 ? (

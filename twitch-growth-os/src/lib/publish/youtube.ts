@@ -1,3 +1,4 @@
+import { tidyMetadata } from './check';
 import type { ClipMetadata } from './types';
 
 const MAX_TITLE = 100;
@@ -94,11 +95,14 @@ export async function uploadToYouTube(
   const token = options.accessToken.trim();
   if (!token) throw new Error('A YouTube OAuth token with youtube.upload is required.');
 
+  // Tidy here as well as in the panel: every upload path passes this point, so
+  // a shouted title or a pile of hashtags cannot slip through from a caller.
+  const metadata = tidyMetadata(options.metadata);
   const snippet = {
-    title: normaliseTitle(options.metadata.title),
-    description: options.metadata.description.slice(0, 5000),
-    tags: options.metadata.tags.slice(0, 15),
-    categoryId: options.metadata.categoryId || '20',
+    title: normaliseTitle(metadata.title),
+    description: metadata.description.slice(0, 5000),
+    tags: metadata.tags.slice(0, 15),
+    categoryId: metadata.categoryId || '20',
   };
 
   let init: Response;
