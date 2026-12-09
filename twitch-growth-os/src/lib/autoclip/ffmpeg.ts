@@ -25,7 +25,10 @@ export interface FFmpegLike {
   writeFile(path: string, data: Uint8Array): Promise<boolean>;
   readFile(path: string): Promise<Uint8Array | string>;
   deleteFile(path: string): Promise<boolean>;
-  exec(args: string[]): Promise<number>;
+  /** `timeoutMs` makes the engine stop the command itself when it runs too long. */
+  exec(args: string[], timeoutMs?: number): Promise<number>;
+  /** Stops the worker, and every command still running in it. */
+  terminate?(): void;
   on(event: 'progress', callback: (event: { progress: number }) => void): void;
   on(event: 'log', callback: (event: { message: string }) => void): void;
   off?(event: 'progress' | 'log', callback: (...args: never[]) => void): void;
@@ -48,12 +51,13 @@ export function ffmpegSupported(): boolean {
 /**
  * How long one render may take before the caller is told instead of waiting.
  * A single-threaded wasm encode is several times slower than real time, so the
- * floor is minutes rather than seconds: 90 s was short enough that a working
- * cut on a laptop was abandoned halfway. Still finite, so a wedged engine can
- * never leave a spinner up forever.
+ * floor is minutes rather than seconds: 90 s, and then 180 s, were both short
+ * enough that a working cut on a laptop was abandoned halfway and the uncut
+ * recording was handed over instead. Twelve seconds of encode per second of
+ * video covers a 720p live cut; the ceiling keeps a wedged engine finite.
  */
 export function renderTimeoutMs(durationS: number): number {
-  return Math.min(360_000, Math.max(180_000, Math.round(durationS * 10_000)));
+  return Math.min(600_000, Math.max(240_000, Math.round(durationS * 12_000)));
 }
 
 /** yuv420p needs even dimensions, and x264 refuses odd ones. */
@@ -100,6 +104,27 @@ function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<
   });
 }
 
+/**
+ * The core is fetched once and kept as blob URLs, so throwing a wedged engine
+ * away and loading a new one costs no second 32 MB download.
+ */
+let coreUrls: Promise<{ coreURL: string; wasmURL: string }> | null = null;
+
+function loadCoreUrls(): Promise<{ coreURL: string; wasmURL: string }> {
+  if (!coreUrls) {
+    const task = Promise.all([
+      toBlobURL(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
+      toBlobURL(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm'),
+    ]).then(([coreURL, wasmURL]) => ({ coreURL, wasmURL }));
+    coreUrls = task;
+    // A failed download must not be remembered, or every later cut fails too.
+    task.catch(() => {
+      if (coreUrls === task) coreUrls = null;
+    });
+  }
+  return coreUrls;
+}
+
 /** Load (once) and return the shared ffmpeg instance. */
 export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
   if (instance) return instance;
@@ -111,10 +136,7 @@ export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
       ffmpeg.on('log', ({ message }) => onLog(message));
     }
 
-    const [coreURL, wasmURL] = await Promise.all([
-      toBlobURL(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
-      toBlobURL(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm'),
-    ]);
+    const { coreURL, wasmURL } = await loadCoreUrls();
 
     await ffmpeg.load({ coreURL, wasmURL });
     instance = ffmpeg as unknown as FFmpegLike;
@@ -138,6 +160,54 @@ export async function loadFFmpeg(onLog?: LogHandler): Promise<FFmpegLike> {
           : JSON.stringify(error);
     throw new Error(`Could not load the video engine: ${detail || 'unknown error'}`);
   }
+}
+
+/**
+ * Throw the engine away, with any command still running in it.
+ *
+ * ffmpeg.wasm cannot cancel one command: an abandoned encode keeps the worker
+ * busy, and every later cut then waits behind it until the page is reloaded.
+ * That is what made one timed-out cut turn into a run of timed-out cuts.
+ */
+export function terminateFFmpeg(): void {
+  const previous = instance;
+  instance = null;
+  loading = null;
+  if (!previous) return;
+  try {
+    previous.terminate?.();
+  } catch {
+    // The worker was already gone.
+  }
+}
+
+/**
+ * One command, limited by the engine itself and by a backstop timer. A command
+ * that is stopped leaves a dead worker behind, so the engine is dropped with it.
+ */
+async function execWithBudget(
+  ffmpeg: FFmpegLike,
+  args: string[],
+  budgetMs: number,
+): Promise<number> {
+  const message = `The cut did not finish within ${Math.round(budgetMs / 1000)} s. The clip was not rendered.`;
+  const startedAt = Date.now();
+  let code: number;
+  try {
+    // The engine stops the command at the budget; the extra 5 s is a backstop
+    // for a worker that has stopped answering altogether.
+    code = await withTimeout(ffmpeg.exec(args, budgetMs), budgetMs + 5_000, message);
+  } catch (error) {
+    terminateFFmpeg();
+    throw error instanceof Error ? error : new Error(message);
+  }
+  // A non-zero exit right at the budget is the engine's own timeout, not a
+  // broken file: report it as the timeout it is, and free the worker.
+  if (code !== 0 && Date.now() - startedAt >= budgetMs - 1_000) {
+    terminateFFmpeg();
+    throw new Error(message);
+  }
+  return code;
 }
 
 async function loadFont(): Promise<Uint8Array | null> {
@@ -360,21 +430,13 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
 
     request.onStage?.('encoding');
     const budget = renderTimeoutMs(durationS);
-    let code = await withTimeout(
-      ffmpeg.exec(buildArgs(true)),
-      budget,
-      `The cut did not finish within ${Math.round(budget / 1000)} s. The clip was not rendered.`,
-    );
+    let code = await execWithBudget(ffmpeg, buildArgs(true), budget);
     if (code !== 0 && effectWav) {
       // A clip without the effect still beats no clip: say so and render again.
       request.onNotice?.(
         'The sound effect could not be mixed into this clip, so it was rendered with its own audio only.',
       );
-      code = await withTimeout(
-        ffmpeg.exec(buildArgs(false)),
-        budget,
-        `The cut did not finish within ${Math.round(budget / 1000)} s. The clip was not rendered.`,
-      );
+      code = await execWithBudget(ffmpeg, buildArgs(false), budget);
     }
     if (code !== 0) {
       throw new Error(`FFmpeg exited with code ${code}. The browser may not be able to decode this file.`);
@@ -386,12 +448,16 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     return new Blob([bytes.buffer as ArrayBuffer], { type: 'video/mp4' });
   } finally {
     ffmpeg.off?.('progress', onProgress as (...args: never[]) => void);
-    await Promise.all([
-      ffmpeg.deleteFile(input).catch(() => undefined),
-      ffmpeg.deleteFile(output).catch(() => undefined),
-      ffmpeg.deleteFile('subs.ass').catch(() => undefined),
-      ffmpeg.deleteFile('meme.ass').catch(() => undefined),
-      ffmpeg.deleteFile(SOUND_FILE).catch(() => undefined),
-    ]);
+    // Only the live engine owns these files: a terminated one took its memory
+    // with it, and a fresh one must not have them deleted from under it.
+    if (instance === ffmpeg) {
+      await Promise.all(
+        [input, output, 'subs.ass', 'meme.ass', SOUND_FILE].map((file) =>
+          Promise.resolve()
+            .then(() => ffmpeg.deleteFile(file))
+            .catch(() => undefined),
+        ),
+      );
+    }
   }
 }

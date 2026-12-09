@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildClipArgs, clipDimensions } from './ffmpeg';
+import { buildClipArgs, clipDimensions, renderTimeoutMs } from './ffmpeg';
 
 const base = {
   startS: 12.5,
@@ -86,5 +86,22 @@ describe('buildClipArgs', () => {
     expect(clipDimensions('landscape', 1280)).toEqual({ width: 1280, height: 720 });
     expect(clipDimensions('vertical', 1280)).toEqual({ width: 720, height: 1280 });
     expect(clipDimensions('square', 1280)).toEqual({ width: 1080, height: 1080 });
+  });
+});
+
+describe('renderTimeoutMs', () => {
+  it('gives a short clip minutes, not the two that used to abandon a working cut', () => {
+    expect(renderTimeoutMs(13)).toBe(240_000);
+    expect(renderTimeoutMs(20)).toBe(240_000);
+  });
+
+  it('grows with the clip so a long cut is not cut off early', () => {
+    expect(renderTimeoutMs(30)).toBe(360_000);
+    expect(renderTimeoutMs(30)).toBeGreaterThan(renderTimeoutMs(20));
+  });
+
+  it('stops growing at ten minutes, so a wedged engine cannot wait forever', () => {
+    expect(renderTimeoutMs(45)).toBe(540_000);
+    expect(renderTimeoutMs(600)).toBe(600_000);
   });
 });

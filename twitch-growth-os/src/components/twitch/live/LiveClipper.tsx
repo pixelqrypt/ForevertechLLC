@@ -29,7 +29,13 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ffmpegSupported, loadFFmpeg, renderClip, renderTimeoutMs, type RenderStage } from '@/lib/autoclip/ffmpeg';
+import {
+  ffmpegSupported,
+  loadFFmpeg,
+  renderClip,
+  terminateFFmpeg,
+  type RenderStage,
+} from '@/lib/autoclip/ffmpeg';
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
 import { ASPECTS, type AspectChoice } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
@@ -103,12 +109,14 @@ const KEYWORD_COOLDOWN_MS = 10_000;
 /** How many clips may wait behind the one being cut. */
 const MAX_QUEUE = 3;
 /**
- * Extra time on top of the render's own budget before the uncut recording is
- * handed over. The render reports its own failure first, so this is only there
- * for a wedged engine — the old fixed 100 s fired in the middle of a cut that
- * was still working.
+ * How long a cut may stand still before the uncut recording is handed over.
+ * The render has its own budget; this is the watchdog for a cut that has
+ * stopped moving altogether, so a slow but working encode is never taken away
+ * from the user. The 32 MB engine download reports no progress for a long time,
+ * so that stage gets its own, longer limit.
  */
-const CUT_DEADLINE_SLACK_MS = 15_000;
+const CUT_STALL_MS = 90_000;
+const CUT_ENGINE_STALL_MS = 210_000;
 
 /**
  * Live cuts render at 720p, 30 fps. A single-threaded wasm encode cannot finish
@@ -534,21 +542,28 @@ export function LiveClipper({
     (id: string) => {
       const cut = queueRef.current.find((item) => item.id === id);
       if (!cut || cut.status !== 'cutting' || cut.done) return;
-      void finishCut(
+      const handed = finishCut(
         cut,
         cut.raw,
         'webm',
         rawSeconds(cut),
         'You asked for it straight away, so this is the uncut recording — the crop was skipped.',
       );
+      // The cut this replaced must not keep the engine busy for the next one.
+      terminateFFmpeg();
+      engineRef.current = 'unknown';
+      setEngine('unknown');
+      warmEngine();
+      void handed;
     },
-    [finishCut],
+    [finishCut, warmEngine],
   );
 
   /**
-   * One clip at a time, oldest first. A cut that overruns its deadline hands
-   * over the uncut recording instead of holding the queue forever — that is how
-   * a stalled 32 MB engine download used to leave a clip "cutting" for good.
+   * One clip at a time, oldest first. A cut that keeps reporting progress is
+   * never taken away from the user — only one that has stopped moving is handed
+   * over as the uncut recording. A fixed deadline used to fire in the middle of
+   * a slow but working cut, and a wedged engine used to block every later cut.
    */
   const drainQueue = useCallback(async () => {
     if (drainingRef.current) return;
@@ -561,27 +576,43 @@ export function LiveClipper({
         cut.progress = 0;
         cut.stage = null;
         syncPending();
-        // The render's own budget (which grows with clip length) plus a little
-        // slack, so this only fires when the engine is genuinely wedged.
-        const budgetMs = renderTimeoutMs(clipSecondsRef.current) + CUT_DEADLINE_SLACK_MS;
         let timer: number | undefined;
-        const deadline = new Promise<'deadline'>((resolve) => {
-          timer = window.setTimeout(() => resolve('deadline'), budgetMs);
+        const stalled = new Promise<'stalled'>((resolve) => {
+          let seen = '';
+          let movedAt = Date.now();
+          timer = window.setInterval(() => {
+            const next = `${cut.stage ?? 'start'}:${cut.progress.toFixed(3)}`;
+            if (next !== seen) {
+              seen = next;
+              movedAt = Date.now();
+              return;
+            }
+            const limit = cut.stage === 'engine' ? CUT_ENGINE_STALL_MS : CUT_STALL_MS;
+            if (Date.now() - movedAt >= limit) resolve('stalled');
+          }, 2_000);
         });
         try {
-          await Promise.race([runCut(cut).then(() => 'done' as const), deadline]);
+          await Promise.race([runCut(cut).then(() => 'done' as const), stalled]);
         } catch {
           // runCut reports its own failures.
         }
-        if (timer !== undefined) window.clearTimeout(timer);
+        if (timer !== undefined) window.clearInterval(timer);
         if (!cut.done) {
-          await finishCut(
+          const limit = cut.stage === 'engine' ? CUT_ENGINE_STALL_MS : CUT_STALL_MS;
+          const handed = finishCut(
             cut,
             cut.raw,
             'webm',
             rawSeconds(cut),
-            `The cut did not finish within ${Math.round(budgetMs / 1000)} s, so this is the uncut recording. The moment is not lost — play or download it, then press Clip again for the cropped version.`,
+            `The cut stopped moving for ${Math.round(limit / 1_000)} s, so this is the uncut recording. Press Clip again for the cropped version — the engine reloads on this device first.`,
           );
+          // The abandoned command is still inside the worker: drop it, or the
+          // next clip waits behind it and times out too.
+          terminateFFmpeg();
+          engineRef.current = 'unknown';
+          setEngine('unknown');
+          warmEngine();
+          await handed;
         }
         queueRef.current.shift();
         syncPending();
@@ -589,7 +620,7 @@ export function LiveClipper({
     } finally {
       drainingRef.current = false;
     }
-  }, [finishCut, runCut, syncPending]);
+  }, [finishCut, runCut, syncPending, warmEngine]);
 
   /**
    * A moment is shown (and its bytes are kept) the instant it is found, then cut
