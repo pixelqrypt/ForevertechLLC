@@ -66,8 +66,12 @@ export async function postToRelay(
 
   const rows = (payload as { results?: unknown })?.results;
   const list: RelayRow[] = Array.isArray(rows) ? (rows as RelayRow[]) : [];
+  return toResults(list, request.platforms);
+}
 
-  return request.platforms.map((platform: PublishPlatform) => {
+/** Turns the relay's rows into one result per platform, in the asked order. */
+export function toResults(list: RelayRow[], platforms: PublishPlatform[]): PublishResult[] {
+  return platforms.map((platform) => {
     const row = list.find((item) => item?.platform === platform);
     if (!row) {
       return {
@@ -85,4 +89,90 @@ export async function postToRelay(
       message: asString(row.message) ?? (ok ? 'Posted.' : 'Failed.'),
     };
   });
+}
+
+/** True when the endpoint is this site's own relay, which posts by URL. */
+export function isSiteRelay(endpoint: string): boolean {
+  const raw = (endpoint || '').trim();
+  if (!raw) return false;
+  if (raw.startsWith('/')) return /^\/api\/social\/?$/.test(raw);
+  try {
+    const base = typeof window === 'undefined' ? 'https://example.invalid' : window.location.origin;
+    return /^\/api\/social\/?$/.test(new URL(raw, base).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sends the clip to this site's relay: the file goes to Blob first, then the
+ * relay gets a public URL. Facebook and Instagram fetch the video themselves,
+ * and the function body limit is far below one clip.
+ */
+export async function postToSiteRelay(
+  config: RelayConfig,
+  request: PublishRequest & { onUploadProgress?: (ratio: number) => void },
+): Promise<PublishResult[]> {
+  const endpoint = config.endpoint.trim();
+  if (!endpoint) throw new Error('Set a relay endpoint before posting.');
+  if (request.platforms.length === 0) throw new Error('Choose at least one platform.');
+
+  const { uploadClipToBlob } = await import('./blob');
+
+  let fileUrl: string;
+  try {
+    fileUrl = await uploadClipToBlob(request.file, request.fileName, {
+      token: config.token?.trim() || undefined,
+      onProgress: request.onUploadProgress,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`The clip could not be put in temporary storage. ${detail}`);
+  }
+
+  const target = endpoint;
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (config.token?.trim()) headers.Authorization = `Bearer ${config.token.trim()}`;
+
+  const response = await fetch(target, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      platforms: request.platforms,
+      metadata: request.metadata,
+      fileName: request.fileName,
+      fileUrl,
+    }),
+  });
+
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    throw new Error(
+      `The relay rejected the post (${response.status}). ${text.slice(0, 300) || response.statusText}`,
+    );
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error('The relay did not return JSON. Expected {"results": [...]}.');
+  }
+  const rows = (payload as { results?: unknown })?.results;
+  return toResults(Array.isArray(rows) ? (rows as RelayRow[]) : [], request.platforms);
+}
+
+/**
+ * One entry point for every non-YouTube destination: this site's relay gets a
+ * URL, any other relay keeps the documented multipart contract.
+ */
+export async function postClipToRelay(
+  config: RelayConfig,
+  request: PublishRequest & { onUploadProgress?: (ratio: number) => void },
+): Promise<PublishResult[]> {
+  if (isSiteRelay(config.endpoint)) return postToSiteRelay(config, request);
+  return postToRelay(config, request);
 }

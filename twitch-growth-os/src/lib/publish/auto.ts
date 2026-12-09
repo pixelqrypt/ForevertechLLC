@@ -8,7 +8,7 @@
  * background, so a closed tab sends nothing.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
-import { postToRelay } from './relay';
+import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
 import type { ClipMetadata, Privacy, PublishPlatform, PublishResult } from './types';
 import { uploadToYouTube } from './youtube';
@@ -220,7 +220,7 @@ export async function sendLiveClip(
       );
     } else {
       try {
-        const relayResults = await postToRelay(
+        const relayResults = await postClipToRelay(
           { endpoint: config.relayEndpoint.trim(), token: config.relayToken || undefined },
           { fileName, file: blob, metadata, platforms: relayed },
         );

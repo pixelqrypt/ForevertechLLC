@@ -33,6 +33,7 @@ import {
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
+import { isSiteRelay } from '@/lib/publish/relay';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
 import { fetchMyChannel } from '@/lib/youtube/api';
 import type { YouTubeCredentials } from '@/types/twitch-growth';
@@ -58,9 +59,13 @@ export function PublishTargets({
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
   const relayReady = config.relayEndpoint.trim().length > 0;
+  /** This site's own relay posts to Facebook and Instagram only. */
+  const siteRelay = isSiteRelay(config.relayEndpoint);
 
   function readyFor(id: PublishPlatform): boolean {
-    return id === 'youtube' ? youtubeReady : relayReady;
+    if (id === 'youtube') return youtubeReady;
+    if (siteRelay) return relayReady && (id === 'facebook' || id === 'instagram');
+    return relayReady;
   }
 
   const unreadySelected = config.platforms.filter((id) => !readyFor(id));
@@ -76,10 +81,13 @@ export function PublishTargets({
     // A destination that is not set up would only produce a failure, so it is
     // not selectable: the message says exactly what is missing instead.
     if (!readyFor(id)) {
+      const label = platformLabel(id);
       toast.error(
         id === 'youtube'
           ? 'YouTube is not connected yet. Press Connect YouTube above, then add it here.'
-          : `${platformLabel(id)} needs your own relay. Open “Your relay” below, paste the endpoint, then add it here.`,
+          : !relayReady
+            ? `${label} needs your own relay. Open “Your relay” below, paste the endpoint, then add it here.`
+            : `${label} is not wired in this site's relay yet. It posts to Facebook and Instagram only. TikTok, X and LinkedIn need their own app credentials in Vercel.`,
       );
       return;
     }
@@ -326,7 +334,7 @@ export function PublishTargets({
                 id="relay-endpoint"
                 value={config.relayEndpoint}
                 onChange={(event) => onChange({ ...config, relayEndpoint: event.target.value })}
-                placeholder="https://your-relay.example.com/publish"
+                placeholder="https://www.pixelclip.tech/api/social"
               />
             </div>
             <div className="space-y-1.5">
@@ -343,7 +351,8 @@ export function PublishTargets({
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              One relay serves every non-YouTube destination. It receives a multipart POST with{' '}
+              This site's own relay is <code>/api/social</code> — it posts to Facebook and
+              Instagram. A relay of your own receives a multipart POST with{' '}
               <code>platforms</code>, <code>metadata</code>, <code>fileName</code> and{' '}
               <code>file</code>, and answers{' '}
               <code>{'{"results":[{"platform":"tiktok","ok":true,"url":"…"}]}'}</code>. The
@@ -353,11 +362,10 @@ export function PublishTargets({
         </details>
 
         <RealityNote>
-          YouTube uploads straight from this tab with your own Google sign-in. TikTok, Instagram,
-          X, Facebook and LinkedIn refuse direct browser uploads, so they only work through a
-          relay holding their app credentials — that part needs a server you (or a posting
-          service) run. Auto-send runs while PixelClip is open; nothing is queued in the
-          background.
+          YouTube uploads straight from this tab with your own Google sign-in. Instagram and
+          Facebook post through this site's relay once its Page token is in Vercel. TikTok, X and
+          LinkedIn still need an approved app each, so they are not wired yet. Auto-send runs while
+          PixelClip is open; nothing is queued in the background.
         </RealityNote>
       </CardContent>
     </Card>

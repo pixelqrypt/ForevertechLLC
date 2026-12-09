@@ -61,7 +61,7 @@ import {
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { platformLabel } from '@/lib/publish/platforms';
 import { uploadToYouTube } from '@/lib/publish/youtube';
-import { postToRelay } from '@/lib/publish/relay';
+import { postClipToRelay } from '@/lib/publish/relay';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
@@ -473,7 +473,7 @@ export function AutoClipStudio({
           );
         } else {
           try {
-            const relayResults = await postToRelay(
+            const relayResults = await postClipToRelay(
               { endpoint: targets.relayEndpoint.trim(), token: targets.relayToken || undefined },
               {
                 fileName: clipFileName(job, Math.max(0, jobs.findIndex((item) => item.id === job.id))),

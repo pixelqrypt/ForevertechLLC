@@ -392,7 +392,10 @@ src/lib/cloud/client.ts           Env-gated Supabase client (app runs without it
 src/lib/cloud/rows.ts             Workspace <-> Postgres row mapping, no credentials
 src/lib/cloud/sync.ts             Magic-link sign-in, push, pull, local install
 supabase/migrations/0001_tgos_cloud.sql  Tables, updated_at triggers, owner-only RLS
-src/lib/publish/relay.ts          Multipart relay client and result mapping
+src/lib/publish/relay.ts          Relay clients: URL mode for this site, multipart for others
+src/lib/publish/blob.ts           Clip -> Vercel Blob upload, so the relay gets a public URL
+api/social.js                     The relay: Facebook Page video, Instagram Reels, status
+api/blob-upload.js                Issues the Blob upload key to a caller holding the relay token
 src/lib/signals/analyze.ts        Bucketing, median/MAD z-score, peak + moment detection
 src/lib/signals/sentiment.ts      Explicit lexicon scorer (words + Twitch emotes)
 src/lib/signals/chatLog.ts        Chat-log import (timestamped, plain, JSON)
@@ -481,10 +484,34 @@ build`, start `npm run start`. That service serves the same SPA and adds `/api/v
 auto-deploys from the branch it is pointed at. Render's disk is ephemeral, so uploads disappear on
 a redeploy — attach a persistent disk and set `MEDIA_DIR` to its mount path if they must stay.
 
-**Render (the posting relay).** Separate and optional: TikTok, Instagram, X, Facebook and LinkedIn
-reject browser uploads, so a relay (`src/lib/publish/relay.ts` documents the contract) must hold
-your platform app credentials. It is not included here: deploy it with your own client IDs and
-secrets, and paste its URL and relay token into **AutoClip & Publish → Where clips go**.
+**The posting relay.** TikTok, Instagram, X, Facebook and LinkedIn reject browser uploads, so the
+clip goes through a server that holds the app credentials. This project ships one at
+`/api/social`, and it posts to **Facebook Pages and Instagram Reels**. The browser puts the clip
+in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a public URL,
+because a Vercel function refuses a body over 4.5 MB and both networks fetch the video
+themselves. The temporary copy is deleted when every destination said yes.
+
+Set these in Vercel → Settings → Environment Variables, then redeploy:
+
+| Variable | Needed for | Where it comes from |
+| --- | --- | --- |
+| `SOCIAL_RELAY_TOKEN` | every post | You make it: any long random text. Type the same value in **Relay token** |
+| `FACEBOOK_PAGE_ID` | Facebook, Instagram | Meta App dashboard → your Page → Page id |
+| `FACEBOOK_PAGE_TOKEN` | Facebook, Instagram | A long-lived Page access token with `pages_manage_posts` and `instagram_content_publish` |
+| `INSTAGRAM_BUSINESS_ID` | Instagram | Graph API: `GET /{page-id}?fields=instagram_business_account` |
+| `BLOB_READ_WRITE_TOKEN` | every post | Added by Vercel when a Blob store is connected to the project |
+
+Then paste `https://www.pixelclip.tech/api/social` into **AutoClip & Publish → Where clips go →
+Your relay endpoint**. `GET /api/social` answers with the exact variable names this deployment
+still misses; it never returns a value.
+
+TikTok, X and LinkedIn are not wired: each needs an approved app (TikTok Content Posting audit,
+X paid API tier, LinkedIn product access), and the relay says so instead of failing late. Their
+names are reserved for that work: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `X_CLIENT_ID`,
+`X_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`.
+
+A relay of your own still works: the app keeps the documented multipart contract for any endpoint
+that is not this site's `/api/social` (see above).
 
 This workspace has no Vercel token, so deployment is the one step that has to run from your side:
 `npx vercel --prod` after `vercel login`, or the dashboard's Git import.
