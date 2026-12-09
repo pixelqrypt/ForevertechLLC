@@ -466,12 +466,21 @@ export function LiveClipper({
             : 'Live clip ready — this browser would not store it, so download it now.',
       );
       // The Publish tab's auto-send runs from here; it does nothing when off.
+      // It spaces the posts, so a busy stream never sends a burst.
       void autoPublishClip(meta, blob)
-        .then((sent) => {
-          if (!sent) return;
-          const failed = sent.filter((result) => !result.ok);
+        .then((outcome) => {
+          if (outcome.kind === 'off') return;
+          if (outcome.kind === 'blocked') {
+            toast.error(outcome.message);
+            return;
+          }
+          if (outcome.kind === 'scheduled') {
+            toast.success(outcome.message);
+            return;
+          }
+          const failed = outcome.results.filter((result) => !result.ok);
           if (failed.length > 0) toast.error(`Auto-send failed: ${failed[0].message}`);
-          else toast.success(`Sent to ${sent.map((result) => result.platform).join(', ')}.`);
+          else toast.success(`Sent to ${outcome.results.map((result) => result.platform).join(', ')}.`);
         })
         .catch(() => undefined);
     },

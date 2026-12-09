@@ -6,10 +6,21 @@
  * upload directly; every other platform goes through the user's own relay. When no
  * destination is ready this does nothing at all — nothing is queued in the
  * background, so a closed tab sends nothing.
+ *
+ * Posts are spaced: each clip takes its own time slot, one gap after the one
+ * before, and the day has a limit. Platforms count posts per day, and a busy
+ * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
 import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
+import {
+  clampLimits,
+  DEFAULT_GAP_MINUTES,
+  DEFAULT_PER_DAY,
+  formatSlotTime,
+  reserveSlot,
+} from './spacing';
 import type { ClipMetadata, Privacy, PublishPlatform, PublishResult } from './types';
 import { uploadToYouTube } from './youtube';
 
@@ -26,6 +37,10 @@ export interface AutoPublishConfig {
   privacy: Privacy;
   relayEndpoint: string;
   relayToken: string;
+  /** Minutes between two auto-posts. */
+  gapMinutes: number;
+  /** Most clips auto-sent in one day. */
+  perDay: number;
 }
 
 export const DEFAULT_AUTO_PUBLISH: AutoPublishConfig = {
@@ -34,6 +49,8 @@ export const DEFAULT_AUTO_PUBLISH: AutoPublishConfig = {
   privacy: 'public',
   relayEndpoint: '',
   relayToken: '',
+  gapMinutes: DEFAULT_GAP_MINUTES,
+  perDay: DEFAULT_PER_DAY,
 };
 
 const PLATFORM_IDS = new Set<PublishPlatform>(PLATFORMS.map((platform) => platform.id));
@@ -65,6 +82,11 @@ export function readAutoPublish(): AutoPublishConfig {
         (id): id is PublishPlatform => typeof id === 'string' && PLATFORM_IDS.has(id as PublishPlatform),
       )
     : DEFAULT_AUTO_PUBLISH.platforms;
+  const limits = clampLimits({
+    gapMinutes:
+      typeof stored.gapMinutes === 'number' ? stored.gapMinutes : DEFAULT_AUTO_PUBLISH.gapMinutes,
+    perDay: typeof stored.perDay === 'number' ? stored.perDay : DEFAULT_AUTO_PUBLISH.perDay,
+  });
   return {
     enabled: stored.enabled === true,
     platforms,
@@ -73,6 +95,8 @@ export function readAutoPublish(): AutoPublishConfig {
       : DEFAULT_AUTO_PUBLISH.privacy,
     relayEndpoint: typeof stored.relayEndpoint === 'string' ? stored.relayEndpoint : '',
     relayToken: typeof stored.relayToken === 'string' ? stored.relayToken : '',
+    gapMinutes: limits.gapMinutes,
+    perDay: limits.perDay,
   };
 }
 
@@ -239,8 +263,49 @@ export async function sendLiveClip(
   return results;
 }
 
+export type AutoPublishOutcome =
+  | { kind: 'off' }
+  /** Today's limit is used up, so this clip is not sent. */
+  | { kind: 'blocked'; message: string }
+  /** The clip holds a later slot and goes then, while this tab stays open. */
+  | { kind: 'scheduled'; at: number; message: string }
+  | { kind: 'sent'; results: PublishResult[] };
+
+/** How long a send may start late and still count as "now" instead of a slot. */
+const NOW_SLACK_MS = 1_500;
+
 /**
- * Called by the Live panel when a clip is finished. Returns null when the
+ * Runs one send in its own time slot.
+ *
+ * The slot is taken before the upload starts, so two clips that finish together
+ * never post together. A slot that is more than a moment away is kept by a timer
+ * in this tab: a browser page cannot send anything after it closes, and the
+ * card says so.
+ */
+export async function pacedSend(
+  config: AutoPublishConfig,
+  run: () => Promise<PublishResult[]>,
+): Promise<AutoPublishOutcome> {
+  const now = Date.now();
+  const slot = reserveSlot(config, now);
+  if (!slot.ok) return { kind: 'blocked', message: slot.message };
+
+  const waitMs = slot.at - now;
+  if (waitMs > NOW_SLACK_MS) {
+    window.setTimeout(() => {
+      void run().catch(() => undefined);
+    }, waitMs);
+    return {
+      kind: 'scheduled',
+      at: slot.at,
+      message: `Queued for ${formatSlotTime(slot.at)} — clips go out ${clampLimits(config).gapMinutes} min apart, up to ${clampLimits(config).perDay} a day. Keep this tab open.`,
+    };
+  }
+  return { kind: 'sent', results: await run() };
+}
+
+/**
+ * Called by the Live panel when a clip is finished. Reads "off" when the
  * automation is off or has nothing to send to, so an unconfigured app stays
  * silent instead of failing loudly on every clip.
  */
@@ -248,8 +313,8 @@ export async function autoPublishClip(
   clip: StoredLiveClip,
   blob: Blob,
   options: SendOptions = {},
-): Promise<PublishResult[] | null> {
+): Promise<AutoPublishOutcome> {
   const config = readAutoPublish();
-  if (!config.enabled || config.platforms.length === 0) return null;
-  return await sendLiveClip(clip, blob, config, options);
+  if (!config.enabled || config.platforms.length === 0) return { kind: 'off' };
+  return await pacedSend(config, () => sendLiveClip(clip, blob, config, options));
 }

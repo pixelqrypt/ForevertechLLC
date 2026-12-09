@@ -63,7 +63,8 @@ import { platformLabel } from '@/lib/publish/platforms';
 import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
-import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { formatSlotTime } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
@@ -82,6 +83,10 @@ interface RenderState {
   progress: number;
   size?: number;
   error?: string;
+  /** Set while this clip waits for its own auto-send slot. */
+  queuedFor?: number;
+  /** A plain note under the clip, such as why it was not sent. */
+  note?: string;
 }
 
 const CLIPPABLE = new Set(['file', 'direct']);
@@ -357,10 +362,10 @@ export function AutoClipStudio({
           }));
           if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
 
-          // Auto-send: the clip goes out at the moment its cut ends, to the
-          // destinations saved in the connection card above this panel.
+          // Auto-send: the clip takes its own slot, so a run of ten clips is
+          // spread over the day instead of hitting a platform's limit at once.
           if (targets.enabled && targets.platforms.length > 0) {
-            await publishClip(job, clip);
+            await queueAutoSend(job, clip);
           }
         } catch (error) {
           setRenders((previous) => ({
@@ -417,12 +422,38 @@ export function AutoClipStudio({
     }
   }
 
+  /** Auto-send one clip in its own time slot, spaced by the card's settings. */
+  async function queueAutoSend(job: AutoClipJob, clip: Blob) {
+    const outcome = await pacedSend(targets, () => {
+      setRenders((previous) => {
+        const state = previous[job.id];
+        return state ? { ...previous, [job.id]: { ...state, queuedFor: undefined } } : previous;
+      });
+      return publishClip(job, clip);
+    });
+    if (outcome.kind === 'blocked') {
+      toast.error(outcome.message);
+      setRenders((previous) => {
+        const state = previous[job.id];
+        return state ? { ...previous, [job.id]: { ...state, note: outcome.message } } : previous;
+      });
+      return;
+    }
+    if (outcome.kind === 'scheduled') {
+      toast.success(outcome.message);
+      setRenders((previous) => {
+        const state = previous[job.id];
+        return state ? { ...previous, [job.id]: { ...state, queuedFor: outcome.at } } : previous;
+      });
+    }
+  }
+
   /** Upload one rendered clip to every destination the connection card saved. */
-  async function publishClip(job: AutoClipJob, clip: Blob) {
+  async function publishClip(job: AutoClipJob, clip: Blob): Promise<PublishResult[]> {
     const destinations = targets.platforms;
     if (destinations.length === 0) {
       toast.error('Pick at least one destination in “Where clips go”.');
-      return;
+      return [];
     }
 
     const metadata = {
@@ -495,6 +526,7 @@ export function AutoClipStudio({
       setUploadProgress(0);
       setResults((previous) => ({ ...previous, [job.id]: output }));
     }
+    return output;
   }
 
   async function publish(job: AutoClipJob) {
@@ -1154,6 +1186,15 @@ export function AutoClipStudio({
                       {state?.status === 'rendering' ? <Progress className="mt-2" value={state.progress * 100} /> : null}
                       {state?.status === 'error' ? (
                         <p className="mt-2 text-xs text-destructive">{state.error}</p>
+                      ) : null}
+                      {state?.queuedFor ? (
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          Auto-send: this clip posts at {formatSlotTime(state.queuedFor)}. Keep this
+                          tab open.
+                        </p>
+                      ) : null}
+                      {state?.note ? (
+                        <p className="mt-2 text-xs text-amber-700">{state.note}</p>
                       ) : null}
 
                       {clip && state?.status === 'done' ? (
