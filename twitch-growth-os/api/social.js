@@ -253,6 +253,31 @@ export async function pageTokenFor(config) {
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : '';
+    // "Tried accessing nonexisting field (accounts)" is how Graph answers a
+    // Page token here: only a user has a Page list. The token itself is fine,
+    // but it belongs to another Page, and a Page token posts only for its own.
+    if (/nonexisting field \(accounts\)/i.test(detail)) {
+      let configuredName = '';
+      try {
+        const page = await graph(`/${config.pageId}`, {
+          query: { fields: 'name', access_token: config.pageToken },
+        });
+        configuredName = String(page.name || '');
+      } catch {
+        // The id is enough to make the mismatch clear.
+      }
+      const tokenName = String(me.name || me.id || '');
+      const failure = new Error(
+        `The token is a Page token for the Page “${tokenName}” (id ${String(me.id)}), but FACEBOOK_PAGE_ID is the Page “${configuredName || config.pageId}” (id ${config.pageId}). A Page token can post only for its own Page. Put ${String(me.id)} in FACEBOOK_PAGE_ID if “${tokenName}” is the Page you want, or make a token while “${configuredName || 'the Page in FACEBOOK_PAGE_ID'}” is the Page chosen in the Graph API Explorer.`,
+      );
+      failure.wrongPage = {
+        tokenId: String(me.id || ''),
+        tokenName,
+        pageId: String(config.pageId),
+        pageName: configuredName,
+      };
+      throw failure;
+    }
     const failure = new Error(
       `The token is a user token and Facebook refused its Page list${detail ? `: ${detail}` : ''}. That list needs pages_show_list. Add pages_show_list to the token, check that this person works on the Page, and check the app mode: in Live mode a permission without Advanced access is dropped.`,
     );
@@ -478,6 +503,7 @@ export default async function handler(request, response) {
       let pages = [];
       let pagesError = '';
       let swapped = false;
+      let wrongPage = null;
       try {
         const page = await graph(`/${config.pageId}`, {
           query: { fields: 'name', access_token: config.pageToken },
@@ -496,6 +522,7 @@ export default async function handler(request, response) {
           // The message below names what a user token still needs.
           pages = Array.isArray(error?.pages) ? error.pages : [];
           pagesError = String(error?.accountsError || '');
+          wrongPage = error?.wrongPage || null;
         }
       }
       const permissions = await readPermissions(config);
@@ -507,10 +534,13 @@ export default async function handler(request, response) {
         pageName,
         pages,
         pagesError,
+        wrongPage,
         permissions,
         message: tokenIsPage
           ? `The token belongs to the Page “${target}”. If a post still fails with code 100 or 200, the person who made the token cannot create content on this Page, or the app mode does not allow pages_manage_posts.`
-          : swapped
+          : wrongPage
+            ? `The token is a Page token for “${wrongPage.tokenName || wrongPage.tokenId}” (id ${wrongPage.tokenId}), but FACEBOOK_PAGE_ID is “${target}” (id ${wrongPage.pageId}). A Page token posts only for its own Page, so this pair can never work. Put ${wrongPage.tokenId} in FACEBOOK_PAGE_ID if “${wrongPage.tokenName}” is the Page you want, or make a Page token while “${target}” is the Page chosen in the Graph API Explorer.`
+            : swapped
             ? `The token is a user token (“${person}”). The relay reads the Page token for “${target}” from it on every post, so Facebook receives a Page token. The person must still have a Page role that can create content.`
             : `The token is a user token (“${person}”) and it cannot act for the Page in FACEBOOK_PAGE_ID.${pages.length > 0 ? ` Pages it reaches: ${pages.join(', ')}.` : ''}${pagesError ? ` Facebook said: ${pagesError}.` : ''} Check the Page id, the person's Page role, and pages_show_list on the token.`,
       });

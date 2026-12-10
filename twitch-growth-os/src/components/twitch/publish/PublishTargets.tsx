@@ -412,8 +412,9 @@ export function PublishTargets({
                 Facebook answers “(100) No permission to publish the video” or “(200) Subject does
                 not have permission to post videos on this target” when the token cannot act for
                 the Page. The relay reads the Page token from a user token itself, so
-                FACEBOOK_PAGE_TOKEN can be either. The token still needs pages_show_list and
-                pages_manage_posts, and the person needs a Page role that can create content.{' '}
+                FACEBOOK_PAGE_TOKEN can be either. The token must come from the same Page as
+                FACEBOOK_PAGE_ID, it needs pages_show_list and pages_manage_posts, and the person
+                needs a Page role that can create content.{' '}
                 <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
                   Check the token this site holds
                 </a>

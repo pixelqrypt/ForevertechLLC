@@ -325,6 +325,32 @@ describe('facebook token check', () => {
     expect(response.body).not.toContain('other-token');
   });
 
+  it('names both Pages when the token belongs to another Page', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'other-page-token');
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      if (href.includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Tried accessing nonexisting field (accounts)', code: 100 } }),
+          { status: 400 },
+        );
+      }
+      if (href.includes('/123')) return new Response(JSON.stringify({ name: 'Pixel Qrypt' }), { status: 200 });
+      return new Response(JSON.stringify({ id: '555', name: 'Forevertech' }), { status: 200 });
+    });
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.wrongPage).toMatchObject({ tokenId: '555', tokenName: 'Forevertech', pageId: '123' });
+    expect(payload.message).toContain('Pixel Qrypt');
+    expect(payload.message).toContain('555');
+    expect(payload.message).toContain('FACEBOOK_PAGE_ID');
+    expect(response.body).not.toContain('other-page-token');
+  });
+
   it('keeps Facebook\u2019s own words when the Page list is refused', async () => {
     vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
     vi.stubEnv('FACEBOOK_PAGE_ID', '123');
