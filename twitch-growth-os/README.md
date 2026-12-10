@@ -205,8 +205,17 @@ from either the file clipper or the Live panel. It is off until you turn it on. 
 the first goes at once and each later clip waits the gap you set (20 minutes by default), with a
 limit of clips per day (six by default, which matches YouTube's upload quota). The card shows how
 many are used today and when the next clip may go. A clip over the day's limit is not sent; the
-app says so instead of posting a burst the platform would refuse. A
-destination marked *not set up* cannot be added at all — pressing **Add** says what is missing
+app says so instead of posting a burst the platform would refuse.
+
+Before each send, a check reads the clip's real length, frame size, file size and words, and
+compares them with what each destination documents: YouTube Shorts takes up to 3 minutes and must
+be square or vertical, Instagram Reels takes 3 seconds to 15 minutes at 9:16, Facebook takes any
+length. A destination that cannot take the file is skipped with the number that refuses it, and a
+clip no destination can take is held, so it does not spend one of the day's posts. The same check
+spots a clip whose title or file matches a recent post, because a repeat looks like reused content.
+It cannot hear the music or know who recorded the stream; it says so, and it does not guess.
+
+A destination marked *not set up* cannot be added at all — pressing **Add** says what is missing
 instead of failing later — and a selection saved before it was set up shows a **Stop sending
 there** button. Under each clip, a failed platform now prints the reason it gave, not just the
 word *failed*. The send runs in the open tab: nothing is queued on a server, so a closed or

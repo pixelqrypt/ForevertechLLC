@@ -33,6 +33,7 @@ import {
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
+import { PLATFORM_LIMITS } from '@/lib/publish/brain';
 import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
 import { isSiteRelay } from '@/lib/publish/relay';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
@@ -406,6 +407,16 @@ export function PublishTargets({
                 placeholder="Bearer token your relay expects"
               />
             </div>
+            {siteRelay ? (
+              <p className="text-[11px] text-muted-foreground">
+                Facebook answers “(100) No permission to publish the video” when
+                FACEBOOK_PAGE_TOKEN is a user token, or when it lacks pages_manage_posts and
+                publish_video. Make a Page token in the Graph API Explorer, then put it in that
+                name. <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
+                  Check the token this site holds
+                </a>.
+              </p>
+            ) : null}
             <p className="text-[11px] text-muted-foreground">
               This site's own relay is <code>/api/social</code> — it posts to Facebook and
               Instagram. A relay of your own receives a multipart POST with{' '}
@@ -471,12 +482,33 @@ export function PublishTargets({
           </div>
         </details>
 
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer text-xs font-medium">
+            What each platform accepts
+          </summary>
+          <ul className="mt-3 space-y-1.5 text-[11px] text-muted-foreground">
+            {PLATFORM_LIMITS.map((limit) => (
+              <li key={limit.id}>
+                <span className="font-medium text-foreground">{limit.label}</span> — {limit.note}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Every clip is measured against these numbers before it is sent. If one destination
+            cannot take the file, the clip still goes to the others, and the reason appears under
+            the clip. A wide export is the most common reason YouTube files a clip as a normal
+            video instead of a Short.
+          </p>
+        </details>
+
         <RealityNote>
           YouTube uploads straight from this tab with your own Google sign-in. Instagram and
           Facebook post through this site's relay once its Page token is in Vercel. TikTok, X and
-          LinkedIn still need an approved app each, so they are not wired yet. Auto-send runs while
-          PixelClip is open, one clip per gap and up to the day's limit. Nothing is queued in the
-          background, so a closed tab sends nothing.
+          LinkedIn still need an approved app each, so they are not wired yet. Before a post, the
+          clip's length, shape, size and words are checked against each destination: a file that
+          would be refused is held, and the reason is shown. Auto-send runs while PixelClip is
+          open, one clip per gap and up to the day's limit. Nothing is queued in the background, so
+          a closed tab sends nothing.
         </RealityNote>
       </CardContent>
     </Card>

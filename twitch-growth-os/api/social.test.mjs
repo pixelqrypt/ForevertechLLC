@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import handler, { captionOf, missingFor } from './social.js';
+import handler, { captionOf, facebookHint, missingFor } from './social.js';
 
 /** A small stand-in for the Vercel response object. */
 function fakeResponse() {
@@ -19,8 +19,8 @@ function fakeResponse() {
   };
 }
 
-function request({ method = 'GET', body, headers = {} } = {}) {
-  return { method, body, headers };
+function request({ method = 'GET', body, headers = {}, query } = {}) {
+  return { method, body, headers, query };
 }
 
 async function call(req) {
@@ -158,6 +158,76 @@ describe('relay posting', () => {
     const row = response.json().results[0];
     expect(row.ok).toBe(false);
     expect(row.message).toMatch(/not wired/);
+  });
+});
+
+describe('facebook refusal', () => {
+  it('turns the no-permission refusal into the exact token fix', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    vi.stubGlobal('fetch', async () =>
+      new Response(
+        JSON.stringify({ error: { message: 'No permission to publish the video', code: 100 } }),
+        { status: 400 },
+      ),
+    );
+
+    const response = await call(
+      request({
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: { platforms: ['facebook'], fileUrl: 'https://example.com/clip.mp4' },
+      }),
+    );
+
+    const row = response.json().results[0];
+    expect(row.ok).toBe(false);
+    expect(row.message).toContain('code 100');
+    expect(row.message).toContain('Page token');
+    expect(row.message).toContain('publish_video');
+  });
+
+  it('names an expired token', () => {
+    expect(facebookHint('Session has expired', 190)).toContain('expired');
+  });
+
+  it('leaves an unknown answer alone', () => {
+    expect(facebookHint('Something else', undefined)).toBe('Something else');
+  });
+});
+
+describe('facebook token check', () => {
+  it('reports a Page token as a Page', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubGlobal('fetch', async (url) =>
+      new Response(
+        JSON.stringify(
+          String(url).includes('/me') ? { id: '123', name: 'My Page' } : { name: 'My Page' },
+        ),
+        { status: 200 },
+      ),
+    );
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    expect(response.json()).toMatchObject({ ok: true, tokenIsPage: true, pageName: 'My Page' });
+    expect(response.body).not.toContain('page-token');
+  });
+
+  it('catches a user token', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    vi.stubGlobal('fetch', async () =>
+      new Response(JSON.stringify({ id: '999', name: 'A Person' }), { status: 200 }),
+    );
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+    expect(payload.tokenIsPage).toBe(false);
+    expect(payload.message).toContain('user token');
   });
 });
 

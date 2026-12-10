@@ -12,6 +12,7 @@
  * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
+import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
 import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
 import {
@@ -186,18 +187,61 @@ export interface SendOptions {
   onProgress?: (ratio: number) => void;
 }
 
-/** Sends one clip to every selected destination and reports each result. */
+/**
+ * The pre-post check for a finished live clip: the file's real length and shape
+ * are read from the file itself, so a clip that a platform will refuse is
+ * caught before the upload starts.
+ */
+export async function planLiveClip(
+  clip: StoredLiveClip,
+  blob: Blob,
+  config: AutoPublishConfig,
+  channel = '',
+): Promise<BrainDecision> {
+  const metadata = liveClipMetadata(clip, channel, config.privacy);
+  const shape = await probeClip(blob);
+  return decide(
+    {
+      seconds: shape?.seconds ?? clip.seconds,
+      width: shape?.width,
+      height: shape?.height,
+      bytes: blob.size,
+      metadata,
+    },
+    { platforms: config.platforms, recent: readHistory() },
+  );
+}
+
+/**
+ * Sends one clip to every destination that can take it, and reports the rest
+ * with the number that refuses them.
+ */
 export async function sendLiveClip(
   clip: StoredLiveClip,
   blob: Blob,
   config: AutoPublishConfig,
   options: SendOptions = {},
+  planned?: BrainDecision,
 ): Promise<PublishResult[]> {
-  const metadata = liveClipMetadata(clip, options.channel ?? '', config.privacy);
+  const decision =
+    planned ??
+    decide(
+      {
+        seconds: clip.seconds,
+        bytes: blob.size,
+        metadata: liveClipMetadata(clip, options.channel ?? '', config.privacy),
+      },
+      { platforms: config.platforms, recent: readHistory() },
+    );
+  const metadata = decision.metadata;
   const fileName = `live-clip-${clip.id}.${clip.ext}`;
-  const results: PublishResult[] = [];
+  const results: PublishResult[] = decision.refused.map((row) => ({
+    platform: row.platform,
+    ok: false,
+    message: row.message,
+  }));
 
-  if (config.platforms.includes('youtube')) {
+  if (config.platforms.includes('youtube') && decision.destinations.includes('youtube')) {
     const token = options.accessToken ?? readYouTubeToken();
     if (!token) {
       results.push({
@@ -231,7 +275,9 @@ export async function sendLiveClip(
     }
   }
 
-  const relayed = config.platforms.filter((platform) => platform !== 'youtube');
+  const relayed = config.platforms.filter(
+    (platform) => platform !== 'youtube' && decision.destinations.includes(platform),
+  );
   if (relayed.length > 0) {
     if (!config.relayEndpoint.trim()) {
       results.push(
@@ -256,6 +302,9 @@ export async function sendLiveClip(
     }
   }
 
+  if (results.some((row) => row.ok)) {
+    recordPost({ title: metadata.title, bytes: blob.size, at: Date.now() });
+  }
   recordPublishResults(clip.id, results);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(PUBLISHED_EVENT, { detail: { clipId: clip.id } }));
@@ -316,5 +365,13 @@ export async function autoPublishClip(
 ): Promise<AutoPublishOutcome> {
   const config = readAutoPublish();
   if (!config.enabled || config.platforms.length === 0) return { kind: 'off' };
-  return await pacedSend(config, () => sendLiveClip(clip, blob, config, options));
+  // The check runs before a slot is taken: a clip that no platform can take
+  // must not spend one of the day's posts.
+  const decision = await planLiveClip(clip, blob, config, options.channel ?? '');
+  if (decision.verdict === 'hold') {
+    return { kind: 'blocked', message: `${decision.headline} ${decision.reasons.join(' ')}` };
+  }
+  return await pacedSend(config, () =>
+    sendLiveClip(clip, blob, config, options, decision),
+  );
 }

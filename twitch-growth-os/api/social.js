@@ -13,6 +13,8 @@
  *   POST { platforms, metadata, fileName, fileUrl }
  *     → { results: [{ platform, ok, id?, url?, message }] }
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
+ *   GET ?check=facebook → { ok, tokenIsPage, pageName, message }
+ *        Reads /me with the Page token, so a user token is caught before a post.
  * Auth: `Authorization: Bearer <SOCIAL_RELAY_TOKEN>` or `X-Relay-Token`.
  *
  * Environment
@@ -147,6 +149,31 @@ function bodyOf(request) {
   return raw;
 }
 
+/**
+ * Facebook's own words turned into the one fix that removes them.
+ * The permission text and code 100 are the pair that a user token produces.
+ */
+export function facebookHint(message, code) {
+  const text = String(message || '');
+  const lower = text.toLowerCase();
+  if (code === 190 || lower.includes('session has expired') || lower.includes('validating access token')) {
+    return `${text} The Page token expired or is not valid. Make a new Page token in the Graph API Explorer and put it in FACEBOOK_PAGE_TOKEN, then redeploy.`;
+  }
+  if (lower.includes('no permission to publish the video') || code === 200) {
+    return `${text} The token cannot publish video for this Page. Use a Page token (not a user token) made by a person who can create content on the Page, with pages_show_list, pages_read_engagement, pages_manage_posts and publish_video. Put the new token in FACEBOOK_PAGE_TOKEN, then redeploy.`;
+  }
+  if (code === 368 || lower.includes('abusive')) {
+    return `${text} Facebook has limited this action for now, which happens after a run of posts on a new Page. Wait a day, post one clip by hand in the Facebook app, then try the relay again.`;
+  }
+  if (code === 389 || lower.includes('fetch video file')) {
+    return `${text} Facebook could not download the clip from the temporary link. Send it again.`;
+  }
+  if (code === 100) {
+    return `${text} Facebook rejected one value in the request. Check that FACEBOOK_PAGE_ID is the numeric Page id, and that the clip link opens in a browser without a sign-in.`;
+  }
+  return text;
+}
+
 /** One Graph API call. Throws with Facebook's own message on a refusal. */
 async function graph(path, { method = 'GET', form, query } = {}) {
   const url = new URL(GRAPH + path);
@@ -172,8 +199,11 @@ async function graph(path, { method = 'GET', form, query } = {}) {
     }
     if (!response.ok || (data && data.error)) {
       const detail = data?.error?.message || text.slice(0, 200) || `Facebook answered ${response.status}.`;
-      const code = data?.error?.code ? ` (code ${data.error.code})` : '';
-      throw new Error(`${detail}${code}`);
+      const label = data?.error?.code ? ` (code ${data.error.code})` : '';
+      const failure = new Error(`${detail}${label}`);
+      // The number is needed by facebookHint; the message keeps it for a reader.
+      failure.code = data?.error?.code;
+      throw failure;
     }
     return data;
   } catch (error) {
@@ -302,6 +332,49 @@ export default async function handler(request, response) {
 
   const config = relayConfig();
 
+  if (method === 'GET' && String(request.query?.check || '').toLowerCase() === 'facebook') {
+    const missing = missingFor('facebook', config);
+    if (missing.length > 0) {
+      sendJson(response, 200, {
+        ok: false,
+        tokenIsPage: false,
+        missing,
+        message: `Add ${missing.join(', ')} in Vercel, then redeploy.`,
+      });
+      return;
+    }
+    try {
+      const me = await graph('/me', {
+        query: { fields: 'id,name', access_token: config.pageToken },
+      });
+      const tokenIsPage = String(me.id || '') === config.pageId;
+      let pageName = '';
+      try {
+        const page = await graph(`/${config.pageId}`, {
+          query: { fields: 'name', access_token: config.pageToken },
+        });
+        pageName = String(page.name || '');
+      } catch {
+        // The name is only a convenience; the token type is the answer.
+      }
+      sendJson(response, 200, {
+        ok: tokenIsPage,
+        tokenIsPage,
+        pageName,
+        message: tokenIsPage
+          ? `The token belongs to the Page “${pageName || config.pageId}”. If a post still fails with code 100, the person who made the token cannot create content on this Page, or publish_video is not granted.`
+          : `The token answers as “${String(me.name || me.id || 'another account')}”, not as the Page in FACEBOOK_PAGE_ID. A user token cannot publish a Page video. Make a Page token and put it in FACEBOOK_PAGE_TOKEN.`,
+      });
+    } catch (error) {
+      sendJson(response, 200, {
+        ok: false,
+        tokenIsPage: false,
+        message: facebookHint(error instanceof Error ? error.message : 'The token could not be read.', error?.code),
+      });
+    }
+    return;
+  }
+
   if (method === 'GET') {
     const platforms = {};
     for (const id of ['facebook', 'instagram', 'tiktok', 'x', 'linkedin']) {
@@ -388,10 +461,11 @@ export default async function handler(request, response) {
         message: platform === 'facebook' ? 'Posted to the Facebook Page.' : 'Posted to Instagram Reels.',
       });
     } catch (error) {
+      const detail = error instanceof Error ? error.message : 'The post failed.';
       results.push({
         platform,
         ok: false,
-        message: error instanceof Error ? error.message : 'The post failed.',
+        message: platform === 'facebook' ? facebookHint(detail, error?.code) : detail,
       });
     }
   }

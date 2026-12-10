@@ -64,6 +64,7 @@ import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
 import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { decide, readHistory, recordPost, type BrainDecision } from '@/lib/publish/brain';
 import { formatSlotTime } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
@@ -87,6 +88,8 @@ interface RenderState {
   queuedFor?: number;
   /** A plain note under the clip, such as why it was not sent. */
   note?: string;
+  /** The pre-post check for this clip, shown beside its Post check. */
+  plan?: BrainDecision;
 }
 
 const CLIPPABLE = new Set(['file', 'direct']);
@@ -199,6 +202,8 @@ export function AutoClipStudio({
   const [postingId, setPostingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [results, setResults] = useState<Record<string, PublishResult[]>>({});
+  // Posts already sent: the check uses them to spot a clip posted twice.
+  const recentPosts = useMemo(() => readHistory(), [results]);
 
   useEffect(() => {
     // Another tab (or this app's own preview frame) writing to the same
@@ -422,14 +427,46 @@ export function AutoClipStudio({
     }
   }
 
+  /** The pre-post check for one rendered clip: length, shape, words and repeats. */
+  function planJob(job: AutoClipJob, clip: Blob): BrainDecision {
+    return decide(
+      {
+        seconds: (job.endMs - job.startMs) / 1000,
+        width: frame.width,
+        height: frame.height,
+        bytes: clip.size,
+        metadata: {
+          ...buildMetadata(job, { sourceTitle: source?.title ?? 'this recording' }),
+          privacy: targets.privacy,
+        },
+      },
+      { platforms: targets.platforms, recent: recentPosts },
+    );
+  }
+
   /** Auto-send one clip in its own time slot, spaced by the card's settings. */
   async function queueAutoSend(job: AutoClipJob, clip: Blob) {
+    const plan = planJob(job, clip);
+    setRenders((previous) => {
+      const state = previous[job.id];
+      return state ? { ...previous, [job.id]: { ...state, plan } } : previous;
+    });
+    // A clip that no destination can take must not spend one of the day's posts.
+    if (plan.verdict === 'hold') {
+      const message = `${plan.headline} ${plan.reasons.join(' ')}`.trim();
+      toast.error(message);
+      setRenders((previous) => {
+        const state = previous[job.id];
+        return state ? { ...previous, [job.id]: { ...state, note: message } } : previous;
+      });
+      return;
+    }
     const outcome = await pacedSend(targets, () => {
       setRenders((previous) => {
         const state = previous[job.id];
         return state ? { ...previous, [job.id]: { ...state, queuedFor: undefined } } : previous;
       });
-      return publishClip(job, clip);
+      return publishClip(job, clip, plan);
     });
     if (outcome.kind === 'blocked') {
       toast.error(outcome.message);
@@ -445,26 +482,46 @@ export function AutoClipStudio({
         const state = previous[job.id];
         return state ? { ...previous, [job.id]: { ...state, queuedFor: outcome.at } } : previous;
       });
+      return;
+    }
+    if (outcome.kind === 'sent') {
+      const failed = outcome.results.filter((result) => !result.ok);
+      const note =
+        failed.length > 0
+          ? failed.map((result) => `${platformLabel(result.platform)}: ${result.message}`).join(' ')
+          : `Auto-send posted this clip at ${formatSlotTime(Date.now())}.`;
+      setRenders((previous) => {
+        const state = previous[job.id];
+        return state ? { ...previous, [job.id]: { ...state, note } } : previous;
+      });
     }
   }
 
-  /** Upload one rendered clip to every destination the connection card saved. */
-  async function publishClip(job: AutoClipJob, clip: Blob): Promise<PublishResult[]> {
+  /**
+   * Upload one rendered clip to every destination that can take it. The plan
+   * decides the words and the destinations; a refusal is reported, never sent.
+   */
+  async function publishClip(
+    job: AutoClipJob,
+    clip: Blob,
+    plan: BrainDecision,
+  ): Promise<PublishResult[]> {
     const destinations = targets.platforms;
     if (destinations.length === 0) {
       toast.error('Pick at least one destination in “Where clips go”.');
       return [];
     }
 
-    const metadata = {
-      ...buildMetadata(job, { sourceTitle: source?.title ?? 'this recording' }),
-      privacy: targets.privacy,
-    };
-    const output: PublishResult[] = [];
+    const metadata = plan.metadata;
+    const output: PublishResult[] = plan.refused.map((row) => ({
+      platform: row.platform,
+      ok: false,
+      message: row.message,
+    }));
     setPostingId(job.id);
 
     try {
-      if (destinations.includes('youtube')) {
+      if (plan.destinations.includes('youtube')) {
         if (!youtubeTokenReady(youtubeCredentials) || !youtubeCredentials?.accessToken) {
           output.push({
             platform: 'youtube',
@@ -492,7 +549,7 @@ export function AutoClipStudio({
         }
       }
 
-      const relayed = destinations.filter((platform) => platform !== 'youtube');
+      const relayed = plan.destinations.filter((platform) => platform !== 'youtube');
       if (relayed.length > 0) {
         if (!targets.relayEndpoint.trim()) {
           output.push(
@@ -524,6 +581,9 @@ export function AutoClipStudio({
     } finally {
       setPostingId(null);
       setUploadProgress(0);
+      if (output.some((row) => row.ok)) {
+        recordPost({ title: metadata.title, bytes: clip.size, at: Date.now() });
+      }
       setResults((previous) => ({ ...previous, [job.id]: output }));
     }
     return output;
@@ -532,7 +592,12 @@ export function AutoClipStudio({
   async function publish(job: AutoClipJob) {
     const clip = rendered[job.id];
     if (!clip) return;
-    await publishClip(job, clip);
+    const plan = planJob(job, clip);
+    setRenders((previous) => {
+      const state = previous[job.id];
+      return state ? { ...previous, [job.id]: { ...state, plan } } : previous;
+    });
+    await publishClip(job, clip, plan);
   }
 
   return (
@@ -1134,6 +1199,19 @@ export function AutoClipStudio({
                     privacy: targets.privacy,
                   });
                   const issues = postIssues(postText);
+                  // The same check that runs before a post, here from what the
+                  // list already knows: length, export shape and the words.
+                  const plan =
+                    state?.plan ??
+                    decide(
+                      {
+                        seconds: (job.endMs - job.startMs) / 1000,
+                        width: frame.width,
+                        height: frame.height,
+                        metadata: postText,
+                      },
+                      { platforms: targets.platforms, recent: recentPosts },
+                    );
                   return (
                     <li key={job.id} className="rounded-lg border p-3">
                       <div className="flex items-start gap-2">
@@ -1232,8 +1310,40 @@ export function AutoClipStudio({
                                 ))}
                               </ul>
                             )}
+                            {targets.platforms.length > 0 ? (
+                              <p
+                                className={`mt-1 ${
+                                  plan.verdict === 'hold' ? 'text-amber-700' : 'text-muted-foreground'
+                                }`}
+                              >
+                                Check score {plan.score} of 100 · {plan.destinations.length} of{' '}
+                                {targets.platforms.length} destinations can take this clip.
+                              </p>
+                            ) : null}
+                            {plan.refused.length > 0 ? (
+                              <ul className="mt-1 space-y-1 text-amber-700">
+                                {plan.refused.map((row) => (
+                                  <li key={row.platform}>
+                                    Not to {platformLabel(row.platform)}: {row.message}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                            {plan.reasons.find(
+                              (line) => line.includes('same file') || line.includes('You posted a clip'),
+                            ) ? (
+                              <p className="mt-1 text-amber-700">
+                                {
+                                  plan.reasons.find(
+                                    (line) =>
+                                      line.includes('same file') || line.includes('You posted a clip'),
+                                  )
+                                }
+                              </p>
+                            ) : null}
                             <p className="mt-1 text-muted-foreground">
-                              This reads the words only, not the music or the video.
+                              This checks the words, the length, the shape and the size. It cannot
+                              hear the music or know who recorded the stream.
                             </p>
                           </div>
 
