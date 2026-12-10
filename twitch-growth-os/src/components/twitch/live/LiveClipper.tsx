@@ -1359,7 +1359,7 @@ export function LiveClipper({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-muted-foreground">Clip length</span>
-                {[15, 30, 45, 60].map((seconds) => (
+                {[6, 15, 30, 45, 60].map((seconds) => (
                   <Button
                     key={seconds}
                     size="sm"
