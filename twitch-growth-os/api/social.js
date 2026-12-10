@@ -13,14 +13,18 @@
  *   POST { platforms, metadata, fileName, fileUrl }
  *     → { results: [{ platform, ok, id?, url?, message }] }
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
- *   GET ?check=facebook → { ok, tokenIsPage, pageName, message }
+ *   GET ?check=facebook → { ok, tokenIsPage, pageName, permissions, message }
  *        Reads /me with the Page token, so a user token is caught before a post.
+ *        With FACEBOOK_APP_ID and FACEBOOK_APP_SECRET set, it also reads
+ *        /debug_token and names every Page permission the token does not hold.
  * Auth: `Authorization: Bearer <SOCIAL_RELAY_TOKEN>` or `X-Relay-Token`.
  *
  * Environment
  *   SOCIAL_RELAY_TOKEN     required — the same value typed in the site's relay field
  *   FACEBOOK_PAGE_ID       the Page that receives the video
  *   FACEBOOK_PAGE_TOKEN    long-lived Page access token
+ *   FACEBOOK_APP_ID        optional — with the secret, the check reads the token's scopes
+ *   FACEBOOK_APP_SECRET    optional — see above; never sent to the browser
  *   INSTAGRAM_BUSINESS_ID  the Instagram professional account linked to that Page
  *   BLOB_READ_WRITE_TOKEN  added by Vercel when a Blob store is connected
  *
@@ -76,6 +80,8 @@ export function relayConfig() {
     token: env('SOCIAL_RELAY_TOKEN'),
     pageId: env('FACEBOOK_PAGE_ID'),
     pageToken: env('FACEBOOK_PAGE_TOKEN'),
+    appId: env('FACEBOOK_APP_ID'),
+    appSecret: env('FACEBOOK_APP_SECRET'),
     instagramId: env('INSTAGRAM_BUSINESS_ID'),
     blobReady: Boolean(env('BLOB_READ_WRITE_TOKEN')),
   };
@@ -169,7 +175,7 @@ export function facebookHint(message, code) {
     return `${text} Facebook could not download the clip from the temporary link. Send it again.`;
   }
   if (code === 100) {
-    return `${text} Facebook rejected one value in the request. Check that FACEBOOK_PAGE_ID is the numeric Page id, and that the clip link opens in a browser without a sign-in.`;
+    return `${text} Facebook rejected one value in the request. Check that FACEBOOK_PAGE_ID is the numeric Page id, and that the clip link opens in a browser without a sign-in. If the Page is right, check the app mode: in Live mode a permission without Advanced access is dropped, for every account.`;
   }
   return text;
 }
@@ -216,6 +222,67 @@ async function graph(path, { method = 'GET', form, query } = {}) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Turns `/debug_token` into the plain answer a Page video post needs: which
+ * permissions the token holds, which it lacks, and when it stops working.
+ * `expiresAt: 0` means the token has no date of its own.
+ */
+export function scopeReport(debug) {
+  const info = debug && typeof debug === 'object' ? (debug.data || debug) : {};
+  const scopes = Array.isArray(info.scopes) ? info.scopes.map(String) : [];
+  const needed = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
+  const missing = needed.filter((scope) => !scopes.includes(scope));
+  let message;
+  if (scopes.length === 0) {
+    message =
+      'Facebook listed no permissions for this token. Make a new Page token in the Graph API Explorer and try again.';
+  } else if (missing.length > 0) {
+    message = `The token is missing ${missing.join(', ')}. Tick those permissions in the Graph API Explorer, make the token again, and put it in FACEBOOK_PAGE_TOKEN. If the app is in Live mode, each one also needs Advanced access; Standard access works only in Development mode.`;
+  } else {
+    message =
+      'The token holds every permission a Page video post needs. If the post still fails with code 100, the person who made the token cannot create content on this Page, or the app is in Live mode with Standard access only.';
+  }
+  return {
+    checked: true,
+    appId: String(info.app_id || ''),
+    type: String(info.type || ''),
+    scopes,
+    missing,
+    expiresAt: Number(info.expires_at || 0),
+    dataAccessExpiresAt: Number(info.data_access_expires_at || 0),
+    message,
+  };
+}
+
+/** The permission answer, or the two env names that switch it on. */
+async function readPermissions(config) {
+  if (!config.appId || !config.appSecret) {
+    return {
+      checked: false,
+      scopes: [],
+      missing: [],
+      message:
+        'Add FACEBOOK_APP_ID and FACEBOOK_APP_SECRET in Vercel, then open this link again to see which permissions this token holds.',
+    };
+  }
+  try {
+    const debug = await graph('/debug_token', {
+      query: { input_token: config.pageToken, access_token: `${config.appId}|${config.appSecret}` },
+    });
+    return scopeReport(debug);
+  } catch (error) {
+    return {
+      checked: false,
+      scopes: [],
+      missing: [],
+      message: facebookHint(
+        error instanceof Error ? error.message : 'The permissions could not be read.',
+        error?.code,
+      ),
+    };
+  }
 }
 
 /** Caps a caption at Instagram's limit without cutting a word in half. */
@@ -357,10 +424,12 @@ export default async function handler(request, response) {
       } catch {
         // The name is only a convenience; the token type is the answer.
       }
+      const permissions = await readPermissions(config);
       sendJson(response, 200, {
         ok: tokenIsPage,
         tokenIsPage,
         pageName,
+        permissions,
         message: tokenIsPage
           ? `The token belongs to the Page “${pageName || config.pageId}”. If a post still fails with code 100, the person who made the token cannot create content on this Page, or publish_video is not granted.`
           : `The token answers as “${String(me.name || me.id || 'another account')}”, not as the Page in FACEBOOK_PAGE_ID. A user token cannot publish a Page video. Make a Page token and put it in FACEBOOK_PAGE_TOKEN.`,
@@ -369,6 +438,7 @@ export default async function handler(request, response) {
       sendJson(response, 200, {
         ok: false,
         tokenIsPage: false,
+        permissions: await readPermissions(config),
         message: facebookHint(error instanceof Error ? error.message : 'The token could not be read.', error?.code),
       });
     }

@@ -410,11 +410,14 @@ export function PublishTargets({
             {siteRelay ? (
               <p className="text-[11px] text-muted-foreground">
                 Facebook answers “(100) No permission to publish the video” when
-                FACEBOOK_PAGE_TOKEN is a user token, or when it lacks pages_manage_posts and
-                publish_video. Make a Page token in the Graph API Explorer, then put it in that
+                FACEBOOK_PAGE_TOKEN is a user token, when it lacks pages_manage_posts, or when the
+                app is in Live mode without Advanced access for that permission. Make a Page token
+                in the Graph API Explorer, then put it in that
                 name. <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
                   Check the token this site holds
-                </a>.
+                </a>
+                . With FACEBOOK_APP_ID and FACEBOOK_APP_SECRET in Vercel, the link also lists the
+                token&apos;s permissions.
               </p>
             ) : null}
             <p className="text-[11px] text-muted-foreground">

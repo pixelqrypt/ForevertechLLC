@@ -511,6 +511,8 @@ Set these in Vercel → Settings → Environment Variables, then redeploy:
 | `SOCIAL_RELAY_TOKEN` | every post | You make it: any long random text. Type the same value in **Relay token** |
 | `FACEBOOK_PAGE_ID` | Facebook, Instagram | Meta App dashboard → your Page → Page id |
 | `FACEBOOK_PAGE_TOKEN` | Facebook, Instagram | A long-lived Page access token with `pages_manage_posts` and `instagram_content_publish` |
+| `FACEBOOK_APP_ID` | the Facebook token check | App dashboard → Settings → Basic → App ID |
+| `FACEBOOK_APP_SECRET` | the Facebook token check | Same page → App secret. The check reads the token's permissions and still refuses to post |
 | `INSTAGRAM_BUSINESS_ID` | Instagram | Graph API: `GET /{page-id}?fields=instagram_business_account` |
 | `BLOB_READ_WRITE_TOKEN` | every post | Added by Vercel when a Blob store is connected to the project |
 

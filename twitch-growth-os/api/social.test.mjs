@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import handler, { captionOf, facebookHint, missingFor } from './social.js';
+import handler, { captionOf, facebookHint, missingFor, scopeReport } from './social.js';
 
 /** A small stand-in for the Vercel response object. */
 function fakeResponse() {
@@ -228,6 +228,80 @@ describe('facebook token check', () => {
     const payload = response.json();
     expect(payload.tokenIsPage).toBe(false);
     expect(payload.message).toContain('user token');
+  });
+});
+
+describe('facebook permissions', () => {
+  it('names the permission the token lacks', () => {
+    const report = scopeReport({
+      data: {
+        type: 'PAGE',
+        scopes: ['pages_show_list', 'pages_read_engagement'],
+        expires_at: 0,
+        data_access_expires_at: 1804711279,
+      },
+    });
+
+    expect(report.checked).toBe(true);
+    expect(report.missing).toEqual(['pages_manage_posts']);
+    expect(report.message).toContain('pages_manage_posts');
+    expect(report.message).toContain('Live mode');
+    expect(report.expiresAt).toBe(0);
+    expect(report.dataAccessExpiresAt).toBe(1804711279);
+  });
+
+  it('says the token is complete when every permission is there', () => {
+    const report = scopeReport({
+      data: {
+        scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'publish_video'],
+      },
+    });
+
+    expect(report.missing).toEqual([]);
+    expect(report.message).toMatch(/every permission/);
+  });
+
+  it('asks for the two names before it reads the scopes', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('FACEBOOK_APP_ID', '');
+    vi.stubEnv('FACEBOOK_APP_SECRET', '');
+    vi.stubGlobal('fetch', async () =>
+      new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 }),
+    );
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.tokenIsPage).toBe(true);
+    expect(payload.permissions.checked).toBe(false);
+    expect(payload.permissions.message).toContain('FACEBOOK_APP_ID');
+  });
+
+  it('reads the scopes and keeps the secret out of the answer', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('FACEBOOK_APP_ID', '111');
+    vi.stubEnv('FACEBOOK_APP_SECRET', 'app-secret-value');
+    vi.stubGlobal('fetch', async (url) => {
+      if (String(url).includes('/debug_token')) {
+        return new Response(
+          JSON.stringify({ data: { type: 'PAGE', app_id: '111', scopes: ['pages_show_list'], expires_at: 0 } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.permissions.scopes).toEqual(['pages_show_list']);
+    expect(payload.permissions.missing).toContain('pages_manage_posts');
+    expect(response.body).not.toContain('app-secret-value');
+    expect(response.body).not.toContain('page-token');
   });
 });
 
