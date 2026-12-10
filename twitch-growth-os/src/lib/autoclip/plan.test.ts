@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildJobs, buildMetadata, clipFileName, timestampLabel, titleFromCaption } from './plan';
+import {
+  buildJobs,
+  buildMetadata,
+  clipFileName,
+  sceneTitleFromCaption,
+  tagsFromCaption,
+  timestampLabel,
+  titleFromCaption,
+} from './plan';
 import type { AutoClipCandidate, Cue } from './types';
 
 const candidate: AutoClipCandidate = {
@@ -28,7 +36,30 @@ describe('buildJobs', () => {
     const [job] = buildJobs([candidate], cues);
     expect(job.caption).toContain('we are so back');
     expect(job.caption).toContain('chat this is insane');
-    expect(job.title).toBe('we are so back chat this is insane');
+    // The title is that scene in normal case, ready to post.
+    expect(job.title).toBe('We are so back chat this is insane');
+  });
+
+  it('names the scene from the richest subtitle clause, not the first one', () => {
+    const caption = 'So we are back. Chat this is the craziest clutch of the night, no way';
+    expect(sceneTitleFromCaption(caption, 0)).toBe(
+      'Chat this is the craziest clutch of the night',
+    );
+  });
+
+  it('cuts a title on a word boundary', () => {
+    const caption = 'The whole team rushed the point and nobody could stop them at all';
+    const title = sceneTitleFromCaption(caption, 0, 30);
+    expect(title.length).toBeLessThanOrEqual(31);
+    expect(title.endsWith('…')).toBe(true);
+  });
+
+  it('takes a few meaningful words from the subtitles as tags', () => {
+    expect(tagsFromCaption('chat this is the craziest clutch of the night')).toEqual([
+      'craziest',
+      'clutch',
+      'night',
+    ]);
   });
 
   it('never invents a caption when there is no transcript', () => {

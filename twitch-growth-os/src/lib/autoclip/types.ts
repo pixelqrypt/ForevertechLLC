@@ -38,6 +38,21 @@ export interface AutoClipJob extends AutoClipCandidate {
   title: string;
 }
 
+/**
+ * The one clip length every destination takes.
+ *
+ * A clip longer than this is refused for Instagram before it posts: Meta
+ * processes the upload first, and the relay can only wait about a minute.
+ * Keeping every clip at or under this number means one cut works everywhere.
+ */
+export const ALL_PLATFORM_MAX_SECONDS = 60;
+
+/** Settings the fields and presets may use: 5 seconds up to the shared cap. */
+export function clampMaxSeconds(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_AUTOCLIP_SETTINGS.maxSeconds;
+  return Math.max(5, Math.min(ALL_PLATFORM_MAX_SECONDS, Math.round(value)));
+}
+
 export interface AutoClipSettings {
   count: number;
   minSeconds: number;
@@ -72,12 +87,13 @@ export interface ExportPreset {
 
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
-    id: 'shorts',
-    label: 'Shorts',
-    note: '9:16 · 15–60 s — YouTube Shorts',
+    // One 9:16 preset for every destination, so a single cut is never remade.
+    id: 'everywhere',
+    label: 'Everywhere',
+    note: '9:16 · 15–60 s — YouTube Shorts, Instagram Reels, Facebook, TikTok and X',
     aspect: 'vertical',
     minSeconds: 15,
-    maxSeconds: 60,
+    maxSeconds: ALL_PLATFORM_MAX_SECONDS,
   },
   {
     id: 'tiktok',
@@ -85,23 +101,15 @@ export const EXPORT_PRESETS: ExportPreset[] = [
     note: '9:16 · 13–60 s — TikTok',
     aspect: 'vertical',
     minSeconds: 13,
-    maxSeconds: 60,
-  },
-  {
-    id: 'reels',
-    label: 'Reels',
-    note: '9:16 · 15–90 s — Instagram Reels',
-    aspect: 'vertical',
-    minSeconds: 15,
-    maxSeconds: 90,
+    maxSeconds: ALL_PLATFORM_MAX_SECONDS,
   },
   {
     id: 'youtube',
     label: 'YouTube',
-    note: '16:9 · 30–120 s — a full-width YouTube clip',
+    note: '16:9 · 30–60 s — a full-width YouTube clip',
     aspect: 'landscape',
     minSeconds: 30,
-    maxSeconds: 120,
+    maxSeconds: ALL_PLATFORM_MAX_SECONDS,
   },
   {
     id: 'square',
@@ -109,7 +117,7 @@ export const EXPORT_PRESETS: ExportPreset[] = [
     note: '1:1 · 15–60 s — feed posts',
     aspect: 'square',
     minSeconds: 15,
-    maxSeconds: 60,
+    maxSeconds: ALL_PLATFORM_MAX_SECONDS,
   },
 ];
 
@@ -121,8 +129,8 @@ export function applyExportPreset(
   return {
     ...settings,
     aspect: preset.aspect,
-    minSeconds: preset.minSeconds,
-    maxSeconds: preset.maxSeconds,
+    minSeconds: Math.min(preset.minSeconds, ALL_PLATFORM_MAX_SECONDS - 5),
+    maxSeconds: clampMaxSeconds(preset.maxSeconds),
   };
 }
 

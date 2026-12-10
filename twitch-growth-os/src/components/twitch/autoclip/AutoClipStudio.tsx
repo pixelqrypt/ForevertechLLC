@@ -48,8 +48,10 @@ import { MEME_PRESETS } from '@/lib/autoclip/meme-presets';
 import { SOUND_EFFECTS, soundEffect, type SoundEffectId } from '@/lib/autoclip/sound';
 import { buildJobs, buildMetadata, clipFileName, timestampLabel } from '@/lib/autoclip/plan';
 import {
+  ALL_PLATFORM_MAX_SECONDS,
   ASPECTS,
   applyExportPreset,
+  clampMaxSeconds,
   DEFAULT_AUTOCLIP_SETTINGS,
   EXPORT_PRESETS,
   matchExportPreset,
@@ -732,6 +734,11 @@ export function AutoClipStudio({
                     ? activePreset.note
                     : 'A preset sets the canvas and the clip length in one click; the fields below fine-tune it.'}
                 </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {ALL_PLATFORM_MAX_SECONDS} seconds is the longest clip every platform takes. A
+                  longer clip is refused before it posts, because Instagram is still processing it
+                  when the relay stops waiting.
+                </p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
@@ -777,20 +784,30 @@ export function AutoClipStudio({
                     <Input
                       type="number"
                       min={5}
-                      max={120}
+                      max={ALL_PLATFORM_MAX_SECONDS}
                       value={settings.minSeconds}
-                      onChange={(event) =>
-                        setSettings({ ...settings, minSeconds: Number(event.target.value) || 5 })
-                      }
+                      onChange={(event) => {
+                        const next = Math.max(5, Number(event.target.value) || 5);
+                        setSettings({
+                          ...settings,
+                          minSeconds: Math.min(next, settings.maxSeconds),
+                        });
+                      }}
                     />
                     <span className="text-xs text-muted-foreground">to</span>
                     <Input
                       type="number"
                       min={5}
-                      max={180}
+                      max={ALL_PLATFORM_MAX_SECONDS}
                       value={settings.maxSeconds}
                       onChange={(event) =>
-                        setSettings({ ...settings, maxSeconds: Number(event.target.value) || 45 })
+                        setSettings({
+                          ...settings,
+                          maxSeconds: Math.max(
+                            settings.minSeconds,
+                            clampMaxSeconds(Number(event.target.value)),
+                          ),
+                        })
                       }
                     />
                   </div>

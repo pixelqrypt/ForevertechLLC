@@ -10,8 +10,11 @@
  * every destination said yes.
  *
  * Contract (JSON, same origin; CORS is open so other relays can be compared)
- *   POST { platforms, metadata, fileName, fileUrl }
- *     → { results: [{ platform, ok, id?, url?, message }] }
+ *   POST { platforms, metadata, fileName, fileUrl, instagramContainer? }
+ *     → { results: [{ platform, ok, id?, url?, message, pending?, containerId? }] }
+ *        `pending` means Instagram is still processing the upload; the same
+ *        call again with that `containerId` keeps waiting instead of uploading.
+ *        Every destination here takes a clip of ALL_PLATFORM_MAX_SECONDS or less.
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
  *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
  *        Reads /me with the token, so a user token is named before a post.
@@ -45,6 +48,12 @@ const BLOB_HOST_SUFFIX = '.blob.vercel-storage.com';
 const IG_POLLS = 20;
 const IG_POLL_MS = 2500;
 const MAX_BYTES = 200 * 1024 * 1024;
+/**
+ * The one clip length every destination here takes, so a clip cut for one
+ * platform never has to be cut again for another. Instagram also processes a
+ * short clip quickly enough to finish inside this function's time limit.
+ */
+export const ALL_PLATFORM_MAX_SECONDS = 60;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -420,42 +429,53 @@ async function waitForInstagram(config, containerId, token) {
   return last;
 }
 
-export async function postInstagram(config, { fileUrl, metadata, token }) {
+/**
+ * Creates the Reels container, waits, then publishes it. A container id may be
+ * passed in: Instagram keeps it for 24 hours, so a second call can keep waiting
+ * on the same upload instead of making the browser send the clip again.
+ */
+export async function postInstagram(config, { fileUrl, metadata, token, containerId }) {
   const accessToken = token || config.pageToken;
-  const container = await graph(`/${config.instagramId}/media`, {
-    method: 'POST',
-    form: new URLSearchParams({
-      media_type: 'REELS',
-      video_url: fileUrl,
-      caption: captionOf(metadata),
-      access_token: accessToken,
-    }),
-  });
-  const containerId = String(container.id || '');
-  if (!containerId) throw new Error('Instagram accepted the video but returned no container id.');
+  let id = String(containerId || '');
+  if (!id) {
+    const container = await graph(`/${config.instagramId}/media`, {
+      method: 'POST',
+      form: new URLSearchParams({
+        media_type: 'REELS',
+        video_url: fileUrl,
+        caption: captionOf(metadata),
+        access_token: accessToken,
+      }),
+    });
+    id = String(container.id || '');
+    if (!id) throw new Error('Instagram accepted the video but returned no container id.');
+  }
 
-  const status = await waitForInstagram(config, containerId, accessToken);
+  const status = await waitForInstagram(config, id, accessToken);
   if (status !== 'FINISHED') {
-    throw new Error(
-      `Instagram was still processing after ${Math.round((IG_POLLS * IG_POLL_MS) / 1000)} seconds, so it was not published. Try again with a shorter clip.`,
+    const seconds = Math.round((IG_POLLS * IG_POLL_MS) / 1000);
+    const pending = new Error(
+      `Instagram is still processing this clip after ${seconds} seconds. The upload is kept, so the studio can check it again without sending the clip a second time. A clip of ${ALL_PLATFORM_MAX_SECONDS} seconds or less finishes sooner.`,
     );
+    pending.pendingContainerId = id;
+    throw pending;
   }
 
   const published = await graph(`/${config.instagramId}/media_publish`, {
     method: 'POST',
-    form: new URLSearchParams({ creation_id: containerId, access_token: accessToken }),
+    form: new URLSearchParams({ creation_id: id, access_token: accessToken }),
   });
-  const id = String(published.id || '');
-  if (!id) throw new Error('Instagram published the clip but returned no id.');
+  const mediaId = String(published.id || '');
+  if (!mediaId) throw new Error('Instagram published the clip but returned no id.');
 
   let url = '';
   try {
-    const info = await graph(`/${id}`, { query: { fields: 'permalink', access_token: accessToken } });
+    const info = await graph(`/${mediaId}`, { query: { fields: 'permalink', access_token: accessToken } });
     url = String(info.permalink || '');
   } catch {
     // The clip is live; the permalink is only a convenience.
   }
-  return { id, url: url || `https://www.instagram.com/${config.instagramId}/` };
+  return { id: mediaId, url: url || `https://www.instagram.com/${config.instagramId}/` };
 }
 
 /** Removes the temporary copy — only a blob this project owns. */
@@ -633,7 +653,14 @@ export default async function handler(request, response) {
       const posted =
         platform === 'facebook'
           ? await postFacebook(config, { fileUrl, metadata, token: resolved.token })
-          : await postInstagram(config, { fileUrl, metadata, token: resolved.token });
+          : await postInstagram(config, {
+              fileUrl,
+              metadata,
+              token: resolved.token,
+              // Only Instagram uses this: it resumes a container the relay
+              // already made, so a slow upload is not sent twice.
+              containerId: platform === 'instagram' ? body.instagramContainer : '',
+            });
       results.push({
         platform,
         ok: true,
@@ -643,9 +670,11 @@ export default async function handler(request, response) {
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'The post failed.';
+      const pending = String(error?.pendingContainerId || '');
       results.push({
         platform,
         ok: false,
+        ...(pending ? { pending: true, containerId: pending } : {}),
         message: platform === 'facebook' ? facebookHint(detail, error?.code) : detail,
       });
     }

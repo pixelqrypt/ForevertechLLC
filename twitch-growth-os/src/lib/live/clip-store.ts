@@ -13,6 +13,8 @@ export const STORED_CLIP_LIMIT = 12;
 export interface StoredLiveClip {
   id: string;
   title: string;
+  /** The words heard inside the clip; used for the post's text. */
+  caption?: string;
   createdAt: number;
   seconds: number;
   ext: string;

@@ -6,6 +6,16 @@ interface RelayRow {
   id?: unknown;
   url?: unknown;
   message?: unknown;
+  pending?: unknown;
+  containerId?: unknown;
+}
+
+/** How often a clip whose Instagram upload is still processing is checked again. */
+const RESUME_ROUNDS = 3;
+const RESUME_WAIT_MS = 15_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function asString(value: unknown): string | undefined {
@@ -87,6 +97,8 @@ export function toResults(list: RelayRow[], platforms: PublishPlatform[]): Publi
       id: asString(row.id),
       url: asString(row.url),
       message: asString(row.message) ?? (ok ? 'Posted.' : 'Failed.'),
+      ...(row.pending === true ? { pending: true } : {}),
+      ...(asString(row.containerId) ? { containerId: asString(row.containerId) } : {}),
     };
   });
 }
@@ -137,32 +149,84 @@ export async function postToSiteRelay(
   };
   if (config.token?.trim()) headers.Authorization = `Bearer ${config.token.trim()}`;
 
-  const response = await fetch(target, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
+  const post = async (body: Record<string, unknown>, platforms: PublishPlatform[]) => {
+    const response = await fetch(target, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    const text = await response.text().catch(() => '');
+    if (!response.ok) {
+      throw new Error(
+        `The relay rejected the post (${response.status}). ${text.slice(0, 300) || response.statusText}`,
+      );
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error('The relay did not return JSON. Expected {"results": [...]}.');
+    }
+    const rows = (payload as { results?: unknown })?.results;
+    return toResults(Array.isArray(rows) ? (rows as RelayRow[]) : [], platforms);
+  };
+
+  let results = await post(
+    {
       platforms: request.platforms,
       metadata: request.metadata,
       fileName: request.fileName,
       fileUrl,
-    }),
-  });
+    },
+    request.platforms,
+  );
 
-  const text = await response.text().catch(() => '');
-  if (!response.ok) {
-    throw new Error(
-      `The relay rejected the post (${response.status}). ${text.slice(0, 300) || response.statusText}`,
+  // Instagram reads the upload in its own time. A short check returns while it
+  // is still working, and the same container is checked again here: the clip
+  // is not sent a second time and the temporary copy stays in Blob until it is.
+  for (let round = 0; round < RESUME_ROUNDS; round += 1) {
+    const waiting = results.find(
+      (row) => row.platform === 'instagram' && row.pending && row.containerId,
+    );
+    if (!waiting) break;
+    await sleep(RESUME_WAIT_MS);
+    try {
+      const [retried] = await post(
+        {
+          platforms: ['instagram'],
+          metadata: request.metadata,
+          fileName: request.fileName,
+          fileUrl,
+          instagramContainer: waiting.containerId,
+        },
+        ['instagram'],
+      );
+      if (retried) {
+        results = results.map((row) => (row.platform === 'instagram' ? retried : row));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The relay could not be reached.';
+      results = results.map((row) =>
+        row.platform === 'instagram' ? { ...row, message: `${row.message} ${message}` } : row,
+      );
+      break;
+    }
+  }
+
+  const stillWaiting = results.find((row) => row.platform === 'instagram' && row.pending);
+  if (stillWaiting) {
+    results = results.map((row) =>
+      row.platform === 'instagram'
+        ? {
+            ...row,
+            message: `${row.message} It is still not published. It will appear on Instagram only if the upload finishes, so send it again later if it does not.`,
+          }
+        : row,
     );
   }
-
-  let payload: unknown;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error('The relay did not return JSON. Expected {"results": [...]}.');
-  }
-  const rows = (payload as { results?: unknown })?.results;
-  return toResults(Array.isArray(rows) ? (rows as RelayRow[]) : [], request.platforms);
+  return results;
 }
 
 /**

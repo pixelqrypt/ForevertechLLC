@@ -76,13 +76,26 @@ describe('decide', () => {
     expect(decision.score).toBe(100);
   });
 
-  it('drops only the destination that cannot take a long clip', () => {
+  it('drops the destinations that cannot take a long clip', () => {
     const decision = decide(facts({ seconds: 240 }), {
       platforms: ['youtube', 'instagram', 'facebook'],
     });
     expect(decision.verdict).toBe('send');
-    expect(decision.destinations).toEqual(['instagram', 'facebook']);
-    expect(decision.refused.map((row) => row.platform)).toEqual(['youtube']);
+    expect(decision.destinations).toEqual(['facebook']);
+    expect(decision.refused.map((row) => row.platform)).toEqual(['youtube', 'instagram']);
+  });
+
+  it('keeps a 60 second clip inside every limit', () => {
+    const decision = decide(facts({ seconds: 60 }), {
+      platforms: ['youtube', 'instagram', 'facebook'],
+    });
+    expect(decision.destinations).toEqual(['youtube', 'instagram', 'facebook']);
+  });
+
+  it('refuses a clip longer than a minute for Instagram, with its number', () => {
+    const message = refusalFor(limitFor('instagram')!, facts({ seconds: 90 })) ?? '';
+    expect(message).toContain('1 minute');
+    expect(message).toContain('at most');
   });
 
   it('drops a wide clip from Shorts and Reels but keeps Facebook', () => {

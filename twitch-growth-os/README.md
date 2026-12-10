@@ -209,8 +209,10 @@ app says so instead of posting a burst the platform would refuse.
 
 Before each send, a check reads the clip's real length, frame size, file size and words, and
 compares them with what each destination documents: YouTube Shorts takes up to 3 minutes and must
-be square or vertical, Instagram Reels takes 3 seconds to 15 minutes at 9:16, Facebook takes any
-length. A destination that cannot take the file is skipped with the number that refuses it, and a
+be square or vertical, Instagram Reels takes 3 to 60 seconds at 9:16, Facebook takes any length. The
+clipper cuts every clip to 60 seconds or less, so one file works on every destination: Meta must
+process an Instagram upload before it publishes, and the relay can only wait about a minute for
+that. A destination that cannot take the file is skipped with the number that refuses it, and a
 clip no destination can take is held, so it does not spend one of the day's posts. The same check
 spots a clip whose title or file matches a recent post, because a repeat looks like reused content.
 It cannot hear the music or know who recorded the stream; it says so, and it does not guess.
@@ -502,7 +504,9 @@ clip goes through a server that holds the app credentials. This project ships on
 `/api/social`, and it posts to **Facebook Pages and Instagram Reels**. The browser puts the clip
 in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a public URL,
 because a Vercel function refuses a body over 4.5 MB and both networks fetch the video
-themselves. The temporary copy is deleted when every destination said yes.
+themselves. The temporary copy is deleted when every destination said yes. When Instagram is still
+processing at the end of the wait, the result says so and keeps the upload's container; the studio
+checks that same container again, up to three times, so a slow upload is never sent twice.
 
 Set these in Vercel → Settings → Environment Variables, then redeploy:
 

@@ -38,6 +38,10 @@ export interface PublishResult {
   id?: string;
   url?: string;
   message: string;
+  /** Instagram is still processing; the relay can check the same upload again. */
+  pending?: boolean;
+  /** The upload the relay keeps while Instagram processes it. */
+  containerId?: string;
 }
 
 export interface RelayConfig {

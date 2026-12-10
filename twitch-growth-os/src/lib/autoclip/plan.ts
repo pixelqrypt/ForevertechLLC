@@ -23,6 +23,106 @@ export function titleFromCaption(caption: string, startMs: number, maxChars = 70
   return `${(atWord > 24 ? cut.slice(0, atWord) : cut).trim()}…`;
 }
 
+/** Words that start a sentence but say nothing about the scene. */
+const OPENING_FILLERS = new Set([
+  'so',
+  'and',
+  'but',
+  'like',
+  'yeah',
+  'yep',
+  'okay',
+  'ok',
+  'well',
+  'um',
+  'uh',
+  'oh',
+  'hmm',
+  'look',
+  'listen',
+  'dude',
+  'bro',
+]);
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'that', 'this', 'with', 'have', 'just', 'what', 'when', 'where', 'there',
+  'from', 'they', 'them', 'then', 'your', 'you', 'for', 'are', 'was', 'were', 'not', 'but',
+  'his', 'her', 'its', 'our', 'out', 'into', 'about', 'like', 'really', 'very', 'here', 'now',
+  'going', 'gonna', 'know', 'think', 'want', 'some', 'will', 'can', 'could', 'would', 'should',
+]);
+
+function wordsOf(text: string): string[] {
+  return text.split(/\s+/).filter(Boolean);
+}
+
+/** A line with no opening filler, a capital letter and one ending mark. */
+function tidyTitle(text: string): string {
+  const words = wordsOf(text.replace(/^[^\p{L}\p{N}]+/u, ''));
+  while (words.length > 2 && OPENING_FILLERS.has(words[0].toLocaleLowerCase().replace(/[^\p{L}]/gu, ''))) {
+    words.shift();
+  }
+  const line = words.join(' ').replace(/[\s,;:–—-]+$/u, '').trim();
+  if (!line) return '';
+  return line.charAt(0).toLocaleUpperCase() + line.slice(1);
+}
+
+/**
+ * The sentence in the subtitle window that describes the scene best.
+ *
+ * It reads the transcript lines that fall inside the clip and keeps the richest
+ * clause: long enough to say what happened, short enough to be a title. It does
+ * not watch the video, so it only ever uses the words that were said. With no
+ * transcript it keeps the timestamp, because an invented title looks like spam.
+ */
+export function sceneTitleFromCaption(caption: string, startMs: number, maxChars = 70): string {
+  if (!caption.trim()) return titleFromCaption('', startMs, maxChars);
+
+  const sentences = caption
+    .split(/(?<=[.!?])\s+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  let best = '';
+  let bestScore = -1;
+
+  for (const sentence of sentences) {
+    const clauses = sentence.split(/[,;:—–]|\s-\s/).map((line) => line.trim()).filter(Boolean);
+    for (const clause of clauses.length > 0 ? clauses : [sentence]) {
+      const count = wordsOf(clause).length;
+      // Two words are too thin to name a scene; 14 are already a paragraph.
+      if (count < 3) continue;
+      const score = Math.min(count, 12) - (count > 18 ? 4 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = clause;
+      }
+    }
+  }
+
+  const title = tidyTitle(best) || tidyTitle(caption);
+  if (!title) return titleFromCaption('', startMs, maxChars);
+  if (title.length <= maxChars) return title;
+  const cut = title.slice(0, maxChars);
+  const atWord = cut.lastIndexOf(' ');
+  return `${(atWord > 24 ? cut.slice(0, atWord) : cut).trim()}…`;
+}
+
+/** Up to three long, meaningful words from the subtitles, for the tag list. */
+export function tagsFromCaption(caption: string, limit = 3): string[] {
+  const seen = new Set<string>();
+  const words = wordsOf(caption.toLocaleLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, ' '))
+    .map((word) => word.replace(/^'+|'+$/g, ''))
+    .filter((word) => word.length >= 4 && !STOP_WORDS.has(word) && !/^\d+$/.test(word));
+  const ranked = [...new Set(words)].sort((left, right) => right.length - left.length);
+  const out: string[] = [];
+  for (const word of ranked) {
+    if (seen.has(word)) continue;
+    seen.add(word);
+    out.push(word);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /**
  * Turn detected candidates into render jobs. Caption and title come from the
  * transcript when one is loaded; with no transcript the caption stays empty and
@@ -40,7 +140,7 @@ export function buildJobs(
     return {
       ...candidate,
       caption,
-      title: titleFromCaption(caption, candidate.startMs, options.maxTitleChars),
+      title: sceneTitleFromCaption(caption, candidate.startMs, options.maxTitleChars),
     };
   });
 }
@@ -57,6 +157,8 @@ export function buildMetadata(
   );
 
   const tags = new Set<string>(options.tags ?? []);
+  // Tags taken from what was said, so a viewer can find the clip by its scene.
+  for (const word of tagsFromCaption(job.caption)) tags.add(word);
   tags.add('shorts');
   tags.add('clips');
   if (options.channel) tags.add(options.channel.replace(/^#/, ''));

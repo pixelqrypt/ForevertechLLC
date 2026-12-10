@@ -12,7 +12,8 @@
  *
  * Limits used here:
  *   YouTube Shorts   up to 3 min, square or vertical (support.google.com/youtube/answer/15424877)
- *   Instagram Reels  3 s to 15 min through the API, 9:16, 720 px wide at least, 300 MB
+ *   Instagram Reels  3 to 60 s here (the API takes longer, but the relay can wait
+ *                    only about a minute for Meta to process it), 9:16, 720 px, 300 MB
  *   Facebook Page    3 s at least; 9:16 fills the phone; 4 GB at most
  *   TikTok           3 s to 10 min, but this relay does not post there yet
  *   X                140 s without Premium
@@ -61,11 +62,14 @@ export const PLATFORM_LIMITS: PlatformLimit[] = [
     id: 'instagram',
     label: 'Instagram Reels',
     minSeconds: 3,
-    maxSeconds: 900,
+    // The API takes 15 minutes, but Meta must process the upload before it
+    // publishes, and the relay can wait only about a minute for that. A clip of
+    // 60 seconds or less finishes in time, so 60 is the cap that works here.
+    maxSeconds: 60,
     vertical: true,
     minWidth: 720,
     maxBytes: 300 * MB,
-    note: '3 seconds to 15 minutes through the API, 9:16. Over 3 minutes reaches fewer new viewers.',
+    note: '3 to 60 seconds, 9:16. A longer clip is still processing when the relay stops waiting.',
   },
   {
     id: 'facebook',
@@ -294,15 +298,15 @@ export function decide(facts: ClipFacts, options: DecideOptions): BrainDecision 
   }
 
   const seconds = Math.round(facts.seconds);
-  if (seconds < 8 || seconds > 90) {
+  if (seconds < 8 || seconds > 60) {
     reasons.push(
-      `This clip is ${secondsLabel(seconds)}. A clip between 8 and 90 seconds holds attention best on every platform.`,
+      `This clip is ${secondsLabel(seconds)}. A clip between 8 and 60 seconds holds attention best on every platform.`,
     );
   }
 
   let score = 100 - issues.length * 8 - refused.length * 10;
   if (repeat) score -= 20;
-  if (seconds < 8 || seconds > 90) score -= 5;
+  if (seconds < 8 || seconds > 60) score -= 5;
   score = Math.max(0, Math.min(100, score));
 
   // The raw title, before the tidy step fills in “Untitled clip”: only a

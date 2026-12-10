@@ -163,7 +163,10 @@ export function liveClipMetadata(
 ): ClipMetadata {
   const when = new Date(clip.createdAt).toLocaleString();
   const handle = channel.trim();
+  const said = String(clip.caption || '').trim();
   const description = [
+    // What was said in the clip: the scene in the speaker's own words.
+    said ? `In this clip: ${said}` : '',
     handle ? `Live clip from ${handle}'s stream.` : 'Live clip cut in PixelClip.',
     `Cut at ${when} · ${clip.seconds}s.`,
     clip.note,

@@ -164,6 +164,56 @@ describe('relay posting', () => {
   });
 });
 
+describe('instagram resume', () => {
+  it('publishes an upload the relay already made, without posting it twice', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    const calls = [];
+    vi.stubGlobal('fetch', async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: String(init?.body || '') });
+      if (href.includes('/media_publish')) {
+        return new Response(JSON.stringify({ id: 'ig-1' }), { status: 200 });
+      }
+      if (href.includes('fields=permalink')) {
+        return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/abc/' }), {
+          status: 200,
+        });
+      }
+      if (href.includes('/igbiz/media')) {
+        return new Response(JSON.stringify({ id: 'made-twice' }), { status: 200 });
+      }
+      if (href.includes('/c-1')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const response = await call(
+      request({
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: {
+          platforms: ['instagram'],
+          fileUrl: 'https://example.com/clip.mp4',
+          instagramContainer: 'c-1',
+          metadata: { title: 'Clip', description: 'A cut', tags: ['live clip'] },
+        },
+      }),
+    );
+
+    const row = response.json().results[0];
+    expect(row).toMatchObject({ platform: 'instagram', ok: true, id: 'ig-1' });
+    expect(row.url).toContain('instagram.com/p/abc');
+    expect(calls.some((entry) => /\/igbiz\/media$/.test(entry.href))).toBe(false);
+    expect(calls.find((entry) => entry.href.includes('/media_publish')).body).toContain(
+      'creation_id=c-1',
+    );
+  }, 15_000);
+});
+
 describe('facebook refusal', () => {
   it('turns the no-permission refusal into the exact token fix', async () => {
     vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');

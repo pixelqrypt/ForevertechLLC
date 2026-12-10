@@ -24,6 +24,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -37,7 +38,9 @@ import {
   type RenderStage,
 } from '@/lib/autoclip/ffmpeg';
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
-import { ASPECTS, type AspectChoice } from '@/lib/autoclip/types';
+import { sceneTitleFromCaption } from '@/lib/autoclip/plan';
+import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
+import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
 import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
@@ -174,6 +177,8 @@ const REASON_LABELS: Record<QueuedCut['reason'], string> = {
 interface LiveClip {
   id: string;
   title: string;
+  /** The words heard inside the clip, used for its title and description. */
+  caption?: string;
   /** Null for a clip restored from storage that has not been opened yet. */
   blob: Blob | null;
   /** Object URL for playback; null until a restored clip is opened. */
@@ -246,6 +251,10 @@ export function LiveClipper({
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [heard, setHeard] = useState('');
   const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
+  // Subtitles are burned from the words the microphone heard, not from a guess.
+  const [captionsOn, setCaptionsOn] = useLocalStorage('tgos.live.captions.v1', true);
+  const [templateId] = useLocalStorage<TemplateId>('tgos.autoclip.template.v1', DEFAULT_TEMPLATE_ID);
+  const [accent] = useLocalStorage('tgos.autoclip.accent.v1', '#7c3aed');
   // The 32 MB engine is fetched while the stream is watched, not inside the cut.
   const [engine, setEngine] = useState<'unknown' | 'loading' | 'ready' | 'failed'>('unknown');
   const [engineError, setEngineError] = useState('');
@@ -280,6 +289,11 @@ export function LiveClipper({
   const listenerRef = useRef<KeywordListener | null>(null);
   const lastKeywordAtRef = useRef(0);
   const engineRef = useRef<'unknown' | 'loading' | 'ready' | 'failed'>('unknown');
+  /** Every line the microphone recognised, with the time it arrived. */
+  const speechLogRef = useRef<{ atMs: number; text: string }[]>([]);
+  const captionsOnRef = useRef(captionsOn);
+  const templateIdRef = useRef(templateId);
+  const accentRef = useRef(accent);
 
   useEffect(() => {
     keywordsRef.current = keywords;
@@ -303,6 +317,15 @@ export function LiveClipper({
   useEffect(() => {
     clipsRef.current = clips;
   }, [clips]);
+  useEffect(() => {
+    captionsOnRef.current = captionsOn;
+  }, [captionsOn]);
+  useEffect(() => {
+    templateIdRef.current = templateId;
+  }, [templateId]);
+  useEffect(() => {
+    accentRef.current = accent;
+  }, [accent]);
 
   /** Fetch the encoder before it is needed, and say so when it cannot load. */
   const warmEngine = useCallback(() => {
@@ -421,6 +444,33 @@ export function LiveClipper({
     );
   }, []);
 
+  /** The words heard inside a window, in the order they were said. */
+  const spokenLines = useCallback((startMs: number, endMs: number) => {
+    return speechLogRef.current
+      .filter((line) => line.atMs >= startMs - 1_500 && line.atMs <= endMs + 500)
+      .map((line) => line.text.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+  }, []);
+
+  /**
+   * Subtitle cues for one clip. Chrome gives no word timings, so a line starts
+   * before the moment it arrived: the estimate is the time it takes to say it,
+   * clamped to the window. It only ever shows words the microphone heard.
+   */
+  const spokenCues = useCallback((startMs: number, endMs: number): Cue[] => {
+    return speechLogRef.current
+      .filter((line) => line.atMs >= startMs - 1_500 && line.atMs <= endMs + 500)
+      .map((line) => {
+        const text = line.text.replace(/\s+/g, ' ').trim().slice(0, 90);
+        const spoken = (text.split(' ').length / 2.5) * 1_000;
+        const end = Math.min(endMs, line.atMs + 500);
+        const start = Math.max(startMs, line.atMs - Math.max(1_500, Math.min(6_000, spoken)));
+        return { startMs: start, endMs: Math.max(start + 800, end), text };
+      })
+      .filter((cue) => cue.text && cue.endMs > cue.startMs)
+      .sort((left, right) => left.startMs - right.startMs);
+  }, []);
+
   /** Turns a finished — or a given-up — cut into a clip in the list and on disk. */
   const finishCut = useCallback(
     async (cut: QueuedCut, blob: Blob, ext: string, seconds: number, note: string) => {
@@ -428,9 +478,14 @@ export function LiveClipper({
       cut.done = true;
       const url = URL.createObjectURL(blob);
       const createdAt = Date.now();
+      const words = spokenLines(cut.startMs, Math.min(cut.endMs, cut.capturedAtMs)).join(' ').trim();
+      const caption = words.slice(0, 400);
+      // The title names the scene from what was said; the clock is the fallback.
+      const spokenTitle = caption ? sceneTitleFromCaption(caption, cut.startMs) : '';
       const clip: LiveClip = {
         id: uid(),
-        title: `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
+        title: spokenTitle || `Live clip ${new Date(createdAt).toLocaleTimeString()}`,
+        caption,
         blob,
         url,
         createdAt,
@@ -444,6 +499,7 @@ export function LiveClipper({
       const meta = {
         id: clip.id,
         title: clip.title,
+        caption: clip.caption,
         createdAt,
         seconds,
         ext,
@@ -484,7 +540,7 @@ export function LiveClipper({
         })
         .catch(() => undefined);
     },
-    [],
+    [spokenLines],
   );
 
   /** Cuts one queued clip; everything it needs was captured when it was found. */
@@ -495,12 +551,22 @@ export function LiveClipper({
         Object.assign(cut, values);
         syncPending();
       };
+      const windowEnd = Math.min(cut.endMs, cut.capturedAtMs);
       const offsets = clipOffsets(
         cut.segmentStartMs,
-        { startMs: cut.startMs, endMs: Math.min(cut.endMs, cut.capturedAtMs) },
+        { startMs: cut.startMs, endMs: windowEnd },
         clipSecondsRef.current * 1000,
       );
       const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
+      // Cues are in the recording's own time, like every other render input.
+      const liveCues =
+        captionsOnRef.current
+          ? spokenCues(cut.startMs, windowEnd).map((cue) => ({
+              ...cue,
+              startMs: cue.startMs - cut.segmentStartMs,
+              endMs: cue.endMs - cut.segmentStartMs,
+            }))
+          : [];
 
       if (!ffmpegSupported()) {
         await finishCut(
@@ -523,6 +589,18 @@ export function LiveClipper({
           maxDimension: LIVE_CUT_MAX_DIMENSION,
           fps: LIVE_CUT_FPS,
           meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
+          cues: liveCues,
+          buildCaptions:
+            liveCues.length > 0
+              ? (width, height) =>
+                  assFromTemplate(liveCues, {
+                    width,
+                    height,
+                    clipStartMs: offsets.startMs,
+                    templateId: templateIdRef.current,
+                    accent: accentRef.current,
+                  })
+              : undefined,
           onProgress: (ratio) => patch({ progress: ratio }),
           onStage: (next) => patch({ stage: next }),
           // A live cut has to land while the moment is still fresh.
@@ -543,7 +621,7 @@ export function LiveClipper({
         );
       }
     },
-    [finishCut, syncPending],
+    [finishCut, spokenCues, syncPending],
   );
 
   /** The user does not want to wait: hand over the recording that was captured. */
@@ -705,6 +783,11 @@ export function LiveClipper({
       lang: speechLangRef.current,
       onTranscript: (text) => {
         setHeard(text.slice(-80));
+        // Keep the words with the moment they arrived: a clip takes its title,
+        // its description and its subtitles from these lines alone.
+        const log = speechLogRef.current;
+        log.push({ atMs: Date.now(), text });
+        if (log.length > 500) log.splice(0, log.length - 500);
         const keyword = findSpokenKeyword(text, keywordsRef.current);
         if (keyword) triggerKeyword(keyword);
       },
@@ -822,6 +905,7 @@ export function LiveClipper({
       }
 
       detectorRef.current.reset();
+      speechLogRef.current = [];
       setMoments([]);
       startedAtRef.current = Date.now();
       lastLoudAtRef.current = Date.now();
@@ -1287,6 +1371,10 @@ export function LiveClipper({
                   </Button>
                 ))}
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                {ALL_PLATFORM_MAX_SECONDS} s is the most every platform takes. A longer clip is
+                still being processed by Instagram when its relay stops waiting.
+              </p>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-muted-foreground">Output</span>
@@ -1306,6 +1394,13 @@ export function LiveClipper({
                     meme text on
                   </Badge>
                 ) : null}
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Checkbox
+                    checked={captionsOn}
+                    onCheckedChange={(checked) => setCaptionsOn(checked === true)}
+                  />
+                  Burn subtitles
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1321,9 +1416,40 @@ export function LiveClipper({
                 <span className="text-xs text-muted-foreground">
                   {memeActive
                     ? 'Uses the meme text and caption style from AutoClip.'
-                    : 'Vertical, captions and meme text come from AutoClip when they are set.'}
+                    : 'The caption style comes from AutoClip; the words come from step 3.'}
                 </span>
               </div>
+
+              <p className="rounded-md border bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground">Auto clipper:</span>{' '}
+                {live
+                  ? [
+                      mode === 'auto' ? 'on, cutting loud moments' : 'manual only',
+                      audioSource ? 'watching the audio level' : 'no audio to watch',
+                      spokenOn
+                        ? speechState === 'listening'
+                          ? 'hearing words'
+                          : speechState === 'blocked'
+                            ? 'microphone blocked'
+                            : speechState === 'unsupported'
+                              ? 'no word hearing in this browser'
+                              : 'waiting for words'
+                        : 'word listening off',
+                      engine === 'ready'
+                        ? 'video engine ready'
+                        : engine === 'loading'
+                          ? 'video engine loading'
+                          : engine === 'failed'
+                            ? 'video engine failed'
+                            : 'video engine not loaded',
+                      activeCut
+                        ? `cutting now (${workingFor}s)`
+                        : clips[0]
+                          ? `last clip ${new Date(clips[0].createdAt).toLocaleTimeString()}`
+                          : 'no clip yet',
+                    ].join(' · ')
+                  : 'stopped — press a start button in step 1.'}
+              </p>
 
               {engine === 'failed' ? (
                 <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
@@ -1553,7 +1679,7 @@ export function LiveClipper({
                           </p>
                           <p className="text-xs text-muted-foreground">
                             {item.status === 'cutting'
-                              ? 'Cutting now — the file appears here when it is done.'
+                              ? 'Cutting now — the file appears here when it is done. If the bar does not move for 90 s, the uncut recording is saved instead.'
                               : 'Waiting its turn — the moment is already captured.'}
                           </p>
                         </div>
