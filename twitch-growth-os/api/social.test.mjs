@@ -324,6 +324,27 @@ describe('facebook token check', () => {
     expect(payload.message).toContain('Other Page');
     expect(response.body).not.toContain('other-token');
   });
+
+  it('keeps Facebook\u2019s own words when the Page list is refused', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    vi.stubGlobal('fetch', async (url) => {
+      if (String(url).includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Requires pages_show_list permission', code: 200 } }),
+          { status: 400 },
+        );
+      }
+      return new Response(JSON.stringify({ id: '999', name: 'Forevertech' }), { status: 200 });
+    });
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.pagesError).toContain('pages_show_list');
+    expect(payload.message).toContain('Facebook said');
+  });
 });
 
 describe('facebook permissions', () => {

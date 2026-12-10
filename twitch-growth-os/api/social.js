@@ -246,9 +246,20 @@ export async function pageTokenFor(config) {
     return { token: config.pageToken, pageName: '', pages: [], person: String(me.name || '') };
   }
 
-  const list = await graph('/me/accounts', {
-    query: { fields: 'id,name,access_token', limit: 100, access_token: config.pageToken },
-  });
+  let list;
+  try {
+    list = await graph('/me/accounts', {
+      query: { fields: 'id,name,access_token', limit: 100, access_token: config.pageToken },
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : '';
+    const failure = new Error(
+      `The token is a user token and Facebook refused its Page list${detail ? `: ${detail}` : ''}. That list needs pages_show_list. Add pages_show_list to the token, check that this person works on the Page, and check the app mode: in Live mode a permission without Advanced access is dropped.`,
+    );
+    failure.pages = [];
+    failure.accountsError = detail;
+    throw failure;
+  }
   const rows = Array.isArray(list?.data) ? list.data : [];
   const pages = rows.map((row) => String(row.name || '')).filter(Boolean);
   const match = rows.find((row) => String(row.id || '') === String(config.pageId));
@@ -465,6 +476,7 @@ export default async function handler(request, response) {
       const person = String(me.name || me.id || 'another account');
       let pageName = '';
       let pages = [];
+      let pagesError = '';
       let swapped = false;
       try {
         const page = await graph(`/${config.pageId}`, {
@@ -483,6 +495,7 @@ export default async function handler(request, response) {
         } catch (error) {
           // The message below names what a user token still needs.
           pages = Array.isArray(error?.pages) ? error.pages : [];
+          pagesError = String(error?.accountsError || '');
         }
       }
       const permissions = await readPermissions(config);
@@ -493,12 +506,13 @@ export default async function handler(request, response) {
         swapped,
         pageName,
         pages,
+        pagesError,
         permissions,
         message: tokenIsPage
           ? `The token belongs to the Page “${target}”. If a post still fails with code 100 or 200, the person who made the token cannot create content on this Page, or the app mode does not allow pages_manage_posts.`
           : swapped
             ? `The token is a user token (“${person}”). The relay reads the Page token for “${target}” from it on every post, so Facebook receives a Page token. The person must still have a Page role that can create content.`
-            : `The token is a user token (“${person}”) and it cannot act for the Page in FACEBOOK_PAGE_ID.${pages.length > 0 ? ` Pages it reaches: ${pages.join(', ')}.` : ''} Check the Page id, the person's Page role, and pages_show_list on the token.`,
+            : `The token is a user token (“${person}”) and it cannot act for the Page in FACEBOOK_PAGE_ID.${pages.length > 0 ? ` Pages it reaches: ${pages.join(', ')}.` : ''}${pagesError ? ` Facebook said: ${pagesError}.` : ''} Check the Page id, the person's Page role, and pages_show_list on the token.`,
       });
     } catch (error) {
       sendJson(response, 200, {
