@@ -246,6 +246,41 @@ export function PublishTargets({
           {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
         </div>
 
+        <div className="space-y-2 rounded-lg border-2 border-primary/50 bg-primary/5 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="lg"
+              variant={config.enabled ? 'default' : 'outline'}
+              className="h-11 gap-2 px-4 text-sm font-semibold"
+              aria-pressed={config.enabled}
+              onClick={() => onChange({ ...config, enabled: !config.enabled })}
+            >
+              <Send className="h-4 w-4" />
+              {config.enabled ? 'Auto-send is on' : 'Auto-send finished clips'}
+            </Button>
+            <div className="w-40">
+              <Select
+                value={config.privacy}
+                onValueChange={(value) => onChange({ ...config, privacy: value as Privacy })}
+              >
+                <SelectTrigger className="h-9 bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="public">Public</SelectItem>
+                  <SelectItem value="unlisted">Unlisted</SelectItem>
+                  <SelectItem value="private">Private</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {config.enabled
+              ? `On: each clip takes its own slot, ${config.gapMinutes} min apart, while this tab is open.`
+              : 'Off: nothing is sent until you press Post or Send.'}
+          </p>
+        </div>
+
         <div className="space-y-2">
           <Label className="text-xs">Send to</Label>
           {unreadySelected.length > 0 ? (
@@ -298,36 +333,6 @@ export function PublishTargets({
               );
             })}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={config.enabled ? 'default' : 'outline'}
-            onClick={() => onChange({ ...config, enabled: !config.enabled })}
-          >
-            <Send className="h-4 w-4" />
-            {config.enabled ? 'Auto-send is on' : 'Auto-send finished clips'}
-          </Button>
-          <div className="w-40">
-            <Select
-              value={config.privacy}
-              onValueChange={(value) => onChange({ ...config, privacy: value as Privacy })}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="public">Public</SelectItem>
-                <SelectItem value="unlisted">Unlisted</SelectItem>
-                <SelectItem value="private">Private</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <span className="text-xs text-muted-foreground">
-            {config.enabled
-              ? `Each clip takes its own slot, ${config.gapMinutes} min apart, while this tab is open.`
-              : 'Nothing is sent until you press Post or Send.'}
-          </span>
         </div>
 
         {config.enabled ? (
