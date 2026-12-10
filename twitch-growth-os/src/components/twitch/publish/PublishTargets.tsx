@@ -409,11 +409,12 @@ export function PublishTargets({
             </div>
             {siteRelay ? (
               <p className="text-[11px] text-muted-foreground">
-                Facebook answers “(100) No permission to publish the video” when
-                FACEBOOK_PAGE_TOKEN is a user token, when it lacks pages_manage_posts, or when the
-                app is in Live mode without Advanced access for that permission. Make a Page token
-                in the Graph API Explorer, then put it in that
-                name. <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
+                Facebook answers “(100) No permission to publish the video” or “(200) Subject does
+                not have permission to post videos on this target” when the token cannot act for
+                the Page. The relay reads the Page token from a user token itself, so
+                FACEBOOK_PAGE_TOKEN can be either. The token still needs pages_show_list and
+                pages_manage_posts, and the person needs a Page role that can create content.{' '}
+                <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
                   Check the token this site holds
                 </a>
                 . With FACEBOOK_APP_ID and FACEBOOK_APP_SECRET in Vercel, the link also lists the

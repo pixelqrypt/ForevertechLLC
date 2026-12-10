@@ -13,8 +13,10 @@
  *   POST { platforms, metadata, fileName, fileUrl }
  *     → { results: [{ platform, ok, id?, url?, message }] }
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
- *   GET ?check=facebook → { ok, tokenIsPage, pageName, permissions, message }
- *        Reads /me with the Page token, so a user token is caught before a post.
+ *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
+ *        Reads /me with the token, so a user token is named before a post.
+ *        A user token that holds pages_show_list is read through /me/accounts
+ *        for the Page's own token; `swapped` says that step worked.
  *        With FACEBOOK_APP_ID and FACEBOOK_APP_SECRET set, it also reads
  *        /debug_token and names every Page permission the token does not hold.
  * Auth: `Authorization: Bearer <SOCIAL_RELAY_TOKEN>` or `X-Relay-Token`.
@@ -22,7 +24,8 @@
  * Environment
  *   SOCIAL_RELAY_TOKEN     required — the same value typed in the site's relay field
  *   FACEBOOK_PAGE_ID       the Page that receives the video
- *   FACEBOOK_PAGE_TOKEN    long-lived Page access token
+ *   FACEBOOK_PAGE_TOKEN    Page access token, or a user token with pages_show_list;
+ *                          a user token is traded for its Page token in pageTokenFor()
  *   FACEBOOK_APP_ID        optional — with the secret, the check reads the token's scopes
  *   FACEBOOK_APP_SECRET    optional — see above; never sent to the browser
  *   INSTAGRAM_BUSINESS_ID  the Instagram professional account linked to that Page
@@ -165,8 +168,8 @@ export function facebookHint(message, code) {
   if (code === 190 || lower.includes('session has expired') || lower.includes('validating access token')) {
     return `${text} The Page token expired or is not valid. Make a new Page token in the Graph API Explorer and put it in FACEBOOK_PAGE_TOKEN, then redeploy.`;
   }
-  if (lower.includes('no permission to publish the video') || code === 200) {
-    return `${text} The token cannot publish video for this Page. Use a Page token (not a user token) made by a person who can create content on the Page, with pages_show_list, pages_read_engagement, pages_manage_posts and publish_video. Put the new token in FACEBOOK_PAGE_TOKEN, then redeploy.`;
+  if (lower.includes('no permission to publish the video') || ((code === 200 || code === 100) && lower.includes('permission'))) {
+    return `${text} The Page refused video from this token. Three things must be true: the token holds pages_show_list and pages_manage_posts, the person who made it can create content on this Page, and the app mode allows that permission. Open /api/social?check=facebook to see which one is missing.`;
   }
   if (code === 368 || lower.includes('abusive')) {
     return `${text} Facebook has limited this action for now, which happens after a run of posts on a new Page. Wait a day, post one clip by hand in the Facebook app, then try the relay again.`;
@@ -174,8 +177,11 @@ export function facebookHint(message, code) {
   if (code === 389 || lower.includes('fetch video file')) {
     return `${text} Facebook could not download the clip from the temporary link. Send it again.`;
   }
+  if (lower.includes('already been used') || lower.includes('been posted')) {
+    return `${text} The relay removed the temporary copy, so send the clip again from the studio.`;
+  }
   if (code === 100) {
-    return `${text} Facebook rejected one value in the request. Check that FACEBOOK_PAGE_ID is the numeric Page id, and that the clip link opens in a browser without a sign-in. If the Page is right, check the app mode: in Live mode a permission without Advanced access is dropped, for every account.`;
+    return `${text} Facebook rejected one value in the request. Check that FACEBOOK_PAGE_ID is the numeric Page id, and that the clip link opens in a browser without a sign-in.`;
   }
   return text;
 }
@@ -222,6 +228,46 @@ async function graph(path, { method = 'GET', form, query } = {}) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * A token that can post for the Page.
+ *
+ * Meta accepts a Page video only from a token for that Page. A user token that
+ * holds pages_show_list can read the Page's own token from /me/accounts, so the
+ * relay does that step here instead of asking for a second token by hand.
+ * `pages` lists the Page names the token reaches — names only, never a token.
+ */
+export async function pageTokenFor(config) {
+  const me = await graph('/me', {
+    query: { fields: 'id,name', access_token: config.pageToken },
+  });
+  if (String(me.id || '') === String(config.pageId)) {
+    return { token: config.pageToken, pageName: '', pages: [], person: String(me.name || '') };
+  }
+
+  const list = await graph('/me/accounts', {
+    query: { fields: 'id,name,access_token', limit: 100, access_token: config.pageToken },
+  });
+  const rows = Array.isArray(list?.data) ? list.data : [];
+  const pages = rows.map((row) => String(row.name || '')).filter(Boolean);
+  const match = rows.find((row) => String(row.id || '') === String(config.pageId));
+  if (match?.access_token) {
+    return {
+      token: String(match.access_token),
+      pageName: String(match.name || ''),
+      pages,
+      person: String(me.name || ''),
+    };
+  }
+
+  const known = pages.length > 0 ? ` Page names this token reaches: ${pages.join(', ')}.` : ' This token reaches no Page.';
+  const failure = new Error(
+    `The token is a user token, not a Page token, and it cannot act for the Page in FACEBOOK_PAGE_ID.${known} Check that FACEBOOK_PAGE_ID is the Page id, that this person works on that Page, and that the token holds pages_show_list.`,
+  );
+  // The check link lists the Pages it reached; the post path only needs the words.
+  failure.pages = pages;
+  throw failure;
 }
 
 /**
@@ -301,11 +347,11 @@ export function captionOf(metadata) {
   return caption.length > 2200 ? `${caption.slice(0, 2197).trimEnd()}…` : caption;
 }
 
-export async function postFacebook(config, { fileUrl, metadata }) {
+export async function postFacebook(config, { fileUrl, metadata, token }) {
   const form = new URLSearchParams({
     file_url: fileUrl,
     description: captionOf(metadata),
-    access_token: config.pageToken,
+    access_token: token || config.pageToken,
   });
   const title = String(metadata?.title || '').trim();
   if (title) form.set('title', title.slice(0, 255));
@@ -317,12 +363,12 @@ export async function postFacebook(config, { fileUrl, metadata }) {
 }
 
 /** Waits until Instagram finishes processing the uploaded video. */
-async function waitForInstagram(config, containerId) {
+async function waitForInstagram(config, containerId, token) {
   let last = 'IN_PROGRESS';
   for (let attempt = 0; attempt < IG_POLLS; attempt += 1) {
     await sleep(IG_POLL_MS);
     const data = await graph(`/${containerId}`, {
-      query: { fields: 'status_code,status', access_token: config.pageToken },
+      query: { fields: 'status_code,status', access_token: token || config.pageToken },
     });
     last = String(data.status_code || last);
     if (last === 'FINISHED') return 'FINISHED';
@@ -338,20 +384,21 @@ async function waitForInstagram(config, containerId) {
   return last;
 }
 
-export async function postInstagram(config, { fileUrl, metadata }) {
+export async function postInstagram(config, { fileUrl, metadata, token }) {
+  const accessToken = token || config.pageToken;
   const container = await graph(`/${config.instagramId}/media`, {
     method: 'POST',
     form: new URLSearchParams({
       media_type: 'REELS',
       video_url: fileUrl,
       caption: captionOf(metadata),
-      access_token: config.pageToken,
+      access_token: accessToken,
     }),
   });
   const containerId = String(container.id || '');
   if (!containerId) throw new Error('Instagram accepted the video but returned no container id.');
 
-  const status = await waitForInstagram(config, containerId);
+  const status = await waitForInstagram(config, containerId, accessToken);
   if (status !== 'FINISHED') {
     throw new Error(
       `Instagram was still processing after ${Math.round((IG_POLLS * IG_POLL_MS) / 1000)} seconds, so it was not published. Try again with a shorter clip.`,
@@ -360,14 +407,14 @@ export async function postInstagram(config, { fileUrl, metadata }) {
 
   const published = await graph(`/${config.instagramId}/media_publish`, {
     method: 'POST',
-    form: new URLSearchParams({ creation_id: containerId, access_token: config.pageToken }),
+    form: new URLSearchParams({ creation_id: containerId, access_token: accessToken }),
   });
   const id = String(published.id || '');
   if (!id) throw new Error('Instagram published the clip but returned no id.');
 
   let url = '';
   try {
-    const info = await graph(`/${id}`, { query: { fields: 'permalink', access_token: config.pageToken } });
+    const info = await graph(`/${id}`, { query: { fields: 'permalink', access_token: accessToken } });
     url = String(info.permalink || '');
   } catch {
     // The clip is live; the permalink is only a convenience.
@@ -415,7 +462,10 @@ export default async function handler(request, response) {
         query: { fields: 'id,name', access_token: config.pageToken },
       });
       const tokenIsPage = String(me.id || '') === config.pageId;
+      const person = String(me.name || me.id || 'another account');
       let pageName = '';
+      let pages = [];
+      let swapped = false;
       try {
         const page = await graph(`/${config.pageId}`, {
           query: { fields: 'name', access_token: config.pageToken },
@@ -424,15 +474,31 @@ export default async function handler(request, response) {
       } catch {
         // The name is only a convenience; the token type is the answer.
       }
+      if (!tokenIsPage) {
+        try {
+          const resolved = await pageTokenFor(config);
+          swapped = Boolean(resolved.token);
+          pages = resolved.pages;
+          pageName = resolved.pageName || pageName;
+        } catch (error) {
+          // The message below names what a user token still needs.
+          pages = Array.isArray(error?.pages) ? error.pages : [];
+        }
+      }
       const permissions = await readPermissions(config);
+      const target = pageName || config.pageId;
       sendJson(response, 200, {
-        ok: tokenIsPage,
+        ok: tokenIsPage || swapped,
         tokenIsPage,
+        swapped,
         pageName,
+        pages,
         permissions,
         message: tokenIsPage
-          ? `The token belongs to the Page “${pageName || config.pageId}”. If a post still fails with code 100, the person who made the token cannot create content on this Page, or publish_video is not granted.`
-          : `The token answers as “${String(me.name || me.id || 'another account')}”, not as the Page in FACEBOOK_PAGE_ID. A user token cannot publish a Page video. Make a Page token and put it in FACEBOOK_PAGE_TOKEN.`,
+          ? `The token belongs to the Page “${target}”. If a post still fails with code 100 or 200, the person who made the token cannot create content on this Page, or the app mode does not allow pages_manage_posts.`
+          : swapped
+            ? `The token is a user token (“${person}”). The relay reads the Page token for “${target}” from it on every post, so Facebook receives a Page token. The person must still have a Page role that can create content.`
+            : `The token is a user token (“${person}”) and it cannot act for the Page in FACEBOOK_PAGE_ID.${pages.length > 0 ? ` Pages it reaches: ${pages.join(', ')}.` : ''} Check the Page id, the person's Page role, and pages_show_list on the token.`,
       });
     } catch (error) {
       sendJson(response, 200, {
@@ -519,10 +585,11 @@ export default async function handler(request, response) {
     }
 
     try {
+      const resolved = await pageTokenFor(config);
       const posted =
         platform === 'facebook'
-          ? await postFacebook(config, { fileUrl, metadata })
-          : await postInstagram(config, { fileUrl, metadata });
+          ? await postFacebook(config, { fileUrl, metadata, token: resolved.token })
+          : await postInstagram(config, { fileUrl, metadata, token: resolved.token });
       results.push({
         platform,
         ok: true,

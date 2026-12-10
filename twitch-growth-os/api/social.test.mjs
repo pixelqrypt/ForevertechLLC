@@ -105,7 +105,9 @@ describe('relay posting', () => {
     const calls = [];
     vi.stubGlobal('fetch', async (url, init) => {
       calls.push({ url: String(url), init });
-      return new Response(JSON.stringify({ id: '987' }), { status: 200 });
+      // The token answers as the Page, so no /me/accounts trade is needed.
+      if (String(url).includes('/videos')) return new Response(JSON.stringify({ id: '987' }), { status: 200 });
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
     });
 
     const response = await call(
@@ -124,8 +126,9 @@ describe('relay posting', () => {
     expect(response.statusCode).toBe(200);
     expect(payload.results[0]).toMatchObject({ platform: 'facebook', ok: true, id: '987' });
     expect(payload.results[0].url).toContain('987');
-    expect(calls[0].url).toContain('/123/videos');
-    expect(String(calls[0].init.body)).toContain('file_url=https%3A%2F%2Fexample.com%2Fclip.mp4');
+    const post = calls.find((entry) => entry.url.includes('/videos'));
+    expect(post.url).toContain('/123/videos');
+    expect(String(post.init.body)).toContain('file_url=https%3A%2F%2Fexample.com%2Fclip.mp4');
   });
 
   it('says exactly which value a platform still needs', async () => {
@@ -184,8 +187,8 @@ describe('facebook refusal', () => {
     const row = response.json().results[0];
     expect(row.ok).toBe(false);
     expect(row.message).toContain('code 100');
-    expect(row.message).toContain('Page token');
-    expect(row.message).toContain('publish_video');
+    expect(row.message).toContain('pages_manage_posts');
+    expect(row.message).toContain('/api/social?check=facebook');
   });
 
   it('names an expired token', () => {
@@ -220,14 +223,106 @@ describe('facebook token check', () => {
     vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
     vi.stubEnv('FACEBOOK_PAGE_ID', '123');
     vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
-    vi.stubGlobal('fetch', async () =>
-      new Response(JSON.stringify({ id: '999', name: 'A Person' }), { status: 200 }),
+    vi.stubGlobal('fetch', async (url) =>
+      String(url).includes('/me/accounts')
+        ? new Response(JSON.stringify({ data: [] }), { status: 200 })
+        : new Response(JSON.stringify({ id: '999', name: 'A Person' }), { status: 200 }),
     );
 
     const response = await call(request({ query: { check: 'facebook' } }));
     const payload = response.json();
     expect(payload.tokenIsPage).toBe(false);
+    expect(payload.swapped).toBe(false);
     expect(payload.message).toContain('user token');
+    expect(payload.message).toContain('FACEBOOK_PAGE_ID');
+  });
+
+  it('reads the Page token behind a user token', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    vi.stubGlobal('fetch', async (url) => {
+      if (String(url).includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: '123', name: 'Pixel Qrypt', access_token: 'page-secret-token' },
+              { id: '456', name: 'Other Page', access_token: 'other-token' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url).includes('/videos')) {
+        return new Response(JSON.stringify({ id: 'vid-1' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '999', name: 'Forevertech' }), { status: 200 });
+    });
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.ok).toBe(true);
+    expect(payload.swapped).toBe(true);
+    expect(payload.pages).toContain('Pixel Qrypt');
+    expect(payload.message).toContain('Page token');
+    expect(response.body).not.toContain('page-secret-token');
+  });
+
+  it('posts with the Page token from a user token', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    const calls = [];
+    vi.stubGlobal('fetch', async (url, init) => {
+      calls.push({ url: String(url), body: String(init?.body || '') });
+      if (String(url).includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: '123', name: 'Pixel Qrypt', access_token: 'page-abc' }] }),
+          { status: 200 },
+        );
+      }
+      if (String(url).includes('/videos')) {
+        return new Response(JSON.stringify({ id: 'vid-1' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '999', name: 'Forevertech' }), { status: 200 });
+    });
+
+    const response = await call(
+      request({
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: { platforms: ['facebook'], fileUrl: 'https://example.com/clip.mp4' },
+      }),
+    );
+
+    const row = response.json().results[0];
+    expect(row.ok).toBe(true);
+    const post = calls.find((entry) => entry.url.includes('/videos'));
+    expect(post.body).toContain('access_token=page-abc');
+    expect(post.body).not.toContain('access_token=user-token');
+  });
+
+  it('says which Pages the user token reached when the Page is missing', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'user-token');
+    vi.stubGlobal('fetch', async (url) => {
+      if (String(url).includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: '456', name: 'Other Page', access_token: 'other-token' }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ id: '999', name: 'Forevertech' }), { status: 200 });
+    });
+
+    const response = await call(request({ query: { check: 'facebook' } }));
+    const payload = response.json();
+
+    expect(payload.swapped).toBe(false);
+    expect(payload.message).toContain('Other Page');
+    expect(response.body).not.toContain('other-token');
   });
 });
 
