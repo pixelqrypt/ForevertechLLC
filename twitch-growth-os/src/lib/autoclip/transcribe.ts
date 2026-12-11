@@ -126,7 +126,7 @@ export async function transcribeFile(
   const audio = await decodeToMono16k(blob);
   const heardSeconds = audio.length / 16_000;
 
-  note('Loading the speech model. The first run downloads it once (about 80 MB).');
+  note('Loading the speech model. The first run downloads it once (about 40 MB).');
   const transformers = await import('@huggingface/transformers');
   transformers.env.allowLocalModels = false;
 

@@ -1509,7 +1509,7 @@ export function AutoClipStudio({
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   {transcribeNote ||
-                    'Hear this video: speech to text on this device with the free Whisper model. The first run downloads about 80 MB, then it works offline. Sound never leaves your computer.'}
+                    'Hear this video: speech to text on this device with the free Whisper model. The first run downloads about 40 MB, then it works offline. Sound never leaves your computer.'}
                 </p>
                 <Textarea
                   id="autoclip-transcript"
