@@ -9,7 +9,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Film, Loader2, MonitorPlay } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Progress } from '@/components/ui/progress';
 import { platformLabel } from '@/lib/publish/platforms';
@@ -84,7 +83,7 @@ function DestinationLine({ row }: { row: SendDestination }) {
   );
 }
 
-export function AutoSendBoard() {
+export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const [sends, setSends] = useState<SendActivity[]>(() => readSendActivity());
   const [now, setNow] = useState(() => Date.now());
 
@@ -111,19 +110,21 @@ export function AutoSendBoard() {
   const elapsed = shown ? Math.max(0, Math.round((now - shown.startedAt) / 1000)) : 0;
   const showBar = shown ? shown.stage === 'processing' || shown.stage === 'sending' : false;
 
+  // With auto-send off and nothing to show, the card stays out of the way.
+  if (!enabled && sends.length === 0) return null;
+
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
+    <section className="space-y-3 rounded-lg border p-3">
+      <div className="space-y-1">
+        <p className="flex items-center gap-2 text-sm font-medium">
           <MonitorPlay className="h-4 w-4" />
           Auto-send progress
-        </CardTitle>
-        <CardDescription>
+        </p>
+        <p className="text-[11px] text-muted-foreground">
           The clip that is being cut, queued or sent now — with its video, its progress and
-          what each destination answered. This runs only while PixelClip is open.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+          what each destination answered.
+        </p>
+      </div>
         {!shown ? (
           <EmptyState
             icon={<MonitorPlay className="h-8 w-8" />}
@@ -255,7 +256,6 @@ export function AutoSendBoard() {
             </ul>
           </div>
         ) : null}
-      </CardContent>
-    </Card>
+    </section>
   );
 }

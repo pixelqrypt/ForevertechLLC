@@ -30,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
@@ -280,6 +281,8 @@ export function PublishTargets({
               : 'Off: nothing is sent until you press Post or Send.'}
           </p>
         </div>
+
+        <AutoSendBoard enabled={config.enabled} />
 
         <div className="space-y-2">
           <Label className="text-xs">Send to</Label>
