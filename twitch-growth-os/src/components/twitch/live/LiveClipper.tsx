@@ -16,10 +16,8 @@ import {
   Scissors,
   Speech,
   Square,
-  Twitch,
   Upload,
   Volume2,
-  Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,8 +44,6 @@ import { languageLabel } from '@/lib/autoclip/language';
 import { canTranslate, translateCues } from '@/lib/autoclip/translate';
 import { LanguagePicker } from '../shared/LanguagePicker';
 import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
-import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
-import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
 import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
 import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
 import {
@@ -70,10 +66,11 @@ import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
 import { useLocalStorage, uid } from '@/lib/storage';
-import { fetchMyChannel } from '@/lib/youtube/api';
-import type { TwitchCredentials, VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
+import { downloadUrl } from '@/lib/download';
+import { formatClipSize } from '../clips/LiveClipsPanel';
+import type { VideoSource } from '@/types/twitch-growth';
 import { toast } from 'sonner';
-import { Panel, RealityNote, SectionHeading } from '../shared/shared';
+import { RealityNote, SectionHeading } from '../shared/shared';
 
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
@@ -200,17 +197,10 @@ interface LiveClip {
 
 interface LiveClipperProps {
   onAddSource: (source: VideoSource) => void;
-  twitch: TwitchCredentials | null;
-  youtube: YouTubeCredentials | null;
-  onSaveTwitch: (credentials: TwitchCredentials | null) => void;
-  onSaveYouTube: (credentials: YouTubeCredentials | null) => void;
 }
 
-function triggerDownload(url: string, clip: LiveClip): void {
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${clip.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.${clip.ext}`;
-  anchor.click();
+function clipFileName(clip: LiveClip): string {
+  return `${clip.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.${clip.ext}`;
 }
 
 /** Bytes for a clip: the one in memory, or the copy this browser stored. */
@@ -219,13 +209,7 @@ async function clipBlob(clip: LiveClip): Promise<Blob | null> {
   return await storedClipBlob(clip.id);
 }
 
-export function LiveClipper({
-  onAddSource,
-  twitch,
-  youtube,
-  onSaveTwitch,
-  onSaveYouTube,
-}: LiveClipperProps) {
+export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [status, setStatus] = useState<'idle' | 'starting' | 'live'>('idle');
   const [error, setError] = useState('');
   const [audioWarning, setAudioWarning] = useState('');
@@ -248,7 +232,6 @@ export function LiveClipper({
   const [clips, setClips] = useState<LiveClip[]>([]);
   const [pending, setPending] = useState<PendingCut[]>([]);
   const [workingFor, setWorkingFor] = useState(0);
-  const [connecting, setConnecting] = useState<'twitch' | 'youtube' | null>(null);
   const [keywordText, setKeywordText] = useLocalStorage(
     'tgos.live.keywords.v1',
     formatKeywordInput(DEFAULT_KEYWORDS),
@@ -1088,7 +1071,7 @@ export function LiveClipper({
 
   function downloadClip(clip: LiveClip) {
     if (clip.url) {
-      triggerDownload(clip.url, clip);
+      downloadUrl(clip.url, clipFileName(clip));
       return;
     }
     void (async () => {
@@ -1098,7 +1081,7 @@ export function LiveClipper({
         return;
       }
       const url = URL.createObjectURL(blob);
-      triggerDownload(url, clip);
+      downloadUrl(url, clipFileName(clip));
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     })();
   }
@@ -1155,42 +1138,6 @@ export function LiveClipper({
         ? 'Added to Sources — AutoClip and Clips can use it now.'
         : 'Added for this session only; this browser would not store the file.',
     );
-  }
-
-  async function connectAccount(platform: 'twitch' | 'youtube') {
-    setConnecting(platform);
-    setError('');
-    try {
-      if (platform === 'twitch') {
-        const next = await connectTwitch();
-        onSaveTwitch(next);
-        toast.success(`Connected as ${next.displayName ?? next.login}.`);
-      } else {
-        const token = await connectGoogle();
-        const draft: YouTubeCredentials = {
-          apiKey: '',
-          accessToken: token.accessToken,
-          authKind: 'oauth',
-          expiresAt: token.expiresAt,
-        };
-        const channel = await fetchMyChannel(draft).catch(() => null);
-        onSaveYouTube({
-          ...draft,
-          channelTitle: channel?.title,
-          channelId: channel?.id,
-          validatedAt: Date.now(),
-        });
-        toast.success(channel ? `Connected to ${channel.title}.` : 'YouTube connected.');
-      }
-    } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message
-          ? caught.message
-          : 'That sign-in did not finish.',
-      );
-    } finally {
-      setConnecting(null);
-    }
   }
 
   const live = status === 'live';
@@ -1895,7 +1842,7 @@ export function LiveClipper({
                             </details>
                           ) : null}
                           <p className="text-xs text-muted-foreground">
-                            {clip.seconds}s · {(clip.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                            {clip.seconds}s · {formatClipSize(clip.size)} ·{' '}
                             {new Date(clip.createdAt).toLocaleTimeString()} ·{' '}
                             {clip.stored ? 'saved in this browser' : 'this session only'}
                           </p>
@@ -1951,69 +1898,6 @@ export function LiveClipper({
         </div>
 
         <div className="space-y-4">
-          <Panel title="Connect to go live" description="One button per account — no forms, no checkboxes.">
-            <div className="space-y-2">
-              <Button
-                className="w-full justify-start"
-                variant={twitch ? 'secondary' : 'default'}
-                onClick={() => void connectAccount('twitch')}
-                disabled={connecting !== null}
-              >
-                {connecting === 'twitch' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Twitch className="h-4 w-4" />
-                )}
-                {twitch ? `${twitch.displayName || twitch.login} · Twitch` : 'Connect Twitch'}
-              </Button>
-              {!twitchSignInReady ? (
-                <p className="text-[11px] text-muted-foreground">
-                  Twitch sign-in needs <code>VITE_TWITCH_CLIENT_ID</code> from the site owner. Chat
-                  capture still works from a channel name.
-                </p>
-              ) : null}
-
-              <Button
-                className="w-full justify-start"
-                variant={youtube ? 'secondary' : 'default'}
-                onClick={() => void connectAccount('youtube')}
-                disabled={connecting !== null}
-              >
-                {connecting === 'youtube' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Youtube className="h-4 w-4" />
-                )}
-                {youtube ? `${youtube.channelTitle || 'YouTube'} · connected` : 'Connect YouTube'}
-              </Button>
-              {!googleSignInReady ? (
-                <p className="text-[11px] text-muted-foreground">
-                  Google sign-in needs <code>VITE_GOOGLE_CLIENT_ID</code> from the site owner.
-                  Clipping does not need it.
-                </p>
-              ) : null}
-
-              <div className="grid grid-cols-2 gap-1.5 pt-1">
-                <Button size="sm" variant="outline" asChild>
-                  <a href="https://dashboard.twitch.tv/" target="_blank" rel="noreferrer noopener">
-                    <Twitch className="h-3.5 w-3.5" />
-                    Twitch dashboard
-                  </a>
-                </Button>
-                <Button size="sm" variant="outline" asChild>
-                  <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer noopener">
-                    <Youtube className="h-3.5 w-3.5" />
-                    YouTube Studio
-                  </a>
-                </Button>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Kick, TikTok, Instagram and X have no upload or clipping API this page can call from
-                a browser. The buttons above open your dashboards so you can post there by hand.
-              </p>
-            </div>
-          </Panel>
-
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">

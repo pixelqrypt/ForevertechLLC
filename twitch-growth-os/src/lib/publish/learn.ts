@@ -17,6 +17,7 @@
  * made elsewhere is invisible here.
  */
 import { PLATFORMS } from './platforms';
+import { normalTitle } from './title';
 import type { PublishPlatform, PublishResult } from './types';
 import { runQaoa } from '@/lib/quantum/qaoa';
 import type { QuboProblem } from '@/lib/quantum/qubo';
@@ -280,13 +281,6 @@ export interface SendPick {
   method: string;
   /** One plain sentence for the card. */
   note: string;
-}
-
-function normalTitle(title: string): string {
-  return title
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
 }
 
 /** How much a clip looks like the ones a platform already took. */

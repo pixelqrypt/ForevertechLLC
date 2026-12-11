@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import { ACCEPT_VIDEO } from '@/lib/media/accept';
 import { formatAdded, formatBytes } from '@/lib/sources/url';
 import {
   fetchHostedVideo,
@@ -16,8 +17,6 @@ import {
   type HostedVideo,
 } from '@/lib/media/serverVideos';
 import { toast } from 'sonner';
-
-const ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.ogv';
 
 interface HostedVideosProps {
   /** Hand a stored video back to the converter in step 2. */
@@ -128,7 +127,7 @@ export function HostedVideos({ onPick }: HostedVideosProps) {
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPT}
+          accept={ACCEPT_VIDEO}
           className="hidden"
           onChange={(event) => {
             void upload(event.target.files?.[0]);

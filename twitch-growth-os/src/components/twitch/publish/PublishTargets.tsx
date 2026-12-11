@@ -31,13 +31,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
-import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
+import { googleSignInReady } from '@/lib/connections/google-oauth';
+import { signInWithGoogle } from '@/lib/connections/signin';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { PLATFORM_LIMITS } from '@/lib/publish/brain';
 import { isSiteRelay } from '@/lib/publish/relay';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
-import { fetchMyChannel } from '@/lib/youtube/api';
+import { errorText } from '@/lib/utils';
 import type { YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote } from '@/components/twitch/shared/shared';
@@ -105,30 +106,16 @@ export function PublishTargets({
     setConnecting(true);
     setConnectError('');
     try {
-      const token = await connectGoogle();
-      const draft: YouTubeCredentials = {
-        apiKey: '',
-        accessToken: token.accessToken,
-        authKind: 'oauth',
-        expiresAt: token.expiresAt,
-      };
-      const channel = await fetchMyChannel(draft).catch(() => null);
-      onSaveYouTubeCredentials({
-        ...draft,
-        channelTitle: channel?.title,
-        channelId: channel?.id,
-        validatedAt: Date.now(),
-      });
+      const credentials = await signInWithGoogle();
+      onSaveYouTubeCredentials(credentials);
       if (!config.platforms.includes('youtube')) {
         onChange({ ...config, platforms: [...config.platforms, 'youtube'] });
       }
-      toast.success(channel ? `Connected to ${channel.title}.` : 'YouTube connected.');
-    } catch (error) {
-      setConnectError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Could not finish the Google sign-in.',
+      toast.success(
+        credentials.channelTitle ? `Connected to ${credentials.channelTitle}.` : 'YouTube connected.',
       );
+    } catch (error) {
+      setConnectError(errorText(error, 'Could not finish the Google sign-in.'));
     } finally {
       setConnecting(false);
     }

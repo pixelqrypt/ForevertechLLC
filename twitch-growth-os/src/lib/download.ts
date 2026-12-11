@@ -10,3 +10,20 @@ export function downloadText(filename: string, content: string, type = 'text/pla
   link.remove();
   URL.revokeObjectURL(url);
 }
+
+/** Start a browser download for a link the page made. */
+export function downloadUrl(url: string, name: string): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+/** Start a browser download for a Blob, then free its link. */
+export function downloadBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  downloadUrl(url, name);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

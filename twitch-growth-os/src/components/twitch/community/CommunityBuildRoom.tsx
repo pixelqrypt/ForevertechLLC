@@ -24,12 +24,11 @@ import {
 } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { EmptyState } from '@/components/ui/empty-state';
+import { IDEA_CATEGORIES } from '@/lib/growth/categories';
 import type { GrowthStore } from '@/lib/growth/state';
 import type { Idea } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { Panel, RealityNote, SectionHeading, Stat } from '../shared/shared';
-
-const CATEGORIES: Idea['category'][] = ['frontend', 'backend', 'tracking', 'design', 'content', 'other'];
 
 export function CommunityBuildRoom({ growth }: { growth: GrowthStore }) {
   const [title, setTitle] = useState('');
@@ -129,7 +128,7 @@ export function CommunityBuildRoom({ growth }: { growth: GrowthStore }) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {CATEGORIES.map((option) => (
+                    {IDEA_CATEGORIES.map((option) => (
                       <SelectItem key={option} value={option}>
                         {option}
                       </SelectItem>

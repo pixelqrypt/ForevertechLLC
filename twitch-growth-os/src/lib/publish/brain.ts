@@ -21,6 +21,7 @@
  */
 import { platformLabel } from './platforms';
 import { postIssues, tidyMetadata } from './check';
+import { normalTitle } from './title';
 import type { ClipMetadata, PublishPlatform } from './types';
 
 export interface ClipFacts {
@@ -199,13 +200,6 @@ export function recordPost(post: RecentPost, store: Store | null = defaultStore(
   } catch {
     // Private mode or a full quota: the next clip just cannot see this one.
   }
-}
-
-function normalTitle(title: string): string {
-  return title
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
 }
 
 function agoLabel(ms: number): string {

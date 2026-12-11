@@ -94,6 +94,7 @@ import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { LanguagePicker } from '../shared/LanguagePicker';
+import { downloadBlob } from '@/lib/download';
 import { Panel } from '../shared/shared';
 
 interface AutoClipStudioProps {
@@ -143,15 +144,6 @@ function MemePreviewLine({ lines, fontSize }: { lines: string[]; fontSize: numbe
       ))}
     </span>
   );
-}
-
-function downloadBlob(name: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function AutoClipStudio({

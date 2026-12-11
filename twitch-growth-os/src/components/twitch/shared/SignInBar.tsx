@@ -22,20 +22,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  connectGoogle,
   googleClientIdIsStored,
   googleSignInReady,
   saveGoogleClientId,
 } from '@/lib/connections/google-oauth';
-import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
-import { fetchMyChannel } from '@/lib/youtube/api';
+import { signInWithGoogle, signInWithTwitch } from '@/lib/connections/signin';
+import { twitchSignInReady } from '@/lib/connections/twitch-oauth';
+import { errorText } from '@/lib/utils';
 import type { TwitchCredentials, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
-
-function errorText(caught: unknown, fallback: string): string {
-  if (caught instanceof Error && caught.message) return caught.message;
-  return fallback;
-}
 
 export function SignInBar({
   youtube,
@@ -62,21 +57,11 @@ export function SignInBar({
     setBusy('google');
     setError('');
     try {
-      const token = await connectGoogle();
-      const draft: YouTubeCredentials = {
-        apiKey: '',
-        accessToken: token.accessToken,
-        authKind: 'oauth',
-        expiresAt: token.expiresAt,
-      };
-      const channel = await fetchMyChannel(draft).catch(() => null);
-      onSaveYouTube({
-        ...draft,
-        channelTitle: channel?.title,
-        channelId: channel?.id,
-        validatedAt: Date.now(),
-      });
-      toast.success(channel ? `Connected to ${channel.title}.` : 'YouTube connected.');
+      const credentials = await signInWithGoogle();
+      onSaveYouTube(credentials);
+      toast.success(
+        credentials.channelTitle ? `Connected to ${credentials.channelTitle}.` : 'YouTube connected.',
+      );
     } catch (caught) {
       setError(errorText(caught, 'Could not finish the Google sign-in.'));
     } finally {
@@ -88,7 +73,7 @@ export function SignInBar({
     setBusy('twitch');
     setError('');
     try {
-      const next = await connectTwitch();
+      const next = await signInWithTwitch();
       onSaveTwitch(next);
       toast.success(`Connected as ${next.displayName ?? next.login}`);
     } catch (caught) {
@@ -164,11 +149,21 @@ export function SignInBar({
           )}
 
           {twitchIn ? (
-            <Badge variant="secondary" className="h-8 gap-1.5 px-2.5">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <Twitch className="h-3.5 w-3.5" />
-              {twitch?.displayName || twitch?.login}
-            </Badge>
+            <span className="flex items-center gap-1.5">
+              <Badge variant="secondary" className="h-8 gap-1.5 px-2.5">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <Twitch className="h-3.5 w-3.5" />
+                {twitch?.displayName || twitch?.login}
+              </Badge>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={() => onSaveTwitch(null)}
+              >
+                Sign out
+              </Button>
+            </span>
           ) : twitchSignInReady ? (
             <Button
               size="sm"

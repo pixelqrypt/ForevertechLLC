@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { EmptyState } from '@/components/ui/empty-state';
+import { IDEA_CATEGORIES } from '@/lib/growth/categories';
 import type { GrowthStore } from '@/lib/growth/state';
 import type { BacklogItem, Idea } from '@/types/twitch-growth';
 import { toast } from 'sonner';
@@ -33,8 +34,6 @@ const COLUMNS: { key: BacklogItem['status']; label: string }[] = [
   { key: 'doing', label: 'In progress' },
   { key: 'shipped', label: 'Shipped' },
 ];
-
-const CATEGORIES: Idea['category'][] = ['frontend', 'backend', 'tracking', 'design', 'content', 'other'];
 
 export function OpsBoard({ growth }: { growth: GrowthStore }) {
   const [title, setTitle] = useState('');
@@ -108,7 +107,7 @@ export function OpsBoard({ growth }: { growth: GrowthStore }) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {CATEGORIES.map((option) => (
+                {IDEA_CATEGORIES.map((option) => (
                   <SelectItem key={option} value={option}>
                     {option}
                   </SelectItem>

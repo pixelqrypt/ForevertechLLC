@@ -17,6 +17,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { uid } from '@/lib/storage';
+import { downloadBlob } from '@/lib/download';
+import { ACCEPT_VIDEO } from '@/lib/media/accept';
 import { formatBytes, parseVideoLink, youtubeThumbnail } from '@/lib/sources/url';
 import { probeBlob } from '@/lib/sources/probe';
 import { putVideoFile } from '@/lib/sources/db';
@@ -26,8 +28,6 @@ import type { VideoSource } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote, SectionHeading } from '../shared/shared';
 import { HostedVideos } from './HostedVideos';
-
-const ACCEPT = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.ogv';
 
 /** WebAssembly keeps the whole file in memory; past this a tab fails on most machines. */
 export const MAX_CONVERT_BYTES = 750 * 1024 * 1024;
@@ -198,12 +198,7 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
 
   function download() {
     if (!output) return;
-    const url = URL.createObjectURL(output);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${baseName}.mp4`;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(`${baseName}.mp4`, output);
   }
 
   return (
@@ -339,7 +334,7 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
             <input
               ref={inputRef}
               type="file"
-              accept={ACCEPT}
+              accept={ACCEPT_VIDEO}
               className="hidden"
               onChange={(event) => {
                 choose(event.target.files?.[0]);

@@ -1,15 +1,5 @@
 import { useCallback, useState } from 'react';
-import {
-  Activity,
-  Atom,
-  FileVideo,
-  Film,
-  HardDrive,
-  Radio,
-  Scissors,
-  Twitch,
-  Youtube,
-} from 'lucide-react';
+import { Activity, Atom, FileVideo, Film, Radio, Scissors, Youtube } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ClipStudio } from '@/components/twitch/clips/ClipStudio';
@@ -22,7 +12,6 @@ import { LiveHostMode } from '@/components/twitch/host/LiveHostMode';
 import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
 import { Studio } from '@/components/twitch/studio/Studio';
-import { ConnectBar } from '@/components/twitch/shared/ConnectBar';
 import { SignInBar } from '@/components/twitch/shared/SignInBar';
 import {
   SourceLibrary,
@@ -180,8 +169,6 @@ function App() {
     [engine, youtubeCredentials],
   );
 
-  const connected = Boolean(growth.credentials);
-  const youtubeConnected = Boolean(youtubeCredentials);
   const live = engine.status === 'connected';
   const capturingLabel =
     engine.platform === 'youtube' ? engine.channel || 'YouTube chat' : `#${engine.channel}`;
@@ -214,16 +201,6 @@ function App() {
 
           <div className="flex flex-col items-start gap-2 md:items-end">
             <div className="flex flex-wrap gap-1.5">
-              <Badge variant={connected ? 'default' : 'outline'} className="gap-1.5">
-                {connected ? <Twitch className="h-3 w-3" /> : <HardDrive className="h-3 w-3" />}
-                {connected ? growth.credentials?.displayName || growth.credentials?.login : 'Local-first'}
-              </Badge>
-              <Badge variant={youtubeConnected ? 'default' : 'outline'} className="gap-1.5">
-                <Youtube className="h-3 w-3" />
-                {youtubeConnected
-                  ? youtubeCredentials?.channelTitle || 'YouTube connected'
-                  : 'YouTube not connected'}
-              </Badge>
               <Badge variant={live ? 'default' : 'outline'} className="gap-1.5">
                 <Radio className="h-3 w-3" />
                 {live ? `Capturing ${capturingLabel}` : 'Not capturing'}
@@ -290,19 +267,6 @@ function App() {
             <TabsTrigger value="ops">Ops</TabsTrigger>
           </TabsList>
 
-          {/* Live and AutoClip & Publish each carry their own connect card, so
-              the global bar is hidden there: one place to connect per page. */}
-          {tab === 'live' || tab === 'studio' ? null : (
-            <div className="mb-6">
-              <ConnectBar
-                twitch={growth.credentials}
-                onSaveTwitch={growth.saveCredentials}
-                youtube={youtubeCredentials}
-                onSaveYouTube={setYouTubeCredentials}
-              />
-            </div>
-          )}
-
           {/* forceMount keeps the panel alive while another tab is open: unmounting
               it stopped the screen recorder and threw away the clips. */}
           <TabsContent
@@ -310,13 +274,7 @@ function App() {
             forceMount
             className="space-y-6 data-[state=inactive]:hidden"
           >
-            <LiveClipper
-              onAddSource={addSource}
-              twitch={growth.credentials}
-              youtube={youtubeCredentials}
-              onSaveTwitch={growth.saveCredentials}
-              onSaveYouTube={setYouTubeCredentials}
-            />
+            <LiveClipper onAddSource={addSource} />
             <LiveHostMode growth={growth} onNavigate={setTab} />
           </TabsContent>
 
