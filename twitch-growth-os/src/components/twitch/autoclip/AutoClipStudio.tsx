@@ -95,6 +95,7 @@ import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { LanguagePicker } from '../shared/LanguagePicker';
 import { downloadBlob } from '@/lib/download';
+import { readClip, readSession, saveClip, saveSession } from '@/lib/autoclip/session';
 import { Panel } from '../shared/shared';
 
 interface AutoClipStudioProps {
@@ -161,9 +162,14 @@ export function AutoClipStudio({
   const clippable = useMemo(() => sources.filter((source) => CLIPPABLE.has(source.kind)), [sources]);
   const skipped = sources.length - clippable.length;
 
+  // The page the user left: moments, transcript and settings come back with it.
+  const restored = useMemo(() => readSession(), []);
+
   const [sourceId, setSourceId] = useState(() => {
     const active = sources.find((source) => source.id === activeSourceId);
     if (active && CLIPPABLE.has(active.kind)) return active.id;
+    const saved = restored ? sources.find((item) => item.id === restored.sourceId) : null;
+    if (saved && CLIPPABLE.has(saved.kind)) return saved.id;
     return '';
   });
   const source = sources.find((item) => item.id === sourceId) ?? null;
@@ -173,7 +179,9 @@ export function AutoClipStudio({
   const [loadError, setLoadError] = useState('');
   const [durationS, setDurationS] = useState<number | null>(null);
 
-  const [settings, setSettings] = useState<AutoClipSettings>(DEFAULT_AUTOCLIP_SETTINGS);
+  const [settings, setSettings] = useState<AutoClipSettings>(
+    () => restored?.settings ?? DEFAULT_AUTOCLIP_SETTINGS,
+  );
   const [templateId, setTemplateId] = useLocalStorage<TemplateId>(
     'tgos.autoclip.template.v1',
     DEFAULT_TEMPLATE_ID,
@@ -190,16 +198,16 @@ export function AutoClipStudio({
   const matchInputRef = useRef<HTMLInputElement>(null);
   const [detecting, setDetecting] = useState(false);
   const [detectProgress, setDetectProgress] = useState(0);
-  const [candidates, setCandidates] = useState<AutoClipCandidate[]>([]);
+  const [candidates, setCandidates] = useState<AutoClipCandidate[]>(() => restored?.candidates ?? []);
   const [excluded, setExcluded] = useState<string[]>([]);
   // The time bar: a slice of the recording, and how many clips to take from it.
-  const [windowStartMs, setWindowStartMs] = useState(0);
+  const [windowStartMs, setWindowStartMs] = useState(() => restored?.windowStartMs ?? 0);
   // The slice length in whole minutes, 1 to 60.
-  const [windowMinutes, setWindowMinutes] = useState(1);
-  const [windowCount, setWindowCount] = useState(12);
+  const [windowMinutes, setWindowMinutes] = useState(() => restored?.windowMinutes ?? 1);
+  const [windowCount, setWindowCount] = useState(() => restored?.windowCount ?? 12);
   const [windowNote, setWindowNote] = useState('');
 
-  const [transcript, setTranscript] = useState('');
+  const [transcript, setTranscript] = useState(() => restored?.transcript ?? '');
   // One language for the whole app: the Live tab writes this same key, so both
   // tabs burn subtitles in the language that is actually spoken.
   const [speechLang, setSpeechLang] = useLocalStorage(SPOKEN_LANGUAGE_KEY, DEFAULT_SPOKEN_LANGUAGE);
@@ -316,26 +324,33 @@ export function AutoClipStudio({
   // Posts already sent: the check uses them to spot a clip posted twice.
   const recentPosts = useMemo(() => readHistory(), [results]);
 
+  // The source the page opened with: a restored session keeps its moments and
+  // clips instead of resetting them on the first run.
+  const lastSourceRef = useRef<string | null>(restored?.sourceId ?? null);
   useEffect(() => {
     // Another tab (or this app's own preview frame) writing to the same
     // localStorage key can empty `sources` for one render. Dropping the work
     // in progress for that is wrong: only a real source change resets it.
     if (!source && sourceId) return;
 
+    const sameSource = lastSourceRef.current === (source?.id ?? null);
+    lastSourceRef.current = source?.id ?? null;
     let cancelled = false;
     setBlob(null);
     setLoadError('');
     setDurationS(source?.durationS ?? null);
-    setCandidates([]);
-    setExcluded([]);
-    setWindowStartMs(0);
-    // A source opens on its whole length, up to the 1 hour the bar offers.
-    setWindowMinutes(Math.max(1, Math.min(60, Math.round((source?.durationS ?? 60) / 60))));
-    setWindowNote('');
-    setRenders({});
-    setRendered({});
-    setResults({});
-    setDetectProgress(0);
+    if (!sameSource) {
+      setCandidates([]);
+      setExcluded([]);
+      setWindowStartMs(0);
+      // A source opens on its whole length, up to the 1 hour the bar offers.
+      setWindowMinutes(Math.max(1, Math.min(60, Math.round((source?.durationS ?? 60) / 60))));
+      setWindowNote('');
+      setRenders({});
+      setRendered({});
+      setResults({});
+      setDetectProgress(0);
+    }
 
     if (!source) return;
 
@@ -364,6 +379,75 @@ export function AutoClipStudio({
       cancelled = true;
     };
   }, [source?.id, source?.kind]);
+
+  // The latest page state, so a pending batch can be written down at any time.
+  const latestRef = useRef({
+    sourceId,
+    candidates,
+    transcript,
+    settings,
+    windowStartMs,
+    windowMinutes,
+    windowCount,
+  });
+  latestRef.current = { sourceId, candidates, transcript, settings, windowStartMs, windowMinutes, windowCount };
+  const pendingRef = useRef<AutoClipJob[]>(restored?.pending ?? []);
+  const persist = useCallback((pending: AutoClipJob[]) => {
+    const latest = latestRef.current;
+    if (!latest.sourceId) return;
+    saveSession({ ...latest, pending, savedAt: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    persist(pendingRef.current);
+  }, [sourceId, candidates, transcript, settings, windowStartMs, windowMinutes, windowCount, persist]);
+
+  // Finished clips are files: read them back, so a reload keeps them.
+  useEffect(() => {
+    if (jobs.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const blobs: Record<string, Blob> = {};
+      const states: Record<string, RenderState> = {};
+      for (const job of jobs) {
+        const saved = await readClip(job.id);
+        if (saved) {
+          blobs[job.id] = saved;
+          states[job.id] = { status: 'done', progress: 1, size: saved.size };
+        }
+      }
+      if (cancelled || Object.keys(blobs).length === 0) return;
+      setRendered((previous) => ({ ...blobs, ...previous }));
+      setRenders((previous) => ({ ...states, ...previous }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [jobs]);
+
+  // A batch that was still running when the page closed starts again here.
+  const cutRef = useRef(cutJobs);
+  cutRef.current = cutJobs;
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current || !blob) return;
+    const waiting = pendingRef.current;
+    if (waiting.length === 0) return;
+    resumedRef.current = true;
+    toast.info(`Continuing ${waiting.length} clip${waiting.length === 1 ? '' : 's'} from before.`);
+    void cutRef.current(waiting);
+  }, [blob]);
+
+  // A closed tab stops the cut, so ask first while a batch is running.
+  useEffect(() => {
+    if (!rendering) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [rendering]);
 
   async function detect(): Promise<AutoClipCandidate[] | null> {
     if (!blob) return null;
@@ -450,6 +534,9 @@ export function AutoClipStudio({
       return;
     }
     setRendering(true);
+    // Written down before the first cut, so a closed tab can resume this batch.
+    pendingRef.current = list.filter((job) => !rendered[job.id]);
+    persist(pendingRef.current);
     try {
       let clipsWithoutCaptions = 0;
       /** Rendered clips of this batch, sent once the whole batch is cut. */
@@ -508,6 +595,9 @@ export function AutoClipStudio({
             },
           });
           setRendered((previous) => ({ ...previous, [job.id]: clip }));
+          void saveClip(job.id, clip);
+          pendingRef.current = pendingRef.current.filter((item) => item.id !== job.id);
+          persist(pendingRef.current);
           if (autoOn) {
             rememberPreview(job.id, clip);
             patchSend(job.id, { size: clip.size, progress: 0 });
@@ -532,6 +622,8 @@ export function AutoClipStudio({
             },
           }));
           if (autoOn) patchSend(job.id, { stage: 'failed', message });
+          pendingRef.current = pendingRef.current.filter((item) => item.id !== job.id);
+          persist(pendingRef.current);
         }
       }
       if (finished.length > 0) {
@@ -564,6 +656,8 @@ export function AutoClipStudio({
     } finally {
       setRendering(false);
       setRenderStage(null);
+      pendingRef.current = [];
+      persist([]);
     }
   }
 
@@ -1860,6 +1954,10 @@ export function AutoClipStudio({
                     : targets.enabled && targets.platforms.length > 0
                       ? 'Drag the two ends, set how many clips you want, then press Cut and auto-send. Each line on the bar is a found moment.'
                       : 'Drag the two ends and press Pick best clips. Turn on “Auto-send finished clips” in step 1 to cut and send them in one press.'}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Clips keep cutting when you switch tabs. If you close this browser tab, the page
+                  picks up the batch where it stopped when you open it again.
                 </p>
             </div>
             {candidates.length === 0 ? (

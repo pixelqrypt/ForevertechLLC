@@ -334,7 +334,13 @@ function App() {
             />
           </TabsContent>
 
-          <TabsContent value="studio" className="space-y-6">
+          {/* forceMount keeps a running clip batch alive while another tab is
+              open: unmounting it threw away the queue and the finished clips. */}
+          <TabsContent
+            value="studio"
+            forceMount
+            className="space-y-6 data-[state=inactive]:hidden"
+          >
             <Studio
               sources={sources}
               activeSourceId={activeSourceId}
