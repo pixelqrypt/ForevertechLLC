@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -36,7 +37,9 @@ import {
   terminateFFmpeg,
   type RenderStage,
 } from '@/lib/autoclip/ffmpeg';
-import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
+import { memeBottomReserve, memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
+import { MEME_PRESETS } from '@/lib/autoclip/meme-presets';
+import { SOUND_EFFECTS, soundEffect, type SoundEffectId } from '@/lib/autoclip/sound';
 import { sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { languageLabel } from '@/lib/autoclip/language';
@@ -229,8 +232,11 @@ export function LiveClipper({
   const [mode, setMode] = useState<'auto' | 'manual'>('auto');
   const [clipSeconds, setClipSeconds] = useState(30);
   const [aspect, setAspect] = useLocalStorage<AspectChoice>('tgos.live.aspect.v1', 'vertical');
-  const [memeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
-  const [memeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
+  const [memeTop, setMemeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
+  const [memeBottom, setMemeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
+  // The same funny lines and sound as AutoClip step 5, so both cut alike.
+  const [soundId, setSoundId] = useLocalStorage<SoundEffectId>('tgos.autoclip.sound.v1', 'none');
+  const [soundVolume, setSoundVolume] = useLocalStorage<number>('tgos.autoclip.sound-volume.v1', 0.8);
   const [surface, setSurface] = useState<CaptureSurface | null>(null);
   const [audioSource, setAudioSource] = useState<'screen' | 'mic' | null>(null);
   const [micBusy, setMicBusy] = useState(false);
@@ -288,6 +294,7 @@ export function LiveClipper({
   const clipSecondsRef = useRef(clipSeconds);
   const aspectRef = useRef(aspect);
   const memeRef = useRef(meme);
+  const soundRef = useRef({ effect: soundId, volume: soundVolume });
   const clipsRef = useRef<LiveClip[]>([]);
   const keywordsRef = useRef<string[]>(keywords);
   const speechLangRef = useRef(speechLang);
@@ -324,6 +331,9 @@ export function LiveClipper({
   useEffect(() => {
     memeRef.current = meme;
   }, [meme]);
+  useEffect(() => {
+    soundRef.current = { effect: soundId, volume: soundVolume };
+  }, [soundId, soundVolume]);
   useEffect(() => {
     clipsRef.current = clips;
   }, [clips]);
@@ -621,6 +631,7 @@ export function LiveClipper({
           maxDimension: LIVE_CUT_MAX_DIMENSION,
           fps: LIVE_CUT_FPS,
           meme: memeIsEmpty(memeRef.current) ? null : memeRef.current,
+          sound: { effect: soundRef.current.effect, volume: soundRef.current.volume },
           cues: liveCues,
           buildCaptions:
             liveCues.length > 0
@@ -631,6 +642,8 @@ export function LiveClipper({
                     clipStartMs: offsets.startMs,
                     templateId: templateIdRef.current,
                     accent: accentRef.current,
+                    // Captions move up so the meme's bottom line stays readable.
+                    reservedBottom: memeBottomReserve(memeRef.current, width, height),
                   })
               : undefined,
           onProgress: (ratio) => patch({ progress: ratio }),
@@ -1659,6 +1672,91 @@ export function LiveClipper({
                 </p>
               </div>
 
+              <div className="space-y-2 rounded-lg border p-2.5">
+                <Label className="text-xs">Funny line and sound (optional)</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  Shared with AutoClip step 5: one place sets both. The lines burn over every live
+                  cut; the sound mixes under its own audio.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {MEME_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      title={`${preset.top} / ${preset.bottom}`}
+                      onClick={() => {
+                        setMemeTop(preset.top);
+                        setMemeBottom(preset.bottom);
+                      }}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="live-meme-top" className="text-[11px]">
+                      Top line
+                    </Label>
+                    <Input
+                      id="live-meme-top"
+                      value={memeTop}
+                      onChange={(event) => setMemeTop(event.target.value)}
+                      placeholder="WHEN THE CLIP FINALLY LANDS"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="live-meme-bottom" className="text-[11px]">
+                      Bottom line
+                    </Label>
+                    <Input
+                      id="live-meme-bottom"
+                      value={memeBottom}
+                      onChange={(event) => setMemeBottom(event.target.value)}
+                      placeholder="GG"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {SOUND_EFFECTS.map((effect) => (
+                    <Button
+                      key={effect.id}
+                      type="button"
+                      size="sm"
+                      variant={soundId === effect.id ? 'default' : 'outline'}
+                      className="h-7 px-2 text-[11px]"
+                      title={effect.note}
+                      onClick={() => setSoundId(effect.id)}
+                    >
+                      {effect.label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">{soundEffect(soundId).note}</p>
+                {soundId !== 'none' ? (
+                  <div className="space-y-1">
+                    <Label htmlFor="live-sound-volume" className="text-[11px]">
+                      Effect volume · {Math.round(soundVolume * 100)}%
+                    </Label>
+                    <input
+                      id="live-sound-volume"
+                      type="range"
+                      min={10}
+                      max={150}
+                      step={5}
+                      value={Math.round(soundVolume * 100)}
+                      onChange={(event) => setSoundVolume(Number(event.target.value) / 100)}
+                      className="w-full accent-primary"
+                    />
+                  </div>
+                ) : null}
+              </div>
+
               {speechState === 'unsupported' ? (
                 <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -1779,6 +1877,23 @@ export function LiveClipper({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium">{clip.title}</p>
+                          {clip.caption ? (
+                            <details className="mt-1">
+                              <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                                Title and post text made from the subtitles
+                              </summary>
+                              <div className="mt-1 space-y-1 rounded-md bg-muted/40 p-2 text-[11px]">
+                                <p>
+                                  <span className="text-muted-foreground">Title: </span>
+                                  {clip.title}
+                                </p>
+                                <p className="line-clamp-4 whitespace-pre-wrap">
+                                  <span className="text-muted-foreground">Post text: </span>
+                                  In this clip: {clip.caption}
+                                </p>
+                              </div>
+                            </details>
+                          ) : null}
                           <p className="text-xs text-muted-foreground">
                             {clip.seconds}s · {(clip.size / 1024 / 1024).toFixed(1)} MB ·{' '}
                             {new Date(clip.createdAt).toLocaleTimeString()} ·{' '}

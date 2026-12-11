@@ -12,6 +12,7 @@
  * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
+import { tagsFromCaption } from '@/lib/autoclip/plan';
 import {
   finishSend,
   markDestinations,
@@ -184,10 +185,15 @@ export function liveClipMetadata(
     .filter(Boolean)
     .join('\n');
 
+  // Tags come from the words in the clip, so a viewer can find it by its scene.
+  const tags = new Set<string>(['live clip', 'stream highlight', 'shorts', 'clips']);
+  for (const word of tagsFromCaption(said)) tags.add(word);
+  if (handle) tags.add(handle);
+
   return {
     title: `${clip.title}${handle ? ` — ${handle}` : ''}`,
     description,
-    tags: ['live clip', 'stream highlight', handle].filter((tag): tag is string => Boolean(tag)),
+    tags: [...tags].slice(0, 15),
     privacy,
     categoryId: '20',
   };
