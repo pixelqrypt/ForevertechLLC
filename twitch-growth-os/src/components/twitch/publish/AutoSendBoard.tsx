@@ -145,6 +145,18 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
             {learnedOrder.length > 0 ? (
               <p>Order now: {learnedOrder.map(platformLabel).join(' → ')}</p>
             ) : null}
+            {learn.platforms.length > 0 ? (
+              <ul className="space-y-0.5">
+                {learn.platforms.map((row) => (
+                  <li key={row.platform}>
+                    {platformLabel(row.platform)}: {row.accepted} of {row.answers} accepted
+                    {row.answers > 0
+                      ? ` · last ${row.lastOk ? 'took the clip' : 'refused it'}`
+                      : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <p>
               {learn.bestHour === null
                 ? 'Best hour so far: not known yet.'
