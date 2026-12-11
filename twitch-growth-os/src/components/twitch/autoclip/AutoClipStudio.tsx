@@ -96,6 +96,8 @@ interface AutoClipStudioProps {
   youtubeCredentials: YouTubeCredentials | null;
   /** Destinations saved by the Studio tab's one connection card. */
   targets: AutoPublishConfig;
+  /** Writes the spacing back to the same saved settings. */
+  onChangeTargets: (config: AutoPublishConfig) => void;
 }
 
 interface RenderState {
@@ -151,6 +153,7 @@ export function AutoClipStudio({
   activeSourceId,
   youtubeCredentials,
   targets,
+  onChangeTargets,
 }: AutoClipStudioProps) {
   const clippable = useMemo(() => sources.filter((source) => CLIPPABLE.has(source.kind)), [sources]);
   const skipped = sources.length - clippable.length;
@@ -245,6 +248,8 @@ export function AutoClipStudio({
   );
   const windowRange = { startMs: barStart, endMs: barEnd, count: windowCount };
   const insideWindow = inWindow(candidates, windowRange).length;
+  // Same numbers the senders use, so the line under the picks is true.
+  const spacingNow = paceSummary(targets, Date.now());
   const topFit = useMemo(
     () => fitMemeText(meme.top.toUpperCase(), frame.width, frame.height),
     [meme.top, frame.width, frame.height],
@@ -1030,6 +1035,58 @@ export function AutoClipStudio({
               </div>
 
               {detecting ? <Progress value={detectProgress * 100} /> : null}
+
+              {targets.enabled ? (
+                <div className="space-y-2 rounded-lg border p-2.5">
+                  <Label className="text-xs">
+                    Spacing (so the platforms keep accepting posts)
+                  </Label>
+                  <div className="flex flex-wrap gap-2">
+                    <div className="w-40">
+                      <Select
+                        value={String(targets.gapMinutes)}
+                        onValueChange={(value) =>
+                          onChangeTargets({ ...targets, gapMinutes: Number(value) })
+                        }
+                      >
+                        <SelectTrigger className="h-9">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="5">5 min apart</SelectItem>
+                          <SelectItem value="10">10 min apart</SelectItem>
+                          <SelectItem value="20">20 min apart</SelectItem>
+                          <SelectItem value="30">30 min apart</SelectItem>
+                          <SelectItem value="60">60 min apart</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="w-44">
+                      <Select
+                        value={String(targets.perDay)}
+                        onValueChange={(value) =>
+                          onChangeTargets({ ...targets, perDay: Number(value) })
+                        }
+                      >
+                        <SelectTrigger className="h-9">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="2">2 clips a day</SelectItem>
+                          <SelectItem value="3">3 clips a day</SelectItem>
+                          <SelectItem value="4">4 clips a day</SelectItem>
+                          <SelectItem value="6">6 clips a day</SelectItem>
+                          <SelectItem value="8">8 clips a day</SelectItem>
+                          <SelectItem value="12">12 clips a day</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {`Used today: ${spacingNow.used} of ${spacingNow.limit}. The next clip waits until ${formatSlotTime(spacingNow.nextAt)}. Each platform's own daily cap is checked before a post.`}
+                  </p>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
 

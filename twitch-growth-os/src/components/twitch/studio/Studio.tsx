@@ -118,6 +118,7 @@ export function Studio({
         activeSourceId={activeSourceId}
         youtubeCredentials={youtubeCredentials}
         targets={config}
+        onChangeTargets={setConfig}
       />
 
       <LiveClipsPanel

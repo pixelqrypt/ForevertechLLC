@@ -8,7 +8,7 @@
  * page and a single relay field covers all of them. The card never shows a
  * destination as ready when it is not.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -35,7 +35,6 @@ import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { PLATFORM_LIMITS } from '@/lib/publish/brain';
-import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
 import { isSiteRelay } from '@/lib/publish/relay';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
 import { fetchMyChannel } from '@/lib/youtube/api';
@@ -58,13 +57,6 @@ export function PublishTargets({
 }: PublishTargetsProps) {
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
-  // Keeps "used today" and the next free time honest while the card is open.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const pace = paceSummary(config, now);
 
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
@@ -337,54 +329,6 @@ export function PublishTargets({
             })}
           </div>
         </div>
-
-        {config.enabled ? (
-          <div className="space-y-2 rounded-lg border p-2.5">
-            <Label className="text-xs">Spacing (so the platforms keep accepting posts)</Label>
-            <div className="flex flex-wrap gap-2">
-              <div className="w-40">
-                <Select
-                  value={String(config.gapMinutes)}
-                  onValueChange={(value) => onChange({ ...config, gapMinutes: Number(value) })}
-                >
-                  <SelectTrigger className="h-9">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="5">5 min apart</SelectItem>
-                    <SelectItem value="10">10 min apart</SelectItem>
-                    <SelectItem value="20">20 min apart</SelectItem>
-                    <SelectItem value="30">30 min apart</SelectItem>
-                    <SelectItem value="60">60 min apart</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="w-44">
-                <Select
-                  value={String(config.perDay)}
-                  onValueChange={(value) => onChange({ ...config, perDay: Number(value) })}
-                >
-                  <SelectTrigger className="h-9">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="2">2 clips a day</SelectItem>
-                    <SelectItem value="3">3 clips a day</SelectItem>
-                    <SelectItem value="4">4 clips a day</SelectItem>
-                    <SelectItem value="6">6 clips a day</SelectItem>
-                    <SelectItem value="8">8 clips a day</SelectItem>
-                    <SelectItem value="12">12 clips a day</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Used today: {pace.used} of {pace.limit}. The next clip waits until{' '}
-              {formatSlotTime(pace.nextAt)}. YouTube takes about six uploads a day, so six is the
-              safe ceiling there.
-            </p>
-          </div>
-        ) : null}
 
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer text-xs font-medium">
