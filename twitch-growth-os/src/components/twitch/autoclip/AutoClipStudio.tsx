@@ -122,6 +122,11 @@ interface RenderState {
 
 const CLIPPABLE = new Set(['file', 'direct']);
 
+/** A slice length in plain words, so "1:00" can never read as an hour. */
+function sliceLengthLabel(minutes: number): string {
+  return minutes === 60 ? '1 hr' : `${minutes} min`;
+}
+
 /** One meme line in the preview tile; the render itself is drawn by libass. */
 function MemePreviewLine({ lines, fontSize }: { lines: string[]; fontSize: number }) {
   if (lines.length === 0) return null;
@@ -189,7 +194,8 @@ export function AutoClipStudio({
   const [excluded, setExcluded] = useState<string[]>([]);
   // The time bar: a slice of the recording, and how many clips to take from it.
   const [windowStartMs, setWindowStartMs] = useState(0);
-  const [windowEndMs, setWindowEndMs] = useState(0);
+  // The slice length in whole minutes, 1 to 60.
+  const [windowMinutes, setWindowMinutes] = useState(1);
   const [windowCount, setWindowCount] = useState(12);
   const [windowNote, setWindowNote] = useState('');
 
@@ -241,32 +247,41 @@ export function AutoClipStudio({
     () => buildJobs(candidates.filter((candidate) => !excluded.includes(candidate.id)), cues),
     [candidates, excluded, cues],
   );
-  // The bar spans the recording when its length is known, else the last moment.
+  // The known end of the recording: the file's own length, or the last moment.
+  // 0 means the length is not known yet, so the slice is not capped.
   const recordingMs = useMemo(() => {
     const fromSource = durationS ? Math.round(durationS * 1000) : 0;
     const fromCandidates = candidates.reduce((max, candidate) => Math.max(max, candidate.endMs), 0);
-    return Math.max(60_000, fromSource, fromCandidates);
+    return Math.max(0, fromSource, fromCandidates);
   }, [durationS, candidates]);
-  const barStart = Math.max(0, Math.min(windowStartMs, recordingMs - 60_000));
-  // The slice starts at 1 hour of a long recording, never more: the bar offers 1 minute to 1 hour.
-  const barEnd = Math.min(
-    recordingMs,
-    Math.max(
-      windowEndMs > 0 ? Math.min(windowEndMs, barStart + 60 * 60_000) : barStart + 60 * 60_000,
-      barStart + 60_000,
-    ),
+  const sliceMinutes = Math.max(1, Math.min(60, windowMinutes));
+  const barStart = Math.max(
+    0,
+    recordingMs > 0 ? Math.min(windowStartMs, Math.max(0, recordingMs - 60_000)) : windowStartMs,
   );
+  // The slice is the length the user chose, and a known recording stops it at its end.
+  const barEnd =
+    recordingMs > 0
+      ? Math.min(recordingMs, barStart + sliceMinutes * 60_000)
+      : barStart + sliceMinutes * 60_000;
+  // The bar covers the recording, or the chosen slice while its length is unknown.
+  const barSpanMs = Math.max(recordingMs, barEnd, 60_000);
+  // The To slider can reach the end of the recording, or 1 hour from the start.
+  const toMaxMs = Math.max(
+    barStart + 60_000,
+    recordingMs > 0 ? Math.min(recordingMs, barStart + 60 * 60_000) : barStart + 60 * 60_000,
+  );
+  const sliceCapped = recordingMs > 0 && barEnd - barStart < sliceMinutes * 60_000;
   /** Sets the slice length in whole minutes, 1 to 60; the recording caps it. */
   const setWindowLength = useCallback(
     (minutes: number) => {
       const clamped = Math.max(1, Math.min(60, Math.round(minutes) || 1));
-      const wanted = clamped * 60_000;
-      const end = Math.min(recordingMs, barStart + wanted);
-      setWindowEndMs(end);
+      setWindowMinutes(clamped);
+      const capped = recordingMs > 0 && recordingMs - barStart < clamped * 60_000;
       setWindowNote(
-        end - barStart < wanted
-          ? `The recording ends at ${timestampLabel(end)}, so the slice is ${timestampLabel(end - barStart)}.`
-          : `Slice set to ${clamped} minute${clamped === 1 ? '' : 's'}.`,
+        capped
+          ? `The recording ends at ${timestampLabel(recordingMs)}, so the slice is ${timestampLabel(recordingMs - barStart)}.`
+          : `Slice set to ${clamped === 60 ? '1 hour' : `${clamped} minute${clamped === 1 ? '' : 's'}`}.`,
       );
     },
     [barStart, recordingMs],
@@ -314,7 +329,8 @@ export function AutoClipStudio({
     setCandidates([]);
     setExcluded([]);
     setWindowStartMs(0);
-    setWindowEndMs(0);
+    // A source opens on its whole length, up to the 1 hour the bar offers.
+    setWindowMinutes(Math.max(1, Math.min(60, Math.round((source?.durationS ?? 60) / 60))));
     setWindowNote('');
     setRenders({});
     setRendered({});
@@ -371,7 +387,10 @@ export function AutoClipStudio({
       setCandidates(found);
       setExcluded([]);
       setWindowStartMs(0);
-      setWindowEndMs(0);
+      // The bar opens on every moment it found, up to the 1 hour it offers.
+      setWindowMinutes(
+        Math.max(1, Math.min(60, Math.ceil((found[found.length - 1]?.endMs ?? 0) / 60_000))),
+      );
       setWindowNote('');
       setRenders({});
       setRendered({});
@@ -415,7 +434,9 @@ export function AutoClipStudio({
     setCandidates(found);
     setExcluded([]);
     setWindowStartMs(0);
-    setWindowEndMs(0);
+    setWindowMinutes(
+      Math.max(1, Math.min(60, Math.ceil((found[found.length - 1]?.endMs ?? 0) / 60_000))),
+    );
     setWindowNote('');
     setRenders({});
     setRendered({});
@@ -1697,15 +1718,15 @@ export function AutoClipStudio({
                   <span
                     className="absolute inset-y-0 border-x-2 border-primary bg-primary/20"
                     style={{
-                      left: `${(barStart / recordingMs) * 100}%`,
-                      width: `${((barEnd - barStart) / recordingMs) * 100}%`,
+                      left: `${(barStart / barSpanMs) * 100}%`,
+                      width: `${((barEnd - barStart) / barSpanMs) * 100}%`,
                     }}
                   />
                   {candidates.map((candidate) => (
                     <span
                       key={candidate.id}
                       className="absolute inset-y-1 w-0.5 bg-foreground/50"
-                      style={{ left: `${Math.min(99, (candidate.startMs / recordingMs) * 100)}%` }}
+                      style={{ left: `${Math.min(99, (candidate.startMs / barSpanMs) * 100)}%` }}
                     />
                   ))}
                 </div>
@@ -1715,7 +1736,7 @@ export function AutoClipStudio({
                     <input
                       type="range"
                       min={0}
-                      max={recordingMs}
+                      max={Math.max(0, barSpanMs - 60_000)}
                       step={30_000}
                       value={barStart}
                       onChange={(event) =>
@@ -1732,17 +1753,16 @@ export function AutoClipStudio({
                     <input
                       type="range"
                       min={0}
-                      max={Math.min(recordingMs, barStart + 60 * 60_000)}
+                      max={toMaxMs}
                       step={30_000}
                       value={barEnd}
-                      onChange={(event) =>
-                        setWindowEndMs(
-                          Math.min(
-                            recordingMs,
-                            Math.max(Number(event.target.value), barStart + 60_000),
-                          ),
-                        )
-                      }
+                      onChange={(event) => {
+                        const end = Math.max(
+                          Number(event.target.value),
+                          barStart + 60_000,
+                        );
+                        setWindowLength(Math.max(1, Math.round((end - barStart) / 60_000)));
+                      }}
                       className="w-full accent-primary"
                       aria-label="Window end"
                     />
@@ -1750,14 +1770,16 @@ export function AutoClipStudio({
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="space-y-1 text-[11px] text-muted-foreground">
-                    <span className="block">Slice length · {timestampLabel(barEnd - barStart)}</span>
+                    <span className="block">
+                      Slice length · {sliceCapped ? timestampLabel(barEnd - barStart) : sliceLengthLabel(sliceMinutes)}
+                    </span>
                     <input
                       type="number"
                       min={1}
                       max={60}
-                      value={Math.max(1, Math.round((barEnd - barStart) / 60_000))}
-                      onChange={(event) => setWindowLength(Math.round(Number(event.target.value)) || 1)}
-                      className="block h-8 w-24 rounded-md border border-input bg-background px-2 text-sm"
+                      value={sliceMinutes}
+                      onChange={(event) => setWindowLength(Number(event.target.value) || 1)}
+                      className="block h-8 w-20 rounded-md border border-input bg-background px-2 text-sm"
                       aria-label="Slice length in minutes"
                     />
                   </label>
@@ -1766,7 +1788,7 @@ export function AutoClipStudio({
                       <Button
                         key={minutes}
                         size="sm"
-                        variant="outline"
+                        variant={sliceMinutes === minutes ? 'default' : 'outline'}
                         className="h-7 px-2 text-[11px]"
                         onClick={() => setWindowLength(minutes)}
                       >
@@ -1826,12 +1848,11 @@ export function AutoClipStudio({
                   </div>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  {windowNote ||
-                    (candidates.length === 0
-                      ? 'Find moments first: press “Find moments and cut” above, or paste a transcript and press Find spoken words. Each moment adds one line to this bar.'
-                      : targets.enabled && targets.platforms.length > 0
-                        ? 'Drag the two ends, set how many clips you want, then press Cut and auto-send. Each line on the bar is a found moment.'
-                        : 'Drag the two ends and press Pick best clips. Turn on “Auto-send finished clips” in step 1 to cut and send them in one press.')}
+                  {candidates.length === 0
+                    ? 'Find moments first: press “Find moments and cut” above, or paste a transcript and press Find spoken words. Each moment adds one line to this bar.'
+                    : targets.enabled && targets.platforms.length > 0
+                      ? 'Drag the two ends, set how many clips you want, then press Cut and auto-send. Each line on the bar is a found moment.'
+                      : 'Drag the two ends and press Pick best clips. Turn on “Auto-send finished clips” in step 1 to cut and send them in one press.'}
                 </p>
             </div>
             {candidates.length === 0 ? (
