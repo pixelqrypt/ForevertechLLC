@@ -27,7 +27,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/empty-state';
 import {
@@ -41,6 +40,8 @@ import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
 import { sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { languageLabel } from '@/lib/autoclip/language';
+import { canTranslate, translateCues } from '@/lib/autoclip/translate';
+import { LanguagePicker } from '../shared/LanguagePicker';
 import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
@@ -48,7 +49,6 @@ import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/liv
 import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
 import {
   DEFAULT_KEYWORDS,
-  SPEECH_LANGUAGES,
   findSpokenKeyword,
   formatKeywordInput,
   parseKeywordInput,
@@ -248,6 +248,10 @@ export function LiveClipper({
     formatKeywordInput(DEFAULT_KEYWORDS),
   );
   const [speechLang, setSpeechLang] = useLocalStorage('tgos.live.speech-lang.v1', 'en-US');
+  // Translated captions for live clips, burned under the spoken line.
+  const [translateLive, setTranslateLive] = useLocalStorage('tgos.live.translate.v1', false);
+  const [liveTargetLang, setLiveTargetLang] = useLocalStorage('tgos.live.translate-to.v1', 'es-ES');
+  const [liveTranslateNote, setLiveTranslateNote] = useState('');
   const [spokenOn, setSpokenOn] = useState(true);
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [heard, setHeard] = useState('');
@@ -295,6 +299,11 @@ export function LiveClipper({
   const captionsOnRef = useRef(captionsOn);
   const templateIdRef = useRef(templateId);
   const accentRef = useRef(accent);
+  // Read inside a cut, where the newest values arrive through a ref.
+  const liveTranslateRef = useRef({ on: translateLive, to: liveTargetLang, from: speechLang });
+  useEffect(() => {
+    liveTranslateRef.current = { on: translateLive, to: liveTargetLang, from: speechLang };
+  }, [translateLive, liveTargetLang, speechLang]);
 
   useEffect(() => {
     keywordsRef.current = keywords;
@@ -560,7 +569,7 @@ export function LiveClipper({
       );
       const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
       // Cues are in the recording's own time, like every other render input.
-      const liveCues =
+      const spokenForCut =
         captionsOnRef.current
           ? spokenCues(cut.startMs, windowEnd).map((cue) => ({
               ...cue,
@@ -568,6 +577,28 @@ export function LiveClipper({
               endMs: cue.endMs - cut.segmentStartMs,
             }))
           : [];
+      // The same words, with the user's second language under them.
+      let liveCues = spokenForCut;
+      const translation = liveTranslateRef.current;
+      if (translation.on && spokenForCut.length > 0) {
+        try {
+          liveCues = await translateCues(
+            spokenForCut,
+            translation.from,
+            translation.to,
+            { onNote: setLiveTranslateNote },
+          );
+          const filled = liveCues.filter((cue) => cue.translation).length;
+          setLiveTranslateNote(
+            filled === liveCues.length
+              ? `Translated ${filled} caption line${filled === 1 ? '' : 's'} into ${languageLabel(translation.to)}.`
+              : `Translated ${filled} of ${liveCues.length} caption lines. The rest stay in the spoken language.`,
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'The translation failed.';
+          setLiveTranslateNote(message);
+        }
+      }
 
       if (!ffmpegSupported()) {
         await finishCut(
@@ -1548,18 +1579,6 @@ export function LiveClipper({
                   <Speech className="h-3.5 w-3.5" />
                   {spokenOn ? 'Listening for words' : 'Word listening off'}
                 </Button>
-                <Select value={speechLang} onValueChange={setSpeechLang}>
-                  <SelectTrigger className="h-8 w-[168px] text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SPEECH_LANGUAGES.map((language) => (
-                      <SelectItem key={language.value} value={language.value}>
-                        {language.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
                 {live ? (
                   <Badge variant={speechState === 'listening' ? 'default' : 'outline'}>
                     {speechState === 'listening'
@@ -1609,10 +1628,36 @@ export function LiveClipper({
                 {KEYWORD_LEAD_MS / 1000} s up to {KEYWORD_TAIL_MS / 1000} s after the word, once per
                 10 s.
               </p>
-              <p className="text-[11px] text-muted-foreground">
-                The burned subtitles use {languageLabel(speechLang)} — the same language as AutoClip
-                step 6.
-              </p>
+              <div className="space-y-2 rounded-lg border p-2.5">
+                <Label className="text-xs">Language, subtitles and translation</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  The Live tab and AutoClip use one language: pick it here and step 6 of AutoClip
+                  shows the same one.
+                </p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="space-y-1 text-[11px] text-muted-foreground">
+                    <span className="block">Language the stream speaks</span>
+                    <LanguagePicker value={speechLang} onChange={setSpeechLang} />
+                  </div>
+                  <div className="space-y-1 text-[11px] text-muted-foreground">
+                    <span className="block">Translate captions to</span>
+                    <LanguagePicker value={liveTargetLang} onChange={setLiveTargetLang} />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Checkbox
+                    checked={translateLive}
+                    onCheckedChange={(checked) => setTranslateLive(checked === true)}
+                  />
+                  Burn the translation under each spoken line
+                </label>
+                <p className="text-[11px] text-muted-foreground">
+                  {liveTranslateNote ||
+                    (canTranslate()
+                      ? `When a live clip is cut, its lines are translated from ${languageLabel(speechLang)} to ${languageLabel(liveTargetLang)} with the translator built into this browser. Same audio as the cut; nothing is uploaded.`
+                      : 'This browser has no built-in translator, so live captions stay in the spoken language. Chrome and Edge 138 or newer have one.')}
+                </p>
+              </div>
 
               {speechState === 'unsupported' ? (
                 <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">

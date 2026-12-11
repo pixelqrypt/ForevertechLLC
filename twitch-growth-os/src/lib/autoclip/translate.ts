@@ -12,6 +12,8 @@
  * server by this code.
  */
 
+import type { Cue } from './types';
+
 type Availability = 'unavailable' | 'downloadable' | 'downloading' | 'available';
 
 export interface TranslatorInstance {
@@ -53,15 +55,18 @@ export interface TranslateOptions {
 }
 
 /**
- * Translate every line, in order. The result has the same length as the input,
- * so it can be matched to subtitle lines one for one.
+ * One translator per language pair, kept open. A live cut makes several calls
+ * in a row, and building a translator each time would download and reload the
+ * model again.
  */
-export async function translateLines(
-  lines: string[],
+let cached: { key: string; instance: TranslatorInstance } | null = null;
+
+/** Open (once) the translator for a pair and report its state. */
+export async function openTranslator(
   from: string,
   to: string,
-  options: TranslateOptions = {},
-): Promise<string[]> {
+  onNote?: (note: string) => void,
+): Promise<TranslatorInstance> {
   const translatorApi = api();
   if (!translatorApi) {
     throw new Error(
@@ -73,7 +78,9 @@ export async function translateLines(
   if (sourceLanguage === targetLanguage) {
     throw new Error('Pick two different languages: the stream language and the one you want.');
   }
-  if (lines.length === 0) return [];
+
+  const key = `${sourceLanguage}:${targetLanguage}`;
+  if (cached?.key === key) return cached.instance;
 
   const state = await translatorApi.availability({ sourceLanguage, targetLanguage });
   if (state === 'unavailable') {
@@ -82,7 +89,7 @@ export async function translateLines(
     );
   }
 
-  options.onNote?.(
+  onNote?.(
     state === 'available'
       ? 'Translating with the browser…'
       : 'Downloading the language model once — this can take a minute.',
@@ -97,7 +104,7 @@ export async function translateLines(
         monitor.addEventListener('downloadprogress', (event) => {
           const loaded = (event as ProgressEvent).loaded;
           if (typeof loaded === 'number') {
-            options.onNote?.(
+            onNote?.(
               `Downloading the language model · ${Math.min(100, Math.round(loaded * 100))}%`,
             );
           }
@@ -111,14 +118,52 @@ export async function translateLines(
     );
   }
 
-  const out: string[] = [];
-  try {
-    for (let index = 0; index < lines.length; index += 1) {
-      options.onNote?.(`Translating line ${index + 1} of ${lines.length}…`);
-      out.push((await translator.translate(lines[index])).trim());
+  cached = { key, instance: translator };
+  return translator;
+}
+
+/**
+ * Translate every subtitle line, in order, and keep the times. The panel uses
+ * this for live clips: the burned translation follows the spoken line.
+ */
+export async function translateCues(
+  cues: Cue[],
+  from: string,
+  to: string,
+  options: TranslateOptions = {},
+): Promise<Cue[]> {
+  if (cues.length === 0) return cues;
+  const translator = await openTranslator(from, to, options.onNote);
+  const out: Cue[] = [];
+  for (let index = 0; index < cues.length; index += 1) {
+    options.onNote?.(`Translating line ${index + 1} of ${cues.length}…`);
+    try {
+      const text = (await translator.translate(cues[index].text)).trim();
+      out.push(text ? { ...cues[index], translation: text } : cues[index]);
+    } catch {
+      // One line that will not translate keeps the spoken words; the rest go on.
+      out.push(cues[index]);
     }
-  } finally {
-    translator.destroy?.();
+  }
+  return out;
+}
+
+/**
+ * Translate every line, in order. The result has the same length as the input,
+ * so it can be matched to subtitle lines one for one.
+ */
+export async function translateLines(
+  lines: string[],
+  from: string,
+  to: string,
+  options: TranslateOptions = {},
+): Promise<string[]> {
+  if (lines.length === 0) return [];
+  const translator = await openTranslator(from, to, options.onNote);
+  const out: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    options.onNote?.(`Translating line ${index + 1} of ${lines.length}…`);
+    out.push((await translator.translate(lines[index])).trim());
   }
   return out;
 }
