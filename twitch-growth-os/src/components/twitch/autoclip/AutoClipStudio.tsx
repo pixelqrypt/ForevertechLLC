@@ -1798,7 +1798,6 @@ export function AutoClipStudio({
                       }
                       className="block h-8 w-20 rounded-md border border-input bg-background px-2 text-sm"
                       aria-label="Clips in this slice"
-                      disabled={candidates.length === 0}
                     />
                   </label>
                   <div className="flex flex-wrap gap-2">
