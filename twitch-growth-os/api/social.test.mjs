@@ -30,6 +30,7 @@ async function call(req) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -249,6 +250,112 @@ describe('instagram resume', () => {
     expect(payload.url).toContain('instagram.com/p/xyz');
     expect(calls.some((href) => /\/igbiz\/media$/.test(href))).toBe(false);
   }, 15_000);
+
+  it('waits for an upload that is still processing instead of publishing it', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    const calls = [];
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      calls.push(href);
+      if (href.includes('/c-5')) {
+        return new Response(JSON.stringify({ status_code: 'IN_PROGRESS' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const waiting = call(
+      request({ method: 'GET', query: { instagram: 'c-5' }, headers: { authorization: 'Bearer tok' } }),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const response = await waiting;
+
+    const payload = response.json();
+    expect(payload).toMatchObject({ ok: false, pending: true, containerId: 'c-5' });
+    expect(payload.message).toMatch(/still working/);
+    expect(calls.some((href) => href.includes('/media_publish'))).toBe(false);
+    expect(calls.some((href) => /\/igbiz\/media$/.test(href))).toBe(false);
+  }, 20_000);
+
+  it('asks media_publish again when Instagram answers 9007', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    let publishes = 0;
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      if (href.includes('/media_publish')) {
+        publishes += 1;
+        if (publishes < 3) {
+          return new Response(
+            JSON.stringify({
+              error: { message: 'Media ID is not available', code: 9007, type: 'OAuthException' },
+            }),
+            { status: 400 },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'ig-3' }), { status: 200 });
+      }
+      if (href.includes('fields=permalink')) {
+        return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/ready/' }), {
+          status: 200,
+        });
+      }
+      if (href.includes('/c-7')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const running = call(
+      request({ method: 'GET', query: { instagram: 'c-7' }, headers: { authorization: 'Bearer tok' } }),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const response = await running;
+
+    expect(response.json()).toMatchObject({ ok: true, platform: 'instagram', id: 'ig-3' });
+    expect(publishes).toBe(3);
+  }, 20_000);
+
+  it('names 9007 in plain words when the upload never becomes ready', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      if (href.includes('/media_publish')) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Media ID is not available', code: 9007, type: 'OAuthException' },
+          }),
+          { status: 400 },
+        );
+      }
+      if (href.includes('/c-8')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const running = call(
+      request({ method: 'GET', query: { instagram: 'c-8' }, headers: { authorization: 'Bearer tok' } }),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const response = await running;
+
+    const payload = response.json();
+    expect(payload.ok).toBe(false);
+    expect(payload.pending).toBeUndefined();
+    expect(payload.message).toMatch(/9007/);
+    expect(payload.message).toMatch(/Press Post to Instagram again/);
+  }, 20_000);
 });
 
 describe('facebook refusal', () => {

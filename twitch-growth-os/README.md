@@ -511,8 +511,11 @@ because a Vercel function refuses a body over 4.5 MB and both networks fetch the
 themselves. The temporary copy is deleted when every destination said yes. Instagram often needs
 more than one function's 60 seconds to process a clip. When it is still working at the end of the
 wait, the result says so and keeps the upload's container; the studio then asks
-`/api/social?instagram=<containerId>` every 20 seconds for up to four minutes, and the relay
-publishes the moment Instagram says it is finished. The clip is never sent twice.
+`/api/social?instagram=<containerId>` every 20 seconds for up to four minutes. Each of those
+calls reads Instagram's status again before it publishes, and asks `media_publish` again if
+Instagram answers code 9007 ("Media ID is not available") — that code means the upload is not
+ready yet, not that the clip is bad. The relay publishes the moment Instagram says it is
+finished. The clip is never sent twice.
 
 Set these in Vercel → Settings → Environment Variables, then redeploy:
 

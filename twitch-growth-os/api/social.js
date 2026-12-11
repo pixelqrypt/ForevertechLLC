@@ -17,8 +17,10 @@
  *        Every destination here takes a clip of ALL_PLATFORM_MAX_SECONDS or less.
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
  *   GET ?instagram=<containerId> → { ok, id?, url?, pending?, containerId?, message }
- *        Publishes an upload that was still processing. The browser calls it
- *        again on a timer, so a slow upload finishes without a second send.
+ *        Waits for an upload that was still processing, then publishes it. The
+ *        browser calls it again on a timer, so a slow upload finishes without
+ *        a second send. It never publishes an upload Instagram has not finished:
+ *        that answer is code 9007, “Media ID is not available”.
  *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
  *        Reads /me with the token, so a user token is named before a post.
  *        A user token that holds pages_show_list is read through /me/accounts
@@ -475,12 +477,48 @@ function instagramPending(containerId) {
   return pending;
 }
 
-/** Publishes a container Instagram says is finished, then reads its link. */
+/**
+ * How many times media_publish is asked again. Instagram reports FINISHED a
+ * moment before its own publish step accepts the upload, so the first call can
+ * answer 9007 even when everything is in order.
+ */
+const PUBLISH_TRIES = 4;
+const PUBLISH_RETRY_MS = 2500;
+
+/** 9007 is Instagram's "this upload is not ready to publish" answer. */
+function notReadyYet(error) {
+  if (error?.code === 9007) return true;
+  return /media id is not available|\(code 9007\)/i.test(String(error?.message || ''));
+}
+
+/**
+ * Publishes a container Instagram says is finished, then reads its link.
+ * A 9007 is asked again a few times before it becomes the answer, because
+ * Instagram keeps working on the upload for a moment after FINISHED.
+ */
 async function publishInstagram(config, containerId, accessToken) {
-  const published = await graph(`/${config.instagramId}/media_publish`, {
-    method: 'POST',
-    form: new URLSearchParams({ creation_id: containerId, access_token: accessToken }),
-  });
+  let published = null;
+  let refusal = '';
+  for (let attempt = 0; attempt < PUBLISH_TRIES; attempt += 1) {
+    if (attempt > 0) await sleep(PUBLISH_RETRY_MS);
+    try {
+      published = await graph(`/${config.instagramId}/media_publish`, {
+        method: 'POST',
+        form: new URLSearchParams({ creation_id: containerId, access_token: accessToken }),
+      });
+      break;
+    } catch (error) {
+      if (!notReadyYet(error)) throw error;
+      refusal = error instanceof Error ? error.message : '';
+    }
+  }
+  if (!published) {
+    const failure = new Error(
+      `Instagram could not use this upload: ${refusal || 'Media ID is not available'} The upload was not ready when the publish call went out, or it is older than 24 hours. Press Post to Instagram again to send the clip again.`,
+    );
+    failure.code = 9007;
+    throw failure;
+  }
   const mediaId = String(published.id || '');
   if (!mediaId) throw new Error('Instagram published the clip but returned no id.');
 
@@ -616,7 +654,12 @@ export default async function handler(request, response) {
     }
     try {
       const resolved = await pageTokenFor(config);
-      const posted = await publishInstagram(config, container, resolved.token);
+      // The status is read again first: publishing an upload Instagram has not
+      // finished is what answers code 9007.
+      const posted = await postInstagram(config, {
+        token: resolved.token,
+        containerId: container,
+      });
       sendJson(response, 200, {
         ok: true,
         platform: 'instagram',
