@@ -407,6 +407,7 @@ src/lib/publish/limits.ts         Platform daily caps + the ledger that keeps au
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
 src/lib/autoclip/window.ts        Time bar: best moments inside a chosen slice
+src/lib/autoclip/translate.ts     Built-in browser translator: lines in, lines out
 src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
 src/lib/live/segment.ts           Recording segment offsets, rotation rule, timers
 src/components/twitch/live/LiveClipper.tsx  Live panel: capture, buffer, auto-cut, clips
@@ -438,7 +439,9 @@ src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling
 `tgos.sessions.v1`, `tgos.active-session.v1`, `tgos.ctas.v1`, `tgos.ideas.v1`,
 `tgos.polls.v1`, `tgos.backlog.v1`, `tgos.twitch.v1`, `tgos.youtube.v1`, `tgos.sources.v1`,
 `tgos.active-source.v1`, `tgos.autoclip.template.v1`, `tgos.autoclip.accent.v1`,
-`tgos.autoclip.meme-top.v1`, `tgos.autoclip.meme-bottom.v1`, `tgos.autoclip.sound.v1`,
+`tgos.autoclip.translation.v1` (your own translation lines), `tgos.autoclip.target-lang.v1`
+(the language the built-in translator writes in), `tgos.autoclip.meme-top.v1`,
+`tgos.autoclip.meme-bottom.v1`, `tgos.autoclip.sound.v1`,
 `tgos.autoclip.sound-volume.v1`, `tgos.live.clips.v1`,
 `tgos.publish.auto.v1` (the merged tab's destinations, privacy, relay and auto-send switch),
 `tgos.publish.results.v1` (what was sent, per clip), `tgos.publish.activity.v1` (the live

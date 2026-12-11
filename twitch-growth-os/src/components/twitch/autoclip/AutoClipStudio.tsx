@@ -32,8 +32,10 @@ import {
   DEFAULT_SPOKEN_LANGUAGE,
   SPOKEN_LANGUAGE_KEY,
   TRANSLATION_KEY,
+  languageLabel,
   withTranslations,
 } from '@/lib/autoclip/language';
+import { canTranslate, translateLines } from '@/lib/autoclip/translate';
 import { candidatesFromKeywordCues, mergeCandidates } from '@/lib/autoclip/keyword-cues';
 import { DEFAULT_KEYWORDS, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
 import {
@@ -202,6 +204,10 @@ export function AutoClipStudio({
   const [speechLang, setSpeechLang] = useLocalStorage(SPOKEN_LANGUAGE_KEY, DEFAULT_SPOKEN_LANGUAGE);
   // The user's own translation lines. Nothing is translated by the app.
   const [translationText, setTranslationText] = useLocalStorage(TRANSLATION_KEY, '');
+  // The language the translated lines are in, for the built-in translator.
+  const [targetLang, setTargetLang] = useLocalStorage('tgos.autoclip.target-lang.v1', 'es-ES');
+  const [translating, setTranslating] = useState(false);
+  const [translateNote, setTranslateNote] = useState('');
   const spokenCues = useMemo(
     () => (transcript.trim() ? parseSubtitles(transcript) : []),
     [transcript],
@@ -519,6 +525,34 @@ export function AutoClipStudio({
     } finally {
       setRendering(false);
       setRenderStage(null);
+    }
+  }
+
+  /** Translate every subtitle line with the browser's own translator. */
+  async function translateCues() {
+    if (cues.length === 0) {
+      toast.error('Paste the subtitle lines first — the translation follows them.');
+      return;
+    }
+    setTranslating(true);
+    setTranslateNote('');
+    try {
+      const out = await translateLines(
+        cues.map((cue) => cue.text),
+        speechLang,
+        targetLang,
+        { onNote: setTranslateNote },
+      );
+      setTranslationText(out.join('\n'));
+      const done = `Translated ${out.length} line${out.length === 1 ? '' : 's'} with the browser.`;
+      setTranslateNote(done);
+      toast.success(done);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The translation failed.';
+      setTranslateNote(message);
+      toast.error(message);
+    } finally {
+      setTranslating(false);
     }
   }
 
@@ -1421,8 +1455,39 @@ export function AutoClipStudio({
                     ) : null}
                   </summary>
                   <div className="mt-3 space-y-1.5">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="space-y-1 text-[11px] text-muted-foreground">
+                        <span className="block">Translate from</span>
+                        <span className="block h-9 pt-2 text-xs text-foreground">
+                          {languageLabel(speechLang)}
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-[11px] text-muted-foreground">
+                        <span className="block">Translate to</span>
+                        <LanguagePicker value={targetLang} onChange={setTargetLang} />
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={() => void translateCues()}
+                        disabled={translating || cues.length === 0}
+                      >
+                        {translating ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        Translate
+                      </Button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {translateNote ||
+                        (canTranslate()
+                          ? 'Uses the translator built into this browser. It downloads a language model once; no account, no key, and nothing is sent to a server.'
+                          : 'This browser has no built-in translator. Chrome and Edge 138 or newer have one, or paste your own translation below.')}
+                    </p>
+
                     <Label htmlFor="own-translation" className="text-xs">
-                      One translated line per subtitle line
+                      Or write the lines yourself: one translated line per subtitle line
                     </Label>
                     <Textarea
                       id="own-translation"
