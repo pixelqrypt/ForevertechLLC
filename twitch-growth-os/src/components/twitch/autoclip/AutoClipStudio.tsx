@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  AudioLines,
   CheckCircle2,
   Download,
+  FileText,
   Film,
   Loader2,
   Music,
@@ -28,6 +30,7 @@ import { loadSourceBlob } from '@/lib/sources/blob';
 import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url';
 import { detectFromAudio } from '@/lib/autoclip/detect';
 import { cuesInWindow, parseSubtitles } from '@/lib/autoclip/transcript';
+import { cuesToSrt, transcribeFile } from '@/lib/autoclip/transcribe';
 import {
   DEFAULT_SPOKEN_LANGUAGE,
   SPOKEN_LANGUAGE_KEY,
@@ -208,6 +211,10 @@ export function AutoClipStudio({
   const [targetLang, setTargetLang] = useLocalStorage('tgos.autoclip.target-lang.v1', 'es-ES');
   const [translating, setTranslating] = useState(false);
   const [translateNote, setTranslateNote] = useState('');
+  // Speech to text of the selected file, done on this device.
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcribeNote, setTranscribeNote] = useState('');
+  const captionInputRef = useRef<HTMLInputElement>(null);
   const spokenCues = useMemo(
     () => (transcript.trim() ? parseSubtitles(transcript) : []),
     [transcript],
@@ -525,6 +532,55 @@ export function AutoClipStudio({
     } finally {
       setRendering(false);
       setRenderStage(null);
+    }
+  }
+
+  /** Hear the selected video and fill the line box from its speech. */
+  async function transcribeSource() {
+    if (!blob) {
+      toast.error('Pick a video source with sound first.');
+      return;
+    }
+    setTranscribing(true);
+    setTranscribeNote('');
+    try {
+      const result = await transcribeFile(blob, {
+        language: speechLang,
+        onNote: setTranscribeNote,
+      });
+      setTranscript(cuesToSrt(result.cues));
+      const heard =
+        result.heardSeconds < 60
+          ? `${Math.max(1, result.heardSeconds)} seconds`
+          : `${Math.max(1, Math.round(result.heardSeconds / 60))} minutes`;
+      const done = result.truncated
+        ? `Heard the first ${heard} and wrote ${result.cues.length} caption lines. A longer file stops at 30 minutes.`
+        : `Wrote ${result.cues.length} caption lines from ${heard} of sound.`;
+      setTranscribeNote(done);
+      toast.success(done);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The transcription failed.';
+      setTranscribeNote(message);
+      toast.error(message);
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  /** Captions that already exist: read a .srt or .vtt beside the video. */
+  async function loadCaptionFile(file: File) {
+    try {
+      const text = await file.text();
+      if (parseSubtitles(text).length === 0) {
+        toast.error('That file has no subtitle times this app can read. Use .srt or .vtt.');
+        return;
+      }
+      setTranscript(text);
+      const done = `Loaded ${file.name}.`;
+      setTranscribeNote(done);
+      toast.success(done);
+    } catch {
+      toast.error('That file could not be read.');
     }
   }
 
@@ -1398,8 +1454,8 @@ export function AutoClipStudio({
               </CardTitle>
               <CardDescription>
                 Pick the language the stream speaks, the way Twitch does. The Live tab hears speech in
-                it. A finished video file cannot be heard by this browser, so its caption lines come
-                from the text you paste.
+                it. A finished video is heard on this device by the free Whisper model, or you paste its
+                lines or load its .srt file.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -1416,6 +1472,45 @@ export function AutoClipStudio({
                 <Label htmlFor="autoclip-transcript" className="text-xs">
                   Lines for this video (.srt, .vtt or plain text)
                 </Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void transcribeSource()}
+                    disabled={!blob || transcribing}
+                  >
+                    {transcribing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <AudioLines className="h-3.5 w-3.5" />
+                    )}
+                    Hear this video
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => captionInputRef.current?.click()}
+                    disabled={transcribing}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Load .srt / .vtt
+                  </Button>
+                  <input
+                    ref={captionInputRef}
+                    type="file"
+                    accept=".srt,.vtt,text/vtt,application/x-subrip"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void loadCaptionFile(file);
+                    }}
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {transcribeNote ||
+                    'Hear this video: speech to text on this device with the free Whisper model. The first run downloads about 80 MB, then it works offline. Sound never leaves your computer.'}
+                </p>
                 <Textarea
                   id="autoclip-transcript"
                   value={transcript}
