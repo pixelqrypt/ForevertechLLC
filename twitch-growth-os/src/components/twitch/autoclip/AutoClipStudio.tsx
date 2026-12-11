@@ -28,8 +28,14 @@ import { loadSourceBlob } from '@/lib/sources/blob';
 import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url';
 import { detectFromAudio } from '@/lib/autoclip/detect';
 import { cuesInWindow, parseSubtitles } from '@/lib/autoclip/transcript';
+import {
+  DEFAULT_SPOKEN_LANGUAGE,
+  SPOKEN_LANGUAGE_KEY,
+  TRANSLATION_KEY,
+  withTranslations,
+} from '@/lib/autoclip/language';
 import { candidatesFromKeywordCues, mergeCandidates } from '@/lib/autoclip/keyword-cues';
-import { DEFAULT_KEYWORDS, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
+import { DEFAULT_KEYWORDS, SPEECH_LANGUAGES, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
 import {
   assFromTemplate,
   CLIP_TEMPLATES,
@@ -171,7 +177,31 @@ export function AutoClipStudio({
   const [excluded, setExcluded] = useState<string[]>([]);
 
   const [transcript, setTranscript] = useState('');
-  const cues = useMemo(() => (transcript.trim() ? parseSubtitles(transcript) : []), [transcript]);
+  // One language for the whole app: the Live tab writes this same key, so both
+  // tabs burn subtitles in the language that is actually spoken.
+  const [speechLang, setSpeechLang] = useLocalStorage(SPOKEN_LANGUAGE_KEY, DEFAULT_SPOKEN_LANGUAGE);
+  // The user's own translation lines. Nothing is translated by the app.
+  const [translationText, setTranslationText] = useLocalStorage(TRANSLATION_KEY, '');
+  const spokenCues = useMemo(
+    () => (transcript.trim() ? parseSubtitles(transcript) : []),
+    [transcript],
+  );
+  const translated = useMemo(
+    () => withTranslations(spokenCues, translationText),
+    [spokenCues, translationText],
+  );
+  const cues = translated.cues;
+  const translationLineCount = translationText.split(/\r?\n/).filter((line) => line.trim()).length;
+  const translationNote =
+    cues.length === 0
+      ? 'Paste a transcript above first. The translation follows its subtitle lines.'
+      : !translationText.trim()
+        ? 'Optional: paste one translated line per subtitle line, or a full .srt with the same times. It burns under each line, smaller.'
+        : translated.match === 'none'
+          ? `Your translation has ${translationLineCount} line${translationLineCount === 1 ? '' : 's'} and the subtitles have ${cues.length}. Match the counts, or paste a .srt with times.`
+          : `${translated.filled} of ${translated.total} subtitle lines have a translation. It burns under the spoken line in smaller text.`;
+  const translationProblem =
+    cues.length > 0 && Boolean(translationText.trim()) && translated.match === 'none';
   const [keywordText, setKeywordText] = useLocalStorage(
     'tgos.live.keywords.v1',
     formatKeywordInput(DEFAULT_KEYWORDS),
@@ -1106,9 +1136,12 @@ export function AutoClipStudio({
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">6 · Transcript (optional)</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-base">
+                6 · Subtitles, language and translation
+              </CardTitle>
               <CardDescription>
-                Paste an .srt / .vtt file or transcript text. Captions and titles come only from these lines.
+                Paste an .srt / .vtt file or transcript text. Captions and titles come only from these
+                lines. Your own translation can burn under them.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -1128,6 +1161,53 @@ export function AutoClipStudio({
                     Clear
                   </Button>
                 ) : null}
+              </div>
+
+              <div className="space-y-2 border-t pt-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Spoken language</Label>
+                  <Select value={speechLang} onValueChange={setSpeechLang}>
+                    <SelectTrigger className="h-9 text-xs sm:w-72">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SPEECH_LANGUAGES.map((language) => (
+                        <SelectItem key={language.value} value={language.value}>
+                          {language.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    The words burned on the clip. The Live tab hears Twitch speech in this same
+                    language, so both tabs show the same words.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="own-translation" className="text-xs">
+                    Your own translation (optional)
+                  </Label>
+                  <Textarea
+                    id="own-translation"
+                    value={translationText}
+                    onChange={(event) => setTranslationText(event.target.value)}
+                    rows={3}
+                    className="font-mono text-xs"
+                    placeholder={
+                      'one translated line per subtitle line, in any language\nya volvimos'
+                    }
+                  />
+                  <p
+                    className={
+                      translationProblem
+                        ? 'rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-[11px] text-amber-800'
+                        : 'text-[11px] text-muted-foreground'
+                    }
+                  >
+                    {translationNote}
+                  </p>
+                </div>
               </div>
 
               <div className="space-y-2 border-t pt-3">

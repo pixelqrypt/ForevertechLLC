@@ -48,7 +48,10 @@ cards below it are the same steps with every setting exposed, for when you want 
    stretches; it does **not** understand speech, and the UI says so.
 3. **Captions.** Paste an `.srt`/`.vtt` (or transcript text). Cues inside each window are
    word-wrapped into an ASS document and burned in with libass. No transcript means no captions
-   and no invented titles.
+   and no invented titles. The **spoken language** is one stored value shared with the Live tab,
+   so Twitch speech and a pasted transcript are described the same way. **Your own translation**
+   (one line per subtitle line, or a full `.srt` with the same times) burns under each line in
+   smaller text. Nothing is machine-translated.
 4. **Look.** Pick one of six caption templates — Impact, Pill, Top hook, Minimal, Neon, Brand —
    each a real libass style (font size scaled to the canvas, outline, box or shadow, placement).
    **Match a screenshot** reads an image on this device, finds its most vivid colour and uses it
@@ -188,7 +191,8 @@ is not found automatically: press the button, or say the word.
 
 **AutoClip & Publish** is one tab, numbered top to bottom: **1** connect and choose where clips go,
 **2** pick a recording and press **Find moments and cut**, **3** detection settings, **4** caption
-look, **5** funny line and sound, **6** transcript, then the clips the **Live** panel finished.
+look, **5** funny line and sound, **6** subtitles, language and translation, then the clips the
+**Live** panel finished.
 Setting an account up once covers both kinds of clip. There is no second tab and no duplicate
 connect list: the global connect bar is hidden on **Live** and **AutoClip & Publish**, because each
 of those pages already carries its own connect card at the top.

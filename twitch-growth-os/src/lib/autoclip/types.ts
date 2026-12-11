@@ -11,6 +11,11 @@ export interface Cue {
   startMs: number;
   endMs: number;
   text: string;
+  /**
+   * The user's own translation of `text`. When set, it burns under the spoken
+   * line in smaller text. It is never generated: only words the user pasted.
+   */
+  translation?: string;
 }
 
 export type AspectChoice = 'vertical' | 'landscape' | 'square';

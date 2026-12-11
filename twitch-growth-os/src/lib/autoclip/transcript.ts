@@ -250,6 +250,8 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
   const alignment = style.alignment ?? 2;
   const spacing = style.spacing ?? 0;
   const maxChars = style.maxCharsPerLine ?? MAX_LINE_CHARS;
+  // A translation sits under the spoken line and is never the main read.
+  const translationSize = Math.max(18, Math.round(fontSize * 0.66));
 
   const header = [
     '[Script Info]',
@@ -274,7 +276,11 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
 
     let text = cleanText(cue.text);
     if (!text) continue;
-    if (style.uppercase) text = text.toUpperCase();
+    let translation = cue.translation ? cleanText(cue.translation) : '';
+    if (style.uppercase) {
+      text = text.toUpperCase();
+      translation = translation.toUpperCase();
+    }
 
     // One cue can need more than MAX_LINES lines. Splitting it into chained
     // dialogue events keeps every word on screen at a readable width instead of
@@ -300,7 +306,16 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
 
       // Escape each line on its own: `\N` is libass's hard line break and must
       // survive unescaped, or the captions show a literal backslash-N.
-      const body = group.map(escapeAssText).join('\\N');
+      const spokenBody = group.map(escapeAssText).join('\\N');
+      // The translation belongs to the whole cue, so every timed part of a long
+      // cue shows it. Two lines at a smaller size, under the spoken words.
+      const translationBody = translation
+        ? `{\\fs${translationSize}}${wrapLines(translation, Math.round(maxChars * 1.15))
+            .slice(0, 2)
+            .map(escapeAssText)
+            .join('\\N')}`
+        : '';
+      const body = translationBody ? `${spokenBody}\\N${translationBody}` : spokenBody;
       events.push(
         `Dialogue: 0,${assTimestamp(cursor - clipStartMs)},${assTimestamp(endMs - clipStartMs)},AutoClip,,0,0,0,,${body}`,
       );

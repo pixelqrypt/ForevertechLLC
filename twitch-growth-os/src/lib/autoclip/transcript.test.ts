@@ -177,6 +177,25 @@ describe('buildAss', () => {
     expect(shown).toBe(long);
   });
 
+  it('burns the user’s translation under the spoken line, smaller', () => {
+    const ass = buildAss(
+      [
+        {
+          startMs: 0,
+          endMs: 2000,
+          text: 'we are so back',
+          translation: 'ya volvimos',
+        },
+      ],
+      { width: 1080, height: 1920, clipStartMs: 0 },
+    );
+
+    const dialogue = ass.split('\n').find((line) => line.startsWith('Dialogue:')) ?? '';
+    // Spoken line first, then the translation at a smaller font size.
+    expect(dialogue).toContain('we are so back\\N{\\fs');
+    expect(dialogue).toContain('ya volvimos');
+  });
+
   it('honours a custom font name', () => {
     const ass = buildAss([], {
       width: 1080,

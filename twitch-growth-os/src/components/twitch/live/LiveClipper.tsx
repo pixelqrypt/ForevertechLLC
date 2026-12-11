@@ -40,6 +40,7 @@ import {
 import { memeIsEmpty, type MemeText } from '@/lib/autoclip/meme';
 import { sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
+import { languageLabel } from '@/lib/autoclip/language';
 import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
 import { connectGoogle, googleSignInReady } from '@/lib/connections/google-oauth';
 import { connectTwitch, twitchSignInReady } from '@/lib/connections/twitch-oauth';
@@ -1607,6 +1608,10 @@ export function LiveClipper({
                 speakers are on. It cannot listen to the captured tab directly. A hit cuts the last{' '}
                 {KEYWORD_LEAD_MS / 1000} s up to {KEYWORD_TAIL_MS / 1000} s after the word, once per
                 10 s.
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                The burned subtitles use {languageLabel(speechLang)} — the same language as AutoClip
+                step 6.
               </p>
 
               {speechState === 'unsupported' ? (
