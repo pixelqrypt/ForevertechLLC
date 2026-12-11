@@ -256,14 +256,18 @@ export function AutoClipStudio({
     return Math.max(60_000, fromSource, fromCandidates);
   }, [durationS, candidates]);
   const barStart = Math.max(0, Math.min(windowStartMs, recordingMs - 60_000));
+  // The slice starts at 1 hour of a long recording, never more: the bar offers 1 minute to 1 hour.
   const barEnd = Math.min(
     recordingMs,
-    Math.max(windowEndMs > 0 ? windowEndMs : recordingMs, barStart + 60_000),
+    Math.max(
+      windowEndMs > 0 ? Math.min(windowEndMs, barStart + 60 * 60_000) : barStart + 60 * 60_000,
+      barStart + 60_000,
+    ),
   );
-  /** Sets the slice length in whole minutes, 1 to 360; the recording caps it. */
+  /** Sets the slice length in whole minutes, 1 to 60; the recording caps it. */
   const setWindowLength = useCallback(
     (minutes: number) => {
-      const clamped = Math.max(1, Math.min(360, Math.round(minutes) || 1));
+      const clamped = Math.max(1, Math.min(60, Math.round(minutes) || 1));
       const wanted = clamped * 60_000;
       const end = Math.min(recordingMs, barStart + wanted);
       setWindowEndMs(end);
@@ -1736,7 +1740,7 @@ export function AutoClipStudio({
                     <input
                       type="range"
                       min={0}
-                      max={recordingMs}
+                      max={Math.min(recordingMs, barStart + 60 * 60_000)}
                       step={30_000}
                       value={barEnd}
                       onChange={(event) =>
@@ -1758,7 +1762,7 @@ export function AutoClipStudio({
                     <input
                       type="number"
                       min={1}
-                      max={360}
+                      max={60}
                       value={Math.max(1, Math.round((barEnd - barStart) / 60_000))}
                       onChange={(event) => setWindowLength(Math.round(Number(event.target.value)) || 1)}
                       className="block h-8 w-24 rounded-md border border-input bg-background px-2 text-sm"
@@ -1766,7 +1770,7 @@ export function AutoClipStudio({
                     />
                   </label>
                   <div className="flex flex-wrap gap-1">
-                    {[1, 5, 15, 60, 360].map((minutes) => (
+                    {[1, 5, 15, 30, 60].map((minutes) => (
                       <Button
                         key={minutes}
                         size="sm"
@@ -1774,13 +1778,13 @@ export function AutoClipStudio({
                         className="h-7 px-2 text-[11px]"
                         onClick={() => setWindowLength(minutes)}
                       >
-                        {minutes === 60 ? '1 hr' : minutes === 360 ? '6 hrs' : `${minutes} min`}
+                        {minutes === 60 ? '1 hr' : `${minutes} min`}
                       </Button>
                     ))}
                   </div>
                   <p className="max-w-xs text-[11px] text-muted-foreground">
                     {windowNote ||
-                      '1 minute to 6 hours. A slice longer than the recording stops at its end.'}
+                      '1 minute to 1 hour. A slice longer than the recording stops at its end.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
