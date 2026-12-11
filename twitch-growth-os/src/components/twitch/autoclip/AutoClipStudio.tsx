@@ -35,7 +35,7 @@ import {
   withTranslations,
 } from '@/lib/autoclip/language';
 import { candidatesFromKeywordCues, mergeCandidates } from '@/lib/autoclip/keyword-cues';
-import { DEFAULT_KEYWORDS, SPEECH_LANGUAGES, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
+import { DEFAULT_KEYWORDS, formatKeywordInput, parseKeywordInput } from '@/lib/live/keywords';
 import {
   assFromTemplate,
   CLIP_TEMPLATES,
@@ -88,6 +88,7 @@ import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
+import { LanguagePicker } from '../shared/LanguagePicker';
 import { Panel } from '../shared/shared';
 
 interface AutoClipStudioProps {
@@ -1359,21 +1360,37 @@ export function AutoClipStudio({
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                6 · Subtitles, language and translation
+                6 · Language, subtitles and translation
               </CardTitle>
               <CardDescription>
-                Paste an .srt / .vtt file or transcript text. Captions and titles come only from these
-                lines. Your own translation can burn under them.
+                Pick the language the stream speaks, the way Twitch does. The Live tab hears speech in
+                it. A finished video file cannot be heard by this browser, so its caption lines come
+                from the text you paste.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              <Textarea
-                value={transcript}
-                onChange={(event) => setTranscript(event.target.value)}
-                rows={5}
-                placeholder={'00:01:02,500 --> 00:01:06,000\nwe are so back'}
-                className="font-mono text-xs"
-              />
+              <div className="space-y-1.5">
+                <Label className="text-xs">Language the stream speaks</Label>
+                <LanguagePicker value={speechLang} onChange={setSpeechLang} />
+                <p className="text-[11px] text-muted-foreground">
+                  Search it by name. The words burned on the clip use this language, and the Live
+                  tab listens for speech in the same one.
+                </p>
+              </div>
+
+              <div className="space-y-1.5 border-t pt-3">
+                <Label htmlFor="autoclip-transcript" className="text-xs">
+                  Lines for this video (.srt, .vtt or plain text)
+                </Label>
+                <Textarea
+                  id="autoclip-transcript"
+                  value={transcript}
+                  onChange={(event) => setTranscript(event.target.value)}
+                  rows={5}
+                  placeholder={'00:01:02,500 --> 00:01:06,000\nwe are so back'}
+                  className="font-mono text-xs"
+                />
+              </div>
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>
                   {cues.length} cue{cues.length === 1 ? '' : 's'} parsed
@@ -1386,26 +1403,6 @@ export function AutoClipStudio({
               </div>
 
               <div className="space-y-2 border-t pt-3">
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Spoken language</Label>
-                  <Select value={speechLang} onValueChange={setSpeechLang}>
-                    <SelectTrigger className="h-9 text-xs sm:w-72">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SPEECH_LANGUAGES.map((language) => (
-                        <SelectItem key={language.value} value={language.value}>
-                          {language.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[11px] text-muted-foreground">
-                    The words burned on the clip. The Live tab hears Twitch speech in this same
-                    language, so both tabs show the same words.
-                  </p>
-                </div>
-
                 <details ref={translationBoxRef} className="rounded-lg border p-3">
                   <summary className="cursor-pointer text-xs font-medium">
                     Your own translation (optional)
