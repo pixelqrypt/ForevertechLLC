@@ -210,6 +210,11 @@ export function AutoClipStudio({
           : `${translated.filled} of ${translated.total} subtitle lines have a translation. It burns under the spoken line in smaller text.`;
   const translationProblem =
     cues.length > 0 && Boolean(translationText.trim()) && translated.match === 'none';
+  // A count that does not match opens the box: that is where it is fixed.
+  const translationBoxRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (translationProblem && translationBoxRef.current) translationBoxRef.current.open = true;
+  }, [translationProblem]);
   const [keywordText, setKeywordText] = useLocalStorage(
     'tgos.live.keywords.v1',
     formatKeywordInput(DEFAULT_KEYWORDS),
@@ -1243,30 +1248,48 @@ export function AutoClipStudio({
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="own-translation" className="text-xs">
+                <details ref={translationBoxRef} className="rounded-lg border p-3">
+                  <summary className="cursor-pointer text-xs font-medium">
                     Your own translation (optional)
-                  </Label>
-                  <Textarea
-                    id="own-translation"
-                    value={translationText}
-                    onChange={(event) => setTranslationText(event.target.value)}
-                    rows={3}
-                    className="font-mono text-xs"
-                    placeholder={
-                      'one translated line per subtitle line, in any language\nya volvimos'
-                    }
-                  />
-                  <p
-                    className={
-                      translationProblem
-                        ? 'rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-[11px] text-amber-800'
-                        : 'text-[11px] text-muted-foreground'
-                    }
-                  >
-                    {translationNote}
-                  </p>
-                </div>
+                    {translationText.trim() && cues.length > 0 ? (
+                      <span
+                        className={
+                          translationProblem
+                            ? 'ml-2 text-[11px] font-normal text-amber-700'
+                            : 'ml-2 text-[11px] font-normal text-muted-foreground'
+                        }
+                      >
+                        {translationProblem
+                          ? 'line counts do not match'
+                          : `${translated.filled} of ${translated.total} lines filled`}
+                      </span>
+                    ) : null}
+                  </summary>
+                  <div className="mt-3 space-y-1.5">
+                    <Label htmlFor="own-translation" className="text-xs">
+                      One translated line per subtitle line
+                    </Label>
+                    <Textarea
+                      id="own-translation"
+                      value={translationText}
+                      onChange={(event) => setTranslationText(event.target.value)}
+                      rows={3}
+                      className="font-mono text-xs"
+                      placeholder={
+                        'one translated line per subtitle line, in any language\nya volvimos'
+                      }
+                    />
+                    <p
+                      className={
+                        translationProblem
+                          ? 'rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-[11px] text-amber-800'
+                          : 'text-[11px] text-muted-foreground'
+                      }
+                    >
+                      {translationNote}
+                    </p>
+                  </div>
+                </details>
               </div>
 
               <div className="space-y-2 border-t pt-3">
