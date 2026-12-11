@@ -1441,15 +1441,15 @@ export function AutoClipStudio({
                     : 'Encoding the clip…'}
               </p>
             ) : null}
-            {candidates.length > 0 ? (
-              <div className="mb-3 space-y-2 rounded-lg border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-medium">Time bar</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {insideWindow} of {candidates.length} moment
-                    {candidates.length === 1 ? '' : 's'} start in this slice
-                  </p>
-                </div>
+            <div className="mb-3 space-y-2 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium">Time bar</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {candidates.length === 0
+                    ? 'No moments yet — this bar fills when moments are found'
+                    : `${insideWindow} of ${candidates.length} moment${candidates.length === 1 ? '' : 's'} start in this slice`}
+                </p>
+              </div>
                 <div className="relative h-7 overflow-hidden rounded-md bg-muted">
                   <span
                     className="absolute inset-y-0 border-x-2 border-primary bg-primary/20"
@@ -1482,6 +1482,7 @@ export function AutoClipStudio({
                       }
                       className="w-full accent-primary"
                       aria-label="Window start"
+                      disabled={candidates.length === 0}
                     />
                   </label>
                   <label className="space-y-1 text-[11px] text-muted-foreground">
@@ -1502,6 +1503,7 @@ export function AutoClipStudio({
                       }
                       className="w-full accent-primary"
                       aria-label="Window end"
+                      disabled={candidates.length === 0}
                     />
                   </label>
                 </div>
@@ -1520,15 +1522,17 @@ export function AutoClipStudio({
                       }
                       className="block h-8 w-20 rounded-md border border-input bg-background px-2 text-sm"
                       aria-label="Clips in this slice"
+                      disabled={candidates.length === 0}
                     />
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={pickWindow}>
+                    <Button size="sm" onClick={pickWindow} disabled={candidates.length === 0}>
                       Pick best clips
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={candidates.length === 0}
                       onClick={() => {
                         setExcluded([]);
                         setWindowNote('');
@@ -1540,10 +1544,11 @@ export function AutoClipStudio({
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   {windowNote ||
-                    'Drag the two ends, set how many clips you want, then press Pick best clips. Each line on the bar is a found moment.'}
+                    (candidates.length === 0
+                      ? 'Find moments first: press “Find moments and cut” above, or paste a transcript and press Find spoken words. Each moment adds one line to this bar.'
+                      : 'Drag the two ends, set how many clips you want, then press Pick best clips. Each line on the bar is a found moment.')}
                 </p>
-              </div>
-            ) : null}
+            </div>
             {candidates.length === 0 ? (
               <EmptyState
                 title="No moments yet"
