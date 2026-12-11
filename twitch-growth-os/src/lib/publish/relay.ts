@@ -10,9 +10,13 @@ interface RelayRow {
   containerId?: unknown;
 }
 
-/** How often a clip whose Instagram upload is still processing is checked again. */
-const RESUME_ROUNDS = 3;
-const RESUME_WAIT_MS = 15_000;
+/**
+ * A Vercel function must answer inside 60 s, and Instagram often needs longer
+ * to process a clip. The relay therefore answers "still working" and the same
+ * upload is asked about again here, on a timer, until Instagram finishes.
+ */
+const CHECK_ROUNDS = 12;
+const CHECK_WAIT_MS = 20_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -173,6 +177,38 @@ export async function postToSiteRelay(
     return toResults(Array.isArray(rows) ? (rows as RelayRow[]) : [], platforms);
   };
 
+  /** Asks the relay about an Instagram upload it already made. */
+  const check = async (containerId: string): Promise<PublishResult> => {
+    const separator = target.includes('?') ? '&' : '?';
+    const response = await fetch(`${target}${separator}instagram=${encodeURIComponent(containerId)}`, {
+      method: 'GET',
+      headers,
+    });
+    const text = await response.text().catch(() => '');
+    if (!response.ok) {
+      throw new Error(
+        `The relay rejected the Instagram check (${response.status}). ${text.slice(0, 300) || response.statusText}`,
+      );
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error('The relay did not return JSON for the Instagram check.');
+    }
+    const row = (payload || {}) as RelayRow;
+    const ok = Boolean(row.ok);
+    return {
+      platform: 'instagram',
+      ok,
+      id: asString(row.id),
+      url: asString(row.url),
+      message: asString(row.message) ?? (ok ? 'Posted to Instagram Reels.' : 'Instagram is still processing this clip.'),
+      ...(row.pending === true ? { pending: true } : {}),
+      ...(asString(row.containerId) ? { containerId: asString(row.containerId) } : {}),
+    };
+  };
+
   let results = await post(
     {
       platforms: request.platforms,
@@ -183,29 +219,18 @@ export async function postToSiteRelay(
     request.platforms,
   );
 
-  // Instagram reads the upload in its own time. A short check returns while it
-  // is still working, and the same container is checked again here: the clip
-  // is not sent a second time and the temporary copy stays in Blob until it is.
-  for (let round = 0; round < RESUME_ROUNDS; round += 1) {
+  // The same container is asked about on a cheap GET, so the clip is not sent
+  // a second time and the temporary copy stays in Blob until Instagram is done.
+  for (let round = 0; round < CHECK_ROUNDS; round += 1) {
     const waiting = results.find(
       (row) => row.platform === 'instagram' && row.pending && row.containerId,
     );
-    if (!waiting) break;
-    await sleep(RESUME_WAIT_MS);
+    if (!waiting?.containerId) break;
+    await sleep(CHECK_WAIT_MS);
     try {
-      const [retried] = await post(
-        {
-          platforms: ['instagram'],
-          metadata: request.metadata,
-          fileName: request.fileName,
-          fileUrl,
-          instagramContainer: waiting.containerId,
-        },
-        ['instagram'],
-      );
-      if (retried) {
-        results = results.map((row) => (row.platform === 'instagram' ? retried : row));
-      }
+      const checked = await check(waiting.containerId);
+      results = results.map((row) => (row.platform === 'instagram' ? checked : row));
+      if (!checked.pending) break;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The relay could not be reached.';
       results = results.map((row) =>
@@ -217,11 +242,12 @@ export async function postToSiteRelay(
 
   const stillWaiting = results.find((row) => row.platform === 'instagram' && row.pending);
   if (stillWaiting) {
+    const minutes = Math.round((CHECK_ROUNDS * CHECK_WAIT_MS) / 6000) / 10;
     results = results.map((row) =>
       row.platform === 'instagram'
         ? {
             ...row,
-            message: `${row.message} It is still not published. It will appear on Instagram only if the upload finishes, so send it again later if it does not.`,
+            message: `${row.message} The app checked for ${minutes} min. If the clip does not appear on Instagram, press Post again later.`,
           }
         : row,
     );

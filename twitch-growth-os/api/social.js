@@ -16,6 +16,9 @@
  *        call again with that `containerId` keeps waiting instead of uploading.
  *        Every destination here takes a clip of ALL_PLATFORM_MAX_SECONDS or less.
  *   GET  → { ok, platforms: { facebook: { ready, missing }, … }, upload: { ready } }
+ *   GET ?instagram=<containerId> → { ok, id?, url?, pending?, containerId?, message }
+ *        Publishes an upload that was still processing. The browser calls it
+ *        again on a timer, so a slow upload finishes without a second send.
  *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
  *        Reads /me with the token, so a user token is named before a post.
  *        A user token that holds pages_show_list is read through /me/accounts
@@ -443,6 +446,8 @@ export async function postInstagram(config, { fileUrl, metadata, token, containe
       form: new URLSearchParams({
         media_type: 'REELS',
         video_url: fileUrl,
+        // Reels reach the feed, which is what a stream clip is for.
+        share_to_feed: 'true',
         caption: captionOf(metadata),
         access_token: accessToken,
       }),
@@ -452,18 +457,29 @@ export async function postInstagram(config, { fileUrl, metadata, token, containe
   }
 
   const status = await waitForInstagram(config, id, accessToken);
-  if (status !== 'FINISHED') {
-    const seconds = Math.round((IG_POLLS * IG_POLL_MS) / 1000);
-    const pending = new Error(
-      `Instagram is still processing this clip after ${seconds} seconds. The upload is kept, so the studio can check it again without sending the clip a second time. A clip of ${ALL_PLATFORM_MAX_SECONDS} seconds or less finishes sooner.`,
-    );
-    pending.pendingContainerId = id;
-    throw pending;
-  }
+  if (status !== 'FINISHED') throw instagramPending(id);
 
+  return publishInstagram(config, id, accessToken);
+}
+
+/**
+ * An upload that is still processing is not a failure: Instagram keeps the
+ * container, so the same id is asked about again instead of sending the clip.
+ */
+function instagramPending(containerId) {
+  const seconds = Math.round((IG_POLLS * IG_POLL_MS) / 1000);
+  const pending = new Error(
+    `Instagram is still working on this clip after ${seconds} seconds. It keeps the upload, so the studio checks it again by itself — the clip is not sent twice.`,
+  );
+  pending.pendingContainerId = containerId;
+  return pending;
+}
+
+/** Publishes a container Instagram says is finished, then reads its link. */
+async function publishInstagram(config, containerId, accessToken) {
   const published = await graph(`/${config.instagramId}/media_publish`, {
     method: 'POST',
-    form: new URLSearchParams({ creation_id: id, access_token: accessToken }),
+    form: new URLSearchParams({ creation_id: containerId, access_token: accessToken }),
   });
   const mediaId = String(published.id || '');
   if (!mediaId) throw new Error('Instagram published the clip but returned no id.');
@@ -570,6 +586,51 @@ export default async function handler(request, response) {
         tokenIsPage: false,
         permissions: await readPermissions(config),
         message: facebookHint(error instanceof Error ? error.message : 'The token could not be read.', error?.code),
+      });
+    }
+    return;
+  }
+
+  // A container left processing by the POST above. The browser asks again on a
+  // timer, so a slow upload publishes itself instead of waiting for a resend.
+  const container = String(request.query?.instagram || '').trim();
+  if (method === 'GET' && container) {
+    if (!config.token) {
+      sendJson(response, 400, {
+        message: 'This relay is not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, redeploy, then type the same value in the relay token field.',
+      });
+      return;
+    }
+    if (!safeEqual(bearerOf(request), config.token)) {
+      sendJson(response, 401, { message: 'The relay token does not match SOCIAL_RELAY_TOKEN.' });
+      return;
+    }
+    const missing = missingFor('instagram', config);
+    if (missing.length > 0) {
+      sendJson(response, 200, {
+        ok: false,
+        platform: 'instagram',
+        message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
+      });
+      return;
+    }
+    try {
+      const resolved = await pageTokenFor(config);
+      const posted = await publishInstagram(config, container, resolved.token);
+      sendJson(response, 200, {
+        ok: true,
+        platform: 'instagram',
+        id: posted.id,
+        url: posted.url,
+        message: 'Posted to Instagram Reels.',
+      });
+    } catch (error) {
+      const pending = String(error?.pendingContainerId || '');
+      sendJson(response, 200, {
+        ok: false,
+        platform: 'instagram',
+        ...(pending ? { pending: true, containerId: pending } : {}),
+        message: error instanceof Error ? error.message : 'The post failed.',
       });
     }
     return;

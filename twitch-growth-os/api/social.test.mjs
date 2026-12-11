@@ -212,6 +212,43 @@ describe('instagram resume', () => {
       'creation_id=c-1',
     );
   }, 15_000);
+
+  it('publishes a finished upload through the GET check the studio repeats', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    const calls = [];
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      calls.push(href);
+      if (href.includes('/media_publish')) {
+        return new Response(JSON.stringify({ id: 'ig-2' }), { status: 200 });
+      }
+      if (href.includes('fields=permalink')) {
+        return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/xyz/' }), {
+          status: 200,
+        });
+      }
+      if (href.includes('/c-9')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const response = await call(
+      request({
+        method: 'GET',
+        query: { instagram: 'c-9' },
+        headers: { authorization: 'Bearer tok' },
+      }),
+    );
+
+    const payload = response.json();
+    expect(payload).toMatchObject({ ok: true, platform: 'instagram', id: 'ig-2' });
+    expect(payload.url).toContain('instagram.com/p/xyz');
+    expect(calls.some((href) => /\/igbiz\/media$/.test(href))).toBe(false);
+  }, 15_000);
 });
 
 describe('facebook refusal', () => {

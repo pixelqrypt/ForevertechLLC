@@ -504,9 +504,11 @@ clip goes through a server that holds the app credentials. This project ships on
 `/api/social`, and it posts to **Facebook Pages and Instagram Reels**. The browser puts the clip
 in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a public URL,
 because a Vercel function refuses a body over 4.5 MB and both networks fetch the video
-themselves. The temporary copy is deleted when every destination said yes. When Instagram is still
-processing at the end of the wait, the result says so and keeps the upload's container; the studio
-checks that same container again, up to three times, so a slow upload is never sent twice.
+themselves. The temporary copy is deleted when every destination said yes. Instagram often needs
+more than one function's 60 seconds to process a clip. When it is still working at the end of the
+wait, the result says so and keeps the upload's container; the studio then asks
+`/api/social?instagram=<containerId>` every 20 seconds for up to four minutes, and the relay
+publishes the moment Instagram says it is finished. The clip is never sent twice.
 
 Set these in Vercel → Settings → Environment Variables, then redeploy:
 
