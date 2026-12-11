@@ -97,7 +97,7 @@ export function Studio({
     <div className="space-y-6">
       <SectionHeading
         title="AutoClip & Publish"
-        description="Cut a recording into clips, add a funny line and a sound, then send them to every account you connected — one press, or automatically as each clip finishes."
+        description="Cut a recording into clips, let the page write the captions and each clip's title from the sound, then send them to every account you connected — one press, or automatically as each clip finishes."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Scissors className="h-3 w-3" />

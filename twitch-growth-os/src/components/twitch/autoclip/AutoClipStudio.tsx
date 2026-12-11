@@ -2,18 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AudioLines,
+  Captions,
   CheckCircle2,
   Download,
   FileText,
   Film,
   Loader2,
-  Music,
   Palette,
   RefreshCw,
   Scissors,
   Send,
   Sparkles,
-  Type,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -50,14 +49,12 @@ import {
 } from '@/lib/autoclip/templates';
 import { extractAccent } from '@/lib/autoclip/palette';
 import {
-  fitMemeText,
-  memeBottomReserve,
-  memeIsEmpty,
-  type MemeText,
-} from '@/lib/autoclip/meme';
-import { MEME_PRESETS } from '@/lib/autoclip/meme-presets';
-import { SOUND_EFFECTS, soundEffect, type SoundEffectId } from '@/lib/autoclip/sound';
-import { buildJobs, buildMetadata, clipFileName, timestampLabel } from '@/lib/autoclip/plan';
+  buildJobs,
+  buildMetadata,
+  clipFileName,
+  hookFromCaption,
+  timestampLabel,
+} from '@/lib/autoclip/plan';
 import { inWindow, pickInWindow } from '@/lib/autoclip/window';
 import {
   ALL_PLATFORM_MAX_SECONDS,
@@ -128,30 +125,6 @@ function sliceLengthLabel(minutes: number): string {
   return minutes === 60 ? '1 hr' : `${minutes} min`;
 }
 
-/** One meme line in the preview tile; the render itself is drawn by libass. */
-function MemePreviewLine({ lines, fontSize }: { lines: string[]; fontSize: number }) {
-  if (lines.length === 0) return null;
-  return (
-    <span
-      className="block break-words"
-      style={{
-        color: '#fff',
-        fontWeight: 900,
-        lineHeight: 1.15,
-        fontSize: `${Math.max(6, fontSize)}px`,
-        textShadow:
-          '0 0 1px #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000',
-      }}
-    >
-      {lines.map((line, index) => (
-        <span key={`${index}-${line}`} className="block">
-          {line}
-        </span>
-      ))}
-    </span>
-  );
-}
-
 export function AutoClipStudio({
   sources,
   activeSourceId,
@@ -187,13 +160,10 @@ export function AutoClipStudio({
     DEFAULT_TEMPLATE_ID,
   );
   const [accent, setAccent] = useLocalStorage('tgos.autoclip.accent.v1', '#7c3aed');
-  const [memeTop, setMemeTop] = useLocalStorage('tgos.autoclip.meme-top.v1', '');
-  const [memeBottom, setMemeBottom] = useLocalStorage('tgos.autoclip.meme-bottom.v1', '');
-  const meme = useMemo<MemeText>(() => ({ top: memeTop, bottom: memeBottom }), [memeTop, memeBottom]);
-  const memeActive = !memeIsEmpty(meme);
+  // Captions and titles come from the sound. No manual funny line, no sound effect.
+  const [autoCaptions, setAutoCaptions] = useLocalStorage('tgos.autoclip.auto-captions.v1', true);
   const activePreset = matchExportPreset(settings);
   const frame = ASPECTS[settings.aspect];
-  const previewScale = 140 / frame.width;
   const [matching, setMatching] = useState(false);
   const matchInputRef = useRef<HTMLInputElement>(null);
   const [detecting, setDetecting] = useState(false);
@@ -298,26 +268,11 @@ export function AutoClipStudio({
   const insideWindow = inWindow(candidates, windowRange).length;
   // Same numbers the senders use, so the line under the picks is true.
   const spacingNow = paceSummary(targets, Date.now());
-  const topFit = useMemo(
-    () => fitMemeText(meme.top.toUpperCase(), frame.width, frame.height),
-    [meme.top, frame.width, frame.height],
-  );
-  const bottomFit = useMemo(
-    () => fitMemeText(meme.bottom.toUpperCase(), frame.width, frame.height),
-    [meme.bottom, frame.width, frame.height],
-  );
-  const memeSummary = [meme.top.trim(), meme.bottom.trim()]
-    .filter(Boolean)
-    .join(' / ')
-    .toUpperCase();
-
   const [renders, setRenders] = useState<Record<string, RenderState>>({});
   const [renderStage, setRenderStage] = useState<RenderStage | null>(null);
   const [rendered, setRendered] = useState<Record<string, Blob>>({});
   const [rendering, setRendering] = useState(false);
 
-  const [soundId, setSoundId] = useLocalStorage<SoundEffectId>('tgos.autoclip.sound.v1', 'none');
-  const [soundVolume, setSoundVolume] = useLocalStorage<number>('tgos.autoclip.sound-volume.v1', 0.8);
   const [postingId, setPostingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [results, setResults] = useState<Record<string, PublishResult[]>>({});
@@ -449,6 +404,18 @@ export function AutoClipStudio({
     return () => window.removeEventListener('beforeunload', warn);
   }, [rendering]);
 
+  // Automatic listening: the repos write captions and titles from the sound, so
+  // this page starts the on-device speech model as soon as a source loads.
+  const autoTriedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoCaptions || !blob || !sourceId) return;
+    if (transcript.trim()) return;
+    if (autoTriedRef.current === sourceId) return;
+    autoTriedRef.current = sourceId;
+    void transcribeSource();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCaptions, blob, sourceId, transcript]);
+
   async function detect(): Promise<AutoClipCandidate[] | null> {
     if (!blob) return null;
     if (!ffmpegSupported()) {
@@ -569,8 +536,11 @@ export function AutoClipStudio({
             endMs: job.endMs,
             aspect: settings.aspect,
             cues: windowCues,
-            meme,
-            sound: { effect: soundId, volume: soundVolume },
+            // The clip's own first words become its title line; no manual funny line.
+            meme: hookFromCaption(job.caption)
+              ? { top: hookFromCaption(job.caption), bottom: '' }
+              : null,
+            sound: null,
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
                 ? (width, height) =>
@@ -580,8 +550,7 @@ export function AutoClipStudio({
                       clipStartMs: job.startMs,
                       templateId,
                       accent,
-                      // Captions move up so the meme's bottom line stays readable.
-                      reservedBottom: memeBottomReserve(meme, width, height),
+                      reservedBottom: 0,
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
@@ -1097,8 +1066,6 @@ export function AutoClipStudio({
                 <span className="text-[11px] text-muted-foreground">
                   {settings.count} clip{settings.count === 1 ? '' : 's'} ·{' '}
                   {ASPECTS[settings.aspect].label} ·{' '}
-                  {soundId === 'none' ? 'no sound' : soundEffect(soundId).label}
-                  {memeActive ? ' · meme text' : ''} ·{' '}
                   {targets.enabled ? 'auto-send on' : 'post by hand'}
                 </span>
                 {rendering ? (
@@ -1411,164 +1378,88 @@ export function AutoClipStudio({
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                <Type className="h-4 w-4" />
-                5 · Funny line and sound (optional)
+                <Captions className="h-4 w-4" />
+                5 · Captions and titles — automatic
               </CardTitle>
               <CardDescription>
-                Both are off until you pick one. The meme lines burn over the whole clip; the sound
-                is mixed under the clip’s own audio.
+                The page hears the video on this device and writes the captions. Each clip takes a
+                short title from the words said in it — burned at the top and used as the post
+                title. Nothing to type.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Funny lines · one click</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {MEME_PRESETS.map((preset) => (
-                    <Button
-                      key={preset.id}
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-[11px]"
-                      title={`${preset.top} / ${preset.bottom}`}
-                      onClick={() => {
-                        setMemeTop(preset.top);
-                        setMemeBottom(preset.bottom);
-                      }}
-                    >
-                      {preset.label}
-                    </Button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Fills both lines — edit them afterwards if you want a different punchline.
-                </p>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={settings.burnCaptions}
+                  onCheckedChange={(checked) =>
+                    setSettings({ ...settings, burnCaptions: checked === true })
+                  }
+                />
+                Burn the spoken words as captions
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={autoCaptions}
+                  onCheckedChange={(checked) => setAutoCaptions(checked === true)}
+                />
+                <span>
+                  Listen to the video and write the captions and titles for me
+                  <span className="block text-[11px] text-muted-foreground">
+                    The free Whisper model runs in this browser. The first run downloads about
+                    40 MB. Sound never leaves your computer.
+                  </span>
+                </span>
+              </label>
+
+              <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                {transcribing ? (
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {transcribeNote || 'Listening to the video…'}
+                  </span>
+                ) : cues.length > 0 ? (
+                  <span>
+                    {cues.length} caption line{cues.length === 1 ? '' : 's'} ready. Each clip’s
+                    title comes from the words inside it.
+                  </span>
+                ) : transcribeNote ? (
+                  <span className="text-amber-700">{transcribeNote}</span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {autoCaptions
+                      ? 'Pick a video source above. The page starts listening by itself.'
+                      : 'Automatic listening is off. Press Listen now, or paste a transcript in step 6.'}
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-col gap-4 sm:flex-row">
-                <div
-                  className="flex w-[140px] shrink-0 flex-col justify-between self-start overflow-hidden rounded border bg-gradient-to-b from-zinc-700 to-zinc-950 p-1.5 text-center"
-                  style={{ aspectRatio: `${frame.width} / ${frame.height}` }}
-                  aria-label="Meme placement preview"
-                >
-                  <div>
-                    <MemePreviewLine
-                      lines={topFit.lines}
-                      fontSize={topFit.fontSize * previewScale}
-                    />
-                  </div>
-                  <div className="flex flex-1 items-center justify-center">
-                    {topFit.lines.length === 0 && bottomFit.lines.length === 0 ? (
-                      <span className="text-[9px] text-white/40">no meme text</span>
-                    ) : null}
-                  </div>
-                  <div>
-                    <MemePreviewLine
-                      lines={bottomFit.lines}
-                      fontSize={bottomFit.fontSize * previewScale}
-                    />
-                  </div>
-                </div>
-
-                <div className="min-w-0 flex-1 space-y-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="meme-top">Top line</Label>
-                    <Input
-                      id="meme-top"
-                      value={memeTop}
-                      onChange={(event) => setMemeTop(event.target.value)}
-                      placeholder="WHEN THE CLIP FINALLY LANDS"
-                      maxLength={120}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="meme-bottom">Bottom line</Label>
-                    <Input
-                      id="meme-bottom"
-                      value={memeBottom}
-                      onChange={(event) => setMemeBottom(event.target.value)}
-                      placeholder="GG"
-                      maxLength={120}
-                    />
-                  </div>
-
-                  {topFit.truncated || bottomFit.truncated ? (
-                    <p className="rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      One line is too long for this frame at a readable size, so it will be cut with
-                      … in the render. Shorten it to keep every word.
-                    </p>
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] text-muted-foreground">
-                      Text is uppercased in the render. Captions shift above the bottom line when
-                      both are on.
-                    </span>
-                    {memeActive ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setMemeTop('');
-                          setMemeBottom('');
-                        }}
-                      >
-                        Clear
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-3 border-t pt-3">
-                <p className="flex items-center gap-2 text-sm font-medium">
-                  <Music className="h-4 w-4" />
-                  Sound effect
+              {jobs[0]?.caption ? (
+                <p className="text-xs text-muted-foreground">
+                  First title it will use:{' '}
+                  <span className="font-medium text-foreground">
+                    {hookFromCaption(jobs[0].caption)}
+                  </span>
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Generated in this browser and mixed under the clip’s own audio at its start. No
-                  sound file is downloaded and no one else’s recording is used.
-                </p>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {SOUND_EFFECTS.map((effect) => {
-                  const selected = soundId === effect.id;
-                  return (
-                    <Button
-                      key={effect.id}
-                      type="button"
-                      size="sm"
-                      variant={selected ? 'default' : 'outline'}
-                      aria-pressed={selected}
-                      title={effect.note}
-                      onClick={() => setSoundId(effect.id)}
-                    >
-                      {effect.label}
-                    </Button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-muted-foreground">{soundEffect(soundId).note}</p>
-              {soundId !== 'none' ? (
-                <div className="space-y-1.5">
-                  <Label htmlFor="sound-volume" className="text-xs">
-                    Effect volume · {Math.round(soundVolume * 100)}%
-                  </Label>
-                  <input
-                    id="sound-volume"
-                    type="range"
-                    min={10}
-                    max={150}
-                    step={5}
-                    value={Math.round(soundVolume * 100)}
-                    onChange={(event) => setSoundVolume(Number(event.target.value) / 100)}
-                    className="w-full accent-foreground"
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    If the browser cannot mix it, the clip still renders with its own audio and
-                    you get a warning saying so.
-                  </p>
-                </div>
               ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void transcribeSource()}
+                  disabled={!blob || transcribing}
+                >
+                  {transcribing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <AudioLines className="h-3.5 w-3.5" />
+                  )}
+                  Listen now
+                </Button>
+                <span className="text-[11px] text-muted-foreground">
+                  You can edit the lines in step 6. The look comes from the caption style in step 4.
+                </span>
               </div>
             </CardContent>
           </Card>
@@ -1762,9 +1653,7 @@ export function AutoClipStudio({
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  This reads the transcript above, so a source needs subtitles for words to be
-                  found. The browser cannot transcribe a video file by itself — without a transcript,
-                  detection is loudness only.
+                                    Detection reads loudness only. Section 5 writes the captions and titles from the sound, so the words above are for your own edits.
                 </p>
               </div>
             </CardContent>
@@ -1777,7 +1666,7 @@ export function AutoClipStudio({
             description={
               candidates.length === 0
                 ? 'Detected moments appear here. Nothing is generated until you ask.'
-                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}${memeActive ? ' · meme text' : ''}${soundId === 'none' ? '' : ` · ${soundEffect(soundId).label}`}`
+                : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}`
             }
           >
             {renderStage ? (
@@ -2034,9 +1923,9 @@ export function AutoClipStudio({
                                 ? 'No transcript lines in this range — this clip renders without captions.'
                                 : `${captionLines} transcript line${captionLines === 1 ? '' : 's'} will be burned in.`}
                           </p>
-                          {memeActive ? (
+                          {job.caption ? (
                             <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              Meme text burns in: {memeSummary}
+                              Auto title on the clip: {hookFromCaption(job.caption)}
                             </p>
                           ) : null}
                         </div>

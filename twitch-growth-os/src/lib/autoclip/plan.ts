@@ -124,6 +124,26 @@ export function tagsFromCaption(caption: string, limit = 3): string[] {
 }
 
 /**
+ * The short title line at the top of a clip: the first words said in it.
+ *
+ * The clipping repos write a punchy hook with a language model. This page has
+ * no model, so it uses the clip's own first clause. That keeps the promise:
+ * every word on the clip was said in the clip.
+ */
+export function hookFromCaption(caption: string, maxChars = 42): string {
+  const clean = caption.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const clause = clean.split(/[.!?;:—–]|,\s/)[0]?.trim() || clean;
+  let line = '';
+  for (const word of clause.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > maxChars && line) break;
+    line = next;
+  }
+  return line.replace(/[^\p{L}\p{N}\s'’]/gu, '').trim().toUpperCase();
+}
+
+/**
  * Turn detected candidates into render jobs. Caption and title come from the
  * transcript when one is loaded; with no transcript the caption stays empty and
  * the title is just the timestamp — nothing is written for the user.

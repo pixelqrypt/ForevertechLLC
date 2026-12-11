@@ -3,6 +3,7 @@ import {
   buildJobs,
   buildMetadata,
   clipFileName,
+  hookFromCaption,
   sceneTitleFromCaption,
   tagsFromCaption,
   timestampLabel,
@@ -86,6 +87,24 @@ describe('buildMetadata', () => {
     expect(meta.tags).toEqual(expect.arrayContaining(['twitch', 'shorts', 'clips', 'mychannel']));
     expect(meta.privacy).toBe('public');
     expect(meta.categoryId).toBe('20');
+  });
+});
+
+describe('hookFromCaption', () => {
+  it('takes the first words as the title line', () => {
+    expect(hookFromCaption('clip this moment right now, it is insane')).toBe(
+      'CLIP THIS MOMENT RIGHT NOW',
+    );
+  });
+
+  it('writes nothing when no words were heard', () => {
+    expect(hookFromCaption('   ')).toBe('');
+  });
+
+  it('stops at the length limit', () => {
+    expect(hookFromCaption('this is a very long sentence that keeps going', 20)).toBe(
+      'THIS IS A VERY LONG',
+    );
   });
 });
 
