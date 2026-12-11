@@ -53,6 +53,7 @@ import {
 import { MEME_PRESETS } from '@/lib/autoclip/meme-presets';
 import { SOUND_EFFECTS, soundEffect, type SoundEffectId } from '@/lib/autoclip/sound';
 import { buildJobs, buildMetadata, clipFileName, timestampLabel } from '@/lib/autoclip/plan';
+import { inWindow, pickInWindow } from '@/lib/autoclip/window';
 import {
   ALL_PLATFORM_MAX_SECONDS,
   ASPECTS,
@@ -185,6 +186,11 @@ export function AutoClipStudio({
   const [detectProgress, setDetectProgress] = useState(0);
   const [candidates, setCandidates] = useState<AutoClipCandidate[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
+  // The time bar: a slice of the recording, and how many clips to take from it.
+  const [windowStartMs, setWindowStartMs] = useState(0);
+  const [windowEndMs, setWindowEndMs] = useState(0);
+  const [windowCount, setWindowCount] = useState(12);
+  const [windowNote, setWindowNote] = useState('');
 
   const [transcript, setTranscript] = useState('');
   // One language for the whole app: the Live tab writes this same key, so both
@@ -226,6 +232,19 @@ export function AutoClipStudio({
     () => buildJobs(candidates.filter((candidate) => !excluded.includes(candidate.id)), cues),
     [candidates, excluded, cues],
   );
+  // The bar spans the recording when its length is known, else the last moment.
+  const recordingMs = useMemo(() => {
+    const fromSource = durationS ? Math.round(durationS * 1000) : 0;
+    const fromCandidates = candidates.reduce((max, candidate) => Math.max(max, candidate.endMs), 0);
+    return Math.max(60_000, fromSource, fromCandidates);
+  }, [durationS, candidates]);
+  const barStart = Math.max(0, Math.min(windowStartMs, recordingMs - 60_000));
+  const barEnd = Math.min(
+    recordingMs,
+    Math.max(windowEndMs > 0 ? windowEndMs : recordingMs, barStart + 60_000),
+  );
+  const windowRange = { startMs: barStart, endMs: barEnd, count: windowCount };
+  const insideWindow = inWindow(candidates, windowRange).length;
   const topFit = useMemo(
     () => fitMemeText(meme.top.toUpperCase(), frame.width, frame.height),
     [meme.top, frame.width, frame.height],
@@ -264,6 +283,9 @@ export function AutoClipStudio({
     setDurationS(source?.durationS ?? null);
     setCandidates([]);
     setExcluded([]);
+    setWindowStartMs(0);
+    setWindowEndMs(0);
+    setWindowNote('');
     setRenders({});
     setRendered({});
     setResults({});
@@ -318,6 +340,9 @@ export function AutoClipStudio({
       const found = mergeCandidates(spoken, fromAudio);
       setCandidates(found);
       setExcluded([]);
+      setWindowStartMs(0);
+      setWindowEndMs(0);
+      setWindowNote('');
       setRenders({});
       setRendered({});
       toast.success(
@@ -359,6 +384,9 @@ export function AutoClipStudio({
     }
     setCandidates(found);
     setExcluded([]);
+    setWindowStartMs(0);
+    setWindowEndMs(0);
+    setWindowNote('');
     setRenders({});
     setRendered({});
     toast.success(`Found ${found.length} line${found.length === 1 ? '' : 's'} where your word is said.`);
@@ -486,6 +514,21 @@ export function AutoClipStudio({
       setRendering(false);
       setRenderStage(null);
     }
+  }
+
+  /** Keep the best clips inside the time bar and leave the rest out. */
+  function pickWindow() {
+    const pick = pickInWindow(candidates, windowRange);
+    if (pick.ids.length === 0) {
+      toast.error(pick.note);
+      return;
+    }
+    const keep = new Set(pick.ids);
+    setExcluded(
+      candidates.filter((candidate) => !keep.has(candidate.id)).map((candidate) => candidate.id),
+    );
+    setWindowNote(pick.note);
+    toast.success(pick.note);
   }
 
   /** Cut the clips already listed in the side panel. */
@@ -1397,6 +1440,109 @@ export function AutoClipStudio({
                     ? 'Preparing the clip…'
                     : 'Encoding the clip…'}
               </p>
+            ) : null}
+            {candidates.length > 0 ? (
+              <div className="mb-3 space-y-2 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium">Time bar</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {insideWindow} of {candidates.length} moment
+                    {candidates.length === 1 ? '' : 's'} start in this slice
+                  </p>
+                </div>
+                <div className="relative h-7 overflow-hidden rounded-md bg-muted">
+                  <span
+                    className="absolute inset-y-0 border-x-2 border-primary bg-primary/20"
+                    style={{
+                      left: `${(barStart / recordingMs) * 100}%`,
+                      width: `${((barEnd - barStart) / recordingMs) * 100}%`,
+                    }}
+                  />
+                  {candidates.map((candidate) => (
+                    <span
+                      key={candidate.id}
+                      className="absolute inset-y-1 w-0.5 bg-foreground/50"
+                      style={{ left: `${Math.min(99, (candidate.startMs / recordingMs) * 100)}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="space-y-1 text-[11px] text-muted-foreground">
+                    <span>From {timestampLabel(barStart)}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={recordingMs}
+                      step={30_000}
+                      value={barStart}
+                      onChange={(event) =>
+                        setWindowStartMs(
+                          Math.max(0, Math.min(Number(event.target.value), barEnd - 60_000)),
+                        )
+                      }
+                      className="w-full accent-primary"
+                      aria-label="Window start"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-muted-foreground">
+                    <span>To {timestampLabel(barEnd)}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={recordingMs}
+                      step={30_000}
+                      value={barEnd}
+                      onChange={(event) =>
+                        setWindowEndMs(
+                          Math.min(
+                            recordingMs,
+                            Math.max(Number(event.target.value), barStart + 60_000),
+                          ),
+                        )
+                      }
+                      className="w-full accent-primary"
+                      aria-label="Window end"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="space-y-1 text-[11px] text-muted-foreground">
+                    <span className="block">Clips in this slice</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={48}
+                      value={windowCount}
+                      onChange={(event) =>
+                        setWindowCount(
+                          Math.max(1, Math.min(48, Math.round(Number(event.target.value)) || 1)),
+                        )
+                      }
+                      className="block h-8 w-20 rounded-md border border-input bg-background px-2 text-sm"
+                      aria-label="Clips in this slice"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={pickWindow}>
+                      Pick best clips
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setExcluded([]);
+                        setWindowNote('');
+                      }}
+                    >
+                      Use all
+                    </Button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {windowNote ||
+                    'Drag the two ends, set how many clips you want, then press Pick best clips. Each line on the bar is a found moment.'}
+                </p>
+              </div>
             ) : null}
             {candidates.length === 0 ? (
               <EmptyState

@@ -406,6 +406,7 @@ src/lib/publish/learn.ts          Learned order, pause and slot pick from real p
 src/lib/publish/limits.ts         Platform daily caps + the ledger that keeps auto-send under them
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
+src/lib/autoclip/window.ts        Time bar: best moments inside a chosen slice
 src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
 src/lib/live/segment.ts           Recording segment offsets, rotation rule, timers
 src/components/twitch/live/LiveClipper.tsx  Live panel: capture, buffer, auto-cut, clips
