@@ -27,9 +27,12 @@ describe('assFromTemplate', () => {
 
   it('uppercases and outlines the impact style', () => {
     const doc = ass('impact');
-    expect(doc).toMatch(/Dialogue: .*TURN IT UP RIGHT NOW/);
-    expect(doc).toContain('Style: AutoClip,DejaVu Sans,113,');
-    expect(doc).toMatch(/,1,5,2,2,/);
+    expect(doc).toMatch(/Dialogue: .*TURN IT UP\\NRIGHT NOW/);
+    expect(doc).toContain('Style: AutoClip,DejaVu Sans,128,');
+    expect(doc).toMatch(/,1,6,2,2,/);
+    // Two lines at most, and the short pop as each caption appears.
+    expect(doc.match(/\\N/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(doc).toContain('\\t(0,120,\\fscx100\\fscy100)');
   });
 
   it('uses a box and no shadow for the pill style', () => {
@@ -58,7 +61,7 @@ describe('assFromTemplate', () => {
 
   it('scales the font with the canvas', () => {
     const small = assFromTemplate(cues, { ...base, width: 1080, height: 1080, templateId: 'impact' });
-    expect(small).toContain('Style: AutoClip,DejaVu Sans,64,');
+    expect(small).toContain('Style: AutoClip,DejaVu Sans,72,');
   });
 
   it('ships six distinct templates with previews', () => {

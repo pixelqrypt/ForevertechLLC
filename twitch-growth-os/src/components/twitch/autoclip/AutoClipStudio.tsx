@@ -1685,16 +1685,6 @@ export function AutoClipStudio({
                 ? 'Detected moments appear here. Nothing is generated until you ask.'
                 : `${jobs.length} selected · ${ASPECTS[settings.aspect].label} · ${getTemplate(templateId).name}${memeActive ? ' · meme text' : ''}${soundId === 'none' ? '' : ` · ${soundEffect(soundId).label}`}`
             }
-            actions={
-              <Button
-                size="sm"
-                onClick={() => void renderAll()}
-                disabled={!blob || jobs.length === 0 || rendering}
-              >
-                {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Scissors className="h-3.5 w-3.5" />}
-                Render
-              </Button>
-            }
           >
             {renderStage ? (
               <p className="mb-2 text-[11px] text-muted-foreground">
@@ -1819,12 +1809,29 @@ export function AutoClipStudio({
                     />
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={pickWindow} disabled={candidates.length === 0}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={pickWindow}
+                      disabled={candidates.length === 0}
+                    >
                       Pick best clips
                     </Button>
                     <Button
                       size="sm"
-                      variant="secondary"
+                      onClick={() => void renderAll()}
+                      disabled={!blob || jobs.length === 0 || rendering}
+                    >
+                      {rendering ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Scissors className="h-3.5 w-3.5" />
+                      )}
+                      Render
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
                       onClick={() => void pickAndSend()}
                       disabled={
                         candidates.length === 0 ||

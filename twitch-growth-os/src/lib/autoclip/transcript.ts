@@ -222,6 +222,10 @@ export interface AssStyleOverrides {
   spacing?: number;
   uppercase?: boolean;
   maxCharsPerLine?: number;
+  /** Lines one caption may show at once. Default 3. */
+  maxLines?: number;
+  /** A short scale-up as each caption appears, like the Shorts caption pop. */
+  popIn?: boolean;
 }
 
 export interface BuildAssOptions {
@@ -250,6 +254,9 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
   const alignment = style.alignment ?? 2;
   const spacing = style.spacing ?? 0;
   const maxChars = style.maxCharsPerLine ?? MAX_LINE_CHARS;
+  const maxLines = Math.max(1, Math.min(MAX_LINES, Math.round(style.maxLines ?? MAX_LINES)));
+  // One short scale-up when a caption appears. libass runs it on the event only.
+  const popIn = style.popIn ? '{\\fscx92\\fscy92\\t(0,120,\\fscx100\\fscy100)}' : '';
   // A translation sits under the spoken line and is never the main read.
   const translationSize = Math.max(18, Math.round(fontSize * 0.66));
 
@@ -287,8 +294,8 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
     // letting the last line run off the frame.
     const lines = wrapLines(text, maxChars);
     const groups: string[][] = [];
-    for (let index = 0; index < lines.length; index += MAX_LINES) {
-      groups.push(lines.slice(index, index + MAX_LINES));
+    for (let index = 0; index < lines.length; index += maxLines) {
+      groups.push(lines.slice(index, index + maxLines));
     }
 
     const startMs = Math.max(clipStartMs, cue.startMs);
@@ -315,7 +322,7 @@ export function buildAss(cues: Cue[], options: BuildAssOptions): string {
             .map(escapeAssText)
             .join('\\N')}`
         : '';
-      const body = translationBody ? `${spokenBody}\\N${translationBody}` : spokenBody;
+      const body = `${popIn}${translationBody ? `${spokenBody}\\N${translationBody}` : spokenBody}`;
       events.push(
         `Dialogue: 0,${assTimestamp(cursor - clipStartMs)},${assTimestamp(endMs - clipStartMs)},AutoClip,,0,0,0,,${body}`,
       );

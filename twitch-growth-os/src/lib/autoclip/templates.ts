@@ -35,15 +35,17 @@ export const CLIP_TEMPLATES: ClipTemplate[] = [
   {
     id: 'impact',
     name: 'Impact',
-    description: 'Big uppercase lines, heavy outline. The default for shouting at the camera.',
+    description: 'Big uppercase lines, two at most, heavy outline — the Shorts and Reels look.',
     vertical: 'bottom',
     style: {
-      fontSizeRatio: 1 / 17,
+      fontSizeRatio: 1 / 15,
       uppercase: true,
       bold: true,
-      outlineWidth: 5,
+      outlineWidth: 6,
       shadow: 2,
-      maxCharsPerLine: 20,
+      maxCharsPerLine: 11,
+      maxLines: 2,
+      popIn: true,
       primaryColor: undefined,
     },
     preview: {
@@ -234,7 +236,7 @@ export function assFromTemplate(cues: Cue[], options: TemplateAssOptions): strin
       ? Math.round(height * 0.07)
       : template.vertical === 'middle'
         ? Math.round(height * 0.3)
-        : Math.round(height * 0.12);
+        : Math.round(height * 0.15);
   const reserved = template.vertical === 'bottom' ? Math.max(0, options.reservedBottom ?? 0) : 0;
   const marginV = placedMarginV + reserved;
 
