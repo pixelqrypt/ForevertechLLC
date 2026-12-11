@@ -531,6 +531,24 @@ export function AutoClipStudio({
     toast.success(pick.note);
   }
 
+  /**
+   * One press for the time bar: take the best clips inside the slice, cut them,
+   * and let auto-send send each one it is allowed to send.
+   */
+  async function pickAndSend() {
+    const pick = pickInWindow(candidates, windowRange);
+    if (pick.ids.length === 0) {
+      toast.error(pick.note);
+      return;
+    }
+    const keep = new Set(pick.ids);
+    const chosen = candidates.filter((candidate) => keep.has(candidate.id));
+    setExcluded(candidates.filter((candidate) => !keep.has(candidate.id)).map((candidate) => candidate.id));
+    setWindowNote(pick.note);
+    // The jobs come from this pick, not from the state the next render sees.
+    await cutJobs(buildJobs(chosen, cues));
+  }
+
   /** Cut the clips already listed in the side panel. */
   async function renderAll() {
     await cutJobs(jobs);
@@ -1531,6 +1549,18 @@ export function AutoClipStudio({
                     </Button>
                     <Button
                       size="sm"
+                      variant="secondary"
+                      onClick={() => void pickAndSend()}
+                      disabled={
+                        candidates.length === 0 ||
+                        !targets.enabled ||
+                        targets.platforms.length === 0
+                      }
+                    >
+                      Cut and auto-send
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="ghost"
                       disabled={candidates.length === 0}
                       onClick={() => {
@@ -1546,7 +1576,9 @@ export function AutoClipStudio({
                   {windowNote ||
                     (candidates.length === 0
                       ? 'Find moments first: press “Find moments and cut” above, or paste a transcript and press Find spoken words. Each moment adds one line to this bar.'
-                      : 'Drag the two ends, set how many clips you want, then press Pick best clips. Each line on the bar is a found moment.')}
+                      : targets.enabled && targets.platforms.length > 0
+                        ? 'Drag the two ends, set how many clips you want, then press Cut and auto-send. Each line on the bar is a found moment.'
+                        : 'Drag the two ends and press Pick best clips. Turn on “Auto-send finished clips” in step 1 to cut and send them in one press.')}
                 </p>
             </div>
             {candidates.length === 0 ? (
