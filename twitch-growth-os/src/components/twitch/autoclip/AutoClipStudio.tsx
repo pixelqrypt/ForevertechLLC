@@ -72,6 +72,14 @@ import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
 import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import {
+  finishSend,
+  markDestinations,
+  patchSend,
+  rememberPreview,
+  sendDestinations,
+  startSend,
+} from '@/lib/publish/activity';
 import { decide, readHistory, recordPost, type BrainDecision } from '@/lib/publish/brain';
 import { formatSlotTime } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
@@ -362,6 +370,23 @@ export function AutoClipStudio({
         if (rendered[job.id]) continue;
         const windowCues = cues.length ? cuesInWindow(cues, job.startMs, job.endMs) : [];
         setRenders((previous) => ({ ...previous, [job.id]: { status: 'rendering', progress: 0 } }));
+        // Auto-send records the cut too, so the progress card shows the clip
+        // from the moment it renders, not only once the upload starts.
+        const autoOn = targets.enabled && targets.platforms.length > 0;
+        if (autoOn) {
+          startSend({
+            id: job.id,
+            title: job.title,
+            fileName: clipFileName(
+              job,
+              Math.max(0, jobs.findIndex((item) => item.id === job.id)),
+            ),
+            size: 0,
+            seconds: Math.round((job.endMs - job.startMs) / 1000),
+            stage: 'processing',
+            destinations: sendDestinations(targets.platforms),
+          });
+        }
         try {
           const clip = await renderClip({
             file: blob,
@@ -386,13 +411,19 @@ export function AutoClipStudio({
                 : undefined,
             onNotice: (message) => toast.warning(message),
             onStage: (next) => setRenderStage(next),
-            onProgress: (ratio) =>
+            onProgress: (ratio) => {
               setRenders((previous) => ({
                 ...previous,
                 [job.id]: { status: 'rendering', progress: ratio },
-              })),
+              }));
+              if (autoOn) patchSend(job.id, { progress: ratio });
+            },
           });
           setRendered((previous) => ({ ...previous, [job.id]: clip }));
+          if (autoOn) {
+            rememberPreview(job.id, clip);
+            patchSend(job.id, { size: clip.size, progress: 0 });
+          }
           setRenders((previous) => ({
             ...previous,
             [job.id]: { status: 'done', progress: 1, size: clip.size },
@@ -405,14 +436,16 @@ export function AutoClipStudio({
             await queueAutoSend(job, clip);
           }
         } catch (error) {
+          const message = error instanceof Error ? error.message : 'Render failed.';
           setRenders((previous) => ({
             ...previous,
             [job.id]: {
               status: 'error',
               progress: 0,
-              error: error instanceof Error ? error.message : 'Render failed.',
+              error: message,
             },
           }));
+          if (autoOn) patchSend(job.id, { stage: 'failed', message });
         }
       }
       if (settings.burnCaptions && clipsWithoutCaptions > 0) {
@@ -479,6 +512,19 @@ export function AutoClipStudio({
   /** Auto-send one clip in its own time slot, spaced by the card's settings. */
   async function queueAutoSend(job: AutoClipJob, clip: Blob) {
     const plan = planJob(job, clip);
+    // The progress card reads this row: the clip, its video and every answer.
+    const activityId = startSend({
+      id: job.id,
+      title: job.title,
+      fileName: clipFileName(
+        job,
+        Math.max(0, jobs.findIndex((item) => item.id === job.id)),
+      ),
+      size: clip.size,
+      seconds: Math.round((job.endMs - job.startMs) / 1000),
+      destinations: sendDestinations(targets.platforms, plan.refused),
+    });
+    rememberPreview(activityId, clip);
     setRenders((previous) => {
       const state = previous[job.id];
       return state ? { ...previous, [job.id]: { ...state, plan } } : previous;
@@ -486,6 +532,7 @@ export function AutoClipStudio({
     // A clip that no destination can take must not spend one of the day's posts.
     if (plan.verdict === 'hold') {
       const message = `${plan.headline} ${plan.reasons.join(' ')}`.trim();
+      patchSend(activityId, { stage: 'failed', message });
       toast.error(message);
       setRenders((previous) => {
         const state = previous[job.id];
@@ -493,14 +540,18 @@ export function AutoClipStudio({
       });
       return;
     }
-    const outcome = await pacedSend(targets, () => {
+    const outcome = await pacedSend(targets, async () => {
       setRenders((previous) => {
         const state = previous[job.id];
         return state ? { ...previous, [job.id]: { ...state, queuedFor: undefined } } : previous;
       });
-      return publishClip(job, clip, plan);
+      patchSend(activityId, { stage: 'sending', progress: 0 });
+      const results = await publishClip(job, clip, plan, activityId);
+      finishSend(activityId, results);
+      return results;
     });
     if (outcome.kind === 'blocked') {
+      patchSend(activityId, { stage: 'failed', message: outcome.message });
       toast.error(outcome.message);
       setRenders((previous) => {
         const state = previous[job.id];
@@ -509,6 +560,7 @@ export function AutoClipStudio({
       return;
     }
     if (outcome.kind === 'scheduled') {
+      patchSend(activityId, { stage: 'waiting', at: outcome.at, message: outcome.message });
       toast.success(outcome.message);
       setRenders((previous) => {
         const state = previous[job.id];
@@ -537,6 +589,8 @@ export function AutoClipStudio({
     job: AutoClipJob,
     clip: Blob,
     plan: BrainDecision,
+    /** Set for an auto-send, so the progress card follows this upload. */
+    activityId?: string,
   ): Promise<PublishResult[]> {
     const destinations = targets.platforms;
     if (destinations.length === 0) {
@@ -564,11 +618,15 @@ export function AutoClipStudio({
         } else {
           try {
             setUploadProgress(0);
+            if (activityId) markDestinations(activityId, ['youtube'], 'sending');
             const uploaded = await uploadToYouTube({
               accessToken: youtubeCredentials.accessToken,
               file: clip,
               metadata,
-              onProgress: setUploadProgress,
+              onProgress: (ratio) => {
+                setUploadProgress(ratio);
+                if (activityId) patchSend(activityId, { progress: ratio });
+              },
             });
             output.push({ platform: 'youtube', ok: true, url: uploaded.url, message: 'Uploaded to YouTube.' });
           } catch (error) {
@@ -593,6 +651,7 @@ export function AutoClipStudio({
             })),
           );
         } else {
+          if (activityId) markDestinations(activityId, relayed, 'sending');
           try {
             const relayResults = await postClipToRelay(
               { endpoint: targets.relayEndpoint.trim(), token: targets.relayToken || undefined },

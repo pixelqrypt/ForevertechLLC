@@ -12,6 +12,14 @@
  * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
+import {
+  finishSend,
+  markDestinations,
+  patchSend,
+  rememberPreview,
+  sendDestinations,
+  startSend,
+} from './activity';
 import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
 import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
@@ -371,10 +379,49 @@ export async function autoPublishClip(
   // The check runs before a slot is taken: a clip that no platform can take
   // must not spend one of the day's posts.
   const decision = await planLiveClip(clip, blob, config, options.channel ?? '');
+  // The AutoClip & Publish tab shows this clip while it is sent, so the state
+  // and the video are recorded here, where every live clip starts.
+  const activityId = startSend({
+    id: clip.id,
+    title: clip.title,
+    fileName: `live-clip-${clip.id}.${clip.ext}`,
+    size: blob.size,
+    seconds: clip.seconds,
+    destinations: sendDestinations(config.platforms, decision.refused),
+  });
+  rememberPreview(activityId, blob);
+
   if (decision.verdict === 'hold') {
-    return { kind: 'blocked', message: `${decision.headline} ${decision.reasons.join(' ')}` };
+    const message = `${decision.headline} ${decision.reasons.join(' ')}`;
+    patchSend(activityId, { stage: 'failed', message });
+    return { kind: 'blocked', message };
   }
-  return await pacedSend(config, () =>
-    sendLiveClip(clip, blob, config, options, decision),
-  );
+
+  const outcome = await pacedSend(config, async () => {
+    patchSend(activityId, { stage: 'sending', progress: 0 });
+    markDestinations(activityId, decision.destinations, 'sending');
+    const results = await sendLiveClip(
+      clip,
+      blob,
+      config,
+      {
+        ...options,
+        onProgress: (ratio) => {
+          patchSend(activityId, { progress: ratio });
+          options.onProgress?.(ratio);
+        },
+      },
+      decision,
+    );
+    finishSend(activityId, results);
+    return results;
+  });
+
+  if (outcome.kind === 'scheduled') {
+    patchSend(activityId, { stage: 'waiting', at: outcome.at, message: outcome.message });
+  }
+  if (outcome.kind === 'blocked') {
+    patchSend(activityId, { stage: 'failed', message: outcome.message });
+  }
+  return outcome;
 }

@@ -11,6 +11,7 @@ import { Scissors } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { AutoClipStudio } from '@/components/twitch/autoclip/AutoClipStudio';
 import { LiveClipsPanel } from '@/components/twitch/clips/LiveClipsPanel';
+import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
 import { PublishTargets } from '@/components/twitch/publish/PublishTargets';
 import { SectionHeading } from '@/components/twitch/shared/shared';
 import { storedClipBlob, type StoredLiveClip } from '@/lib/live/clip-store';
@@ -105,6 +106,8 @@ export function Studio({
           </Badge>
         }
       />
+
+      <AutoSendBoard />
 
       <PublishTargets
         config={config}

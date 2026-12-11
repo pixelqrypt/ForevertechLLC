@@ -400,6 +400,8 @@ src/lib/autoclip/meme-presets.ts  Twelve one-click funny lines for the top/botto
 src/lib/autoclip/sound.ts         Sound effects synthesised to a WAV, mixed in by ffmpeg
 src/components/twitch/studio/Studio.tsx  Merged AutoClip + Publish tab (targets, clips, live clips)
 src/components/twitch/publish/PublishTargets.tsx  One-click connect, destinations, relay, auto-send
+src/components/twitch/publish/AutoSendBoard.tsx   The clip being cut/sent: video, progress, each answer
+src/lib/publish/activity.ts       Live auto-send state + the clip preview kept in memory
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
 src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
@@ -436,8 +438,10 @@ src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling
 `tgos.autoclip.meme-top.v1`, `tgos.autoclip.meme-bottom.v1`, `tgos.autoclip.sound.v1`,
 `tgos.autoclip.sound-volume.v1`, `tgos.live.clips.v1`,
 `tgos.publish.auto.v1` (the merged tab's destinations, privacy, relay and auto-send switch),
-`tgos.publish.results.v1` (what was sent, per clip). Video blobs live in the
-`tgos-video-files` IndexedDB database.
+`tgos.publish.results.v1` (what was sent, per clip), `tgos.publish.activity.v1` (the live
+progress card: stage, percent, each destination's answer, newest six clips). Video blobs live in
+the `tgos-video-files` IndexedDB database; the progress card's video preview is memory only, so it
+shows for a clip this page still holds and says so after a reload.
 
 Swapping `useLocalStorage` for a hosted database is the whole migration path: the state
 shape already matches the design doc's tables.
