@@ -514,8 +514,11 @@ wait, the result says so and keeps the upload's container; the studio then asks
 `/api/social?instagram=<containerId>` every 20 seconds for up to four minutes. Each of those
 calls reads Instagram's status again before it publishes, and asks `media_publish` again if
 Instagram answers code 9007 ("Media ID is not available") — that code means the upload is not
-ready yet, not that the clip is bad. The relay publishes the moment Instagram says it is
-finished. The clip is never sent twice.
+ready yet, not that the clip is bad. Code 2207085 is a temporary fault inside Instagram: Meta's
+own answer is "try again later", and the clip and the token are fine. The relay keeps the same
+container, asks `media_publish` again three times, then says it is Instagram's fault and lets the
+studio keep trying that upload for four minutes. The relay publishes the moment Instagram says it
+is finished. The clip is never sent twice.
 
 Set these in Vercel → Settings → Environment Variables, then redeploy:
 

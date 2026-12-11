@@ -20,7 +20,9 @@
  *        Waits for an upload that was still processing, then publishes it. The
  *        browser calls it again on a timer, so a slow upload finishes without
  *        a second send. It never publishes an upload Instagram has not finished:
- *        that answer is code 9007, “Media ID is not available”.
+ *        that answer is code 9007, “Media ID is not available”. Code 2207085 is
+ *        a fault on Instagram's side, so the same upload is kept and asked
+ *        again rather than reported as a bad clip.
  *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
  *        Reads /me with the token, so a user token is named before a post.
  *        A user token that holds pages_show_list is read through /me/accounts
@@ -229,6 +231,9 @@ async function graph(path, { method = 'GET', form, query } = {}) {
       const failure = new Error(`${detail}${label}`);
       // The number is needed by facebookHint; the message keeps it for a reader.
       failure.code = data?.error?.code;
+      // Instagram puts its real reason in the subcode, not in the message.
+      failure.subcode = data?.error?.error_subcode;
+      failure.traceId = data?.error?.fbtrace_id;
       throw failure;
     }
     return data;
@@ -492,6 +497,20 @@ function notReadyYet(error) {
 }
 
 /**
+ * 2207085 is a fault inside Instagram, not in the clip or the token. Meta's own
+ * answers for it say "try again later", and the forums show it clears by
+ * itself. The upload stays good for 24 hours, so the studio keeps the same
+ * container and asks again instead of making the browser send the clip again.
+ */
+const TEMPORARY_PUBLISH_SUBCODE = 2207085;
+const TEMPORARY_RETRY_MS = 3000;
+
+function temporaryFault(error) {
+  if (Number(error?.subcode) === TEMPORARY_PUBLISH_SUBCODE) return true;
+  return /2207085/.test(String(error?.message || ''));
+}
+
+/**
  * Publishes a container Instagram says is finished, then reads its link.
  * A 9007 is asked again a few times before it becomes the answer, because
  * Instagram keeps working on the upload for a moment after FINISHED.
@@ -499,8 +518,10 @@ function notReadyYet(error) {
 async function publishInstagram(config, containerId, accessToken) {
   let published = null;
   let refusal = '';
+  let temporary = '';
+  let trace = '';
   for (let attempt = 0; attempt < PUBLISH_TRIES; attempt += 1) {
-    if (attempt > 0) await sleep(PUBLISH_RETRY_MS);
+    if (attempt > 0) await sleep(refusal ? PUBLISH_RETRY_MS : TEMPORARY_RETRY_MS);
     try {
       published = await graph(`/${config.instagramId}/media_publish`, {
         method: 'POST',
@@ -508,9 +529,25 @@ async function publishInstagram(config, containerId, accessToken) {
       });
       break;
     } catch (error) {
+      trace = String(error?.traceId || '') || trace;
+      if (temporaryFault(error)) {
+        temporary = error instanceof Error ? error.message : '';
+        refusal = '';
+        continue;
+      }
       if (!notReadyYet(error)) throw error;
       refusal = error instanceof Error ? error.message : '';
+      temporary = '';
     }
+  }
+  if (!published && temporary) {
+    const fault = new Error(
+      `Instagram had a temporary fault on its own side (code 2207085) while publishing. Your clip and your login are fine. Instagram keeps the upload, so the studio tries the same upload again for a few minutes, without sending the clip again.${trace ? ` Meta trace: ${trace}.` : ''}`,
+    );
+    fault.code = -1;
+    fault.subcode = TEMPORARY_PUBLISH_SUBCODE;
+    fault.pendingContainerId = containerId;
+    throw fault;
   }
   if (!published) {
     const failure = new Error(

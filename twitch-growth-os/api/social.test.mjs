@@ -356,6 +356,105 @@ describe('instagram resume', () => {
     expect(payload.message).toMatch(/9007/);
     expect(payload.message).toMatch(/Press Post to Instagram again/);
   }, 20_000);
+
+  it('asks media_publish again when Instagram answers 2207085', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    let publishes = 0;
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      if (href.includes('/media_publish')) {
+        publishes += 1;
+        if (publishes < 3) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: 'Fatal',
+                code: -1,
+                error_subcode: 2207085,
+                type: 'OAuthException',
+                fbtrace_id: 'trace-1',
+              },
+            }),
+            { status: 400 },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'ig-5' }), { status: 200 });
+      }
+      if (href.includes('fields=permalink')) {
+        return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/again/' }), {
+          status: 200,
+        });
+      }
+      if (href.includes('/c-10')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const running = call(
+      request({ method: 'GET', query: { instagram: 'c-10' }, headers: { authorization: 'Bearer tok' } }),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const response = await running;
+
+    expect(response.json()).toMatchObject({ ok: true, platform: 'instagram', id: 'ig-5' });
+    expect(publishes).toBe(3);
+  }, 20_000);
+
+  it('keeps the upload and calls 2207085 a fault on Instagram\u2019s side', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    const calls = [];
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      calls.push(href);
+      if (href.includes('/media_publish')) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Fatal', code: -1, error_subcode: 2207085, fbtrace_id: 'trace-2' },
+          }),
+          { status: 400 },
+        );
+      }
+      if (href.includes('/igbiz/media')) {
+        return new Response(JSON.stringify({ id: 'c-11' }), { status: 200 });
+      }
+      if (href.includes('/c-11')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const running = call(
+      request({
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: {
+          platforms: ['instagram'],
+          fileUrl: 'https://example.com/clip.mp4',
+          metadata: { title: 'Clip', description: 'A cut', tags: [] },
+        },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const response = await running;
+
+    const row = response.json().results[0];
+    expect(row).toMatchObject({ platform: 'instagram', ok: false, pending: true, containerId: 'c-11' });
+    expect(row.message).toMatch(/2207085/);
+    expect(row.message).toMatch(/temporary fault/);
+    expect(row.message).toMatch(/Your clip and your login are fine/);
+    expect(row.message).toContain('trace-2');
+    expect(row.message).not.toMatch(/Press Post to Instagram again/);
+    expect(calls.filter((href) => /\/igbiz\/media$/.test(href))).toHaveLength(1);
+  }, 20_000);
 });
 
 describe('facebook refusal', () => {
