@@ -139,6 +139,27 @@ describe('smart pick for the day slots', () => {
     expect(pick.note).toContain('Smart pick');
   });
 
+  it('spreads the picks over the stream instead of taking two from the same moment', () => {
+    const store = memoryStore();
+    recordLearned(
+      [{ platform: 'youtube', ok: true, message: 'ok' }],
+      { at: Date.now(), seconds: 20 },
+      store,
+    );
+    const summary = learnSummary(Date.now(), store);
+    const pick = pickForToday(
+      [
+        { id: 'a', title: 'one', seconds: 20, startMs: 0 },
+        { id: 'b', title: 'two', seconds: 21, startMs: 2 * 60 * 1000 },
+        { id: 'c', title: 'three', seconds: 20, startMs: 60 * 60 * 1000 },
+        { id: 'd', title: 'four', seconds: 60, startMs: 2 * 60 * 60 * 1000 },
+      ],
+      2,
+      summary,
+    );
+    expect(new Set(pick.ids.slice(0, 2))).toEqual(new Set(['a', 'c']));
+  });
+
   it('names the solver that answered', () => {
     const summary = learnSummary(Date.now(), memoryStore());
     expect(pickForToday(candidates, 2, summary).method).toMatch(/QAOA|exact search|classical search/);

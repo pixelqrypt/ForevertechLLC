@@ -73,6 +73,7 @@ import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
 import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { learnedSequence, learnSummary, pickForToday, recordLearned } from '@/lib/publish/learn';
+import { filterByRoom, notePost } from '@/lib/publish/limits';
 import {
   finishSend,
   markDestinations,
@@ -462,6 +463,7 @@ export function AutoClipStudio({
             id: entry.job.id,
             title: entry.job.title,
             seconds: Math.round((entry.job.endMs - entry.job.startMs) / 1000),
+            startMs: entry.job.startMs,
           })),
           Math.max(1, pace.limit - pace.used),
           summary,
@@ -629,10 +631,18 @@ export function AutoClipStudio({
       ok: false,
       message: row.message,
     }));
+    // The platform's own day cap is checked before an upload starts.
+    const rooms = filterByRoom(
+      plan.destinations.filter((platform) => destinations.includes(platform)),
+    );
+    output.push(
+      ...rooms.refused.map((row) => ({ platform: row.platform, ok: false, message: row.message })),
+    );
+    const allowed = rooms.allowed;
     setPostingId(job.id);
 
     try {
-      if (plan.destinations.includes('youtube')) {
+      if (allowed.includes('youtube')) {
         if (!youtubeTokenReady(youtubeCredentials) || !youtubeCredentials?.accessToken) {
           output.push({
             platform: 'youtube',
@@ -665,7 +675,7 @@ export function AutoClipStudio({
       }
 
       const relayed = learnedSequence(
-        plan.destinations.filter((platform) => platform !== 'youtube'),
+        allowed.filter((platform) => platform !== 'youtube'),
         learnSummary(),
       );
       if (relayed.length > 0) {
@@ -704,6 +714,8 @@ export function AutoClipStudio({
         recordPost({ title: metadata.title, bytes: clip.size, at: Date.now() });
       }
       setResults((previous) => ({ ...previous, [job.id]: output }));
+      // An accepted post fills the platform's own window.
+      for (const row of output) if (row.ok) notePost(row.platform);
       // Real answers only: a destination the check held back never tried.
       recordLearned(
         output.filter((row) => !plan.refused.some((refused) => refused.platform === row.platform)),

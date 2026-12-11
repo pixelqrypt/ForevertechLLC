@@ -22,6 +22,7 @@ import {
 } from './activity';
 import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
 import { learnedGap, learnedSequence, learnSummary, recordLearned } from './learn';
+import { filterByRoom, notePost } from './limits';
 import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
 import {
@@ -253,7 +254,17 @@ export async function sendLiveClip(
     message: row.message,
   }));
 
-  if (config.platforms.includes('youtube') && decision.destinations.includes('youtube')) {
+  // A platform that has used its own daily room gets no upload: the platform
+  // would refuse it, and a run of clips must not burn the day on errors.
+  const rooms = filterByRoom(
+    decision.destinations.filter((platform) => config.platforms.includes(platform)),
+  );
+  results.push(
+    ...rooms.refused.map((row) => ({ platform: row.platform, ok: false, message: row.message })),
+  );
+  const allowed = rooms.allowed;
+
+  if (config.platforms.includes('youtube') && allowed.includes('youtube')) {
     const token = options.accessToken ?? readYouTubeToken();
     if (!token) {
       results.push({
@@ -288,9 +299,7 @@ export async function sendLiveClip(
   }
 
   const relayed = learnedSequence(
-    config.platforms.filter(
-      (platform) => platform !== 'youtube' && decision.destinations.includes(platform),
-    ),
+    allowed.filter((platform) => platform !== 'youtube'),
     learnSummary(),
   );
   if (relayed.length > 0) {
@@ -317,6 +326,8 @@ export async function sendLiveClip(
     }
   }
 
+  // An accepted post fills the platform's own window, so it is counted here.
+  for (const row of results) if (row.ok) notePost(row.platform);
   // Only destinations that were really attempted teach the next send: a row
   // the app's own check held back never reached the platform.
   recordLearned(

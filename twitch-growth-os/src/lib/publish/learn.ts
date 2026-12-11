@@ -264,7 +264,12 @@ export interface PickCandidate {
   id: string;
   title: string;
   seconds: number;
+  /** Where the clip sits in the stream, so the picks can be spread out. */
+  startMs?: number;
 }
+
+/** Two picks closer than this come from the same moment, so they overlap in feel. */
+const SPREAD_MS = 10 * 60 * 1000;
 
 export interface SendPick {
   /** Candidates in the order they should take the free slots. */
@@ -324,7 +329,15 @@ export function pickForToday(
       const sameTitle =
         normalTitle(candidates[i].title) !== '' &&
         normalTitle(candidates[i].title) === normalTitle(candidates[j].title);
-      Q[i][j] = 2 * budget + (sameTitle ? 5 * maxWeight : 0);
+      const closeInTime =
+        typeof candidates[i].startMs === 'number' &&
+        typeof candidates[j].startMs === 'number' &&
+        Math.abs((candidates[i].startMs as number) - (candidates[j].startMs as number)) <
+          SPREAD_MS;
+      Q[i][j] =
+        2 * budget +
+        (sameTitle ? 5 * maxWeight : 0) +
+        (closeInTime ? 1.5 * maxWeight : 0);
     }
   }
 
@@ -365,6 +378,6 @@ export function pickForToday(
     note:
       count <= free
         ? `Every clip fits today's ${free} slot${free === 1 ? '' : 's'}.`
-        : `Smart pick from ${count} clips: the ${picked.length} that look most like the accepted ones take today's ${free} slot${free === 1 ? '' : 's'}. Solved with ${method}.`,
+        : `Smart pick from ${count} clips: the ${picked.length} that look most like the accepted ones and sit apart in the stream take today's ${free} slot${free === 1 ? '' : 's'}. Solved with ${method}.`,
   };
 }

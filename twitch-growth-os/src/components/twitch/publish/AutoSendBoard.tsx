@@ -14,7 +14,8 @@ import { Progress } from '@/components/ui/progress';
 import { platformLabel } from '@/lib/publish/platforms';
 import { readAutoPublish } from '@/lib/publish/auto';
 import { learnedSequence, learnSummary, type LearnSummary } from '@/lib/publish/learn';
-import { formatSlotTime } from '@/lib/publish/spacing';
+import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
+import { capLines } from '@/lib/publish/limits';
 import { formatBytes } from '@/lib/sources/url';
 import {
   previewOf,
@@ -115,7 +116,10 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const preview = shown ? previewOf(shown.id) : undefined;
   const elapsed = shown ? Math.max(0, Math.round((now - shown.startedAt) / 1000)) : 0;
   const showBar = shown ? shown.stage === 'processing' || shown.stage === 'sending' : false;
-  const learnedOrder = learnedSequence(readAutoPublish().platforms, learn);
+  const auto = readAutoPublish();
+  const learnedOrder = learnedSequence(auto.platforms, learn);
+  const pace = paceSummary(auto, now);
+  const caps = capLines(auto.platforms);
 
   // With auto-send off and nothing to show, the card stays out of the way.
   if (!enabled && sends.length === 0) return null;
@@ -158,6 +162,20 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
         ) : (
           <p>The app keeps your own order and gap until a platform answers.</p>
         )}
+      </div>
+
+      <div className="space-y-1 rounded-md bg-muted/40 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="font-medium text-foreground">Long run</p>
+        <p>
+          {`Up to ${pace.limit} clip${pace.limit === 1 ? '' : 's'} a day — ${pace.limit * 60} over 60 days. Today: ${pace.used} of ${pace.limit} used.`}
+        </p>
+        {caps.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        <p>
+          Keep this tab open: the clipper runs in this page, and a closed tab clips and posts
+          nothing.
+        </p>
       </div>
         {!shown ? (
           <EmptyState

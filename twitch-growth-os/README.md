@@ -403,6 +403,7 @@ src/components/twitch/publish/PublishTargets.tsx  One-click connect, destination
 src/components/twitch/publish/AutoSendBoard.tsx   The clip being cut/sent: video, progress, each answer
 src/lib/publish/activity.ts       Live auto-send state + the clip preview kept in memory
 src/lib/publish/learn.ts          Learned order, pause and slot pick from real platform answers
+src/lib/publish/limits.ts         Platform daily caps + the ledger that keeps auto-send under them
 src/lib/autoclip/palette.ts       Accent extraction from a screenshot (vivid-colour histogram)
 src/lib/autoclip/plan.ts          Candidates + cues -> jobs, metadata, file names
 src/lib/live/detect.ts            Loud-moment detector for live capture (baseline + threshold)
@@ -442,7 +443,8 @@ src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling
 `tgos.publish.results.v1` (what was sent, per clip), `tgos.publish.activity.v1` (the live
 progress card: stage, percent, each destination's answer, newest six clips),
 `tgos.publish.learn.v1` (the answers smart auto-send learns from: platform, accepted or
-refused, time and clip length; 30 days). Video blobs live in
+refused, time and clip length; 30 days), `tgos.publish.posts.v1` (posts each platform
+accepted, so its own daily cap is never run over). Video blobs live in
 the `tgos-video-files` IndexedDB database; the progress card's video preview is memory only, so it
 shows for a clip this page still holds and says so after a reload.
 
