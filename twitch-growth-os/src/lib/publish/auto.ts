@@ -21,6 +21,7 @@ import {
   startSend,
 } from './activity';
 import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
+import { learnedGap, learnedSequence, learnSummary, recordLearned } from './learn';
 import { postClipToRelay } from './relay';
 import { PLATFORMS } from './platforms';
 import {
@@ -286,8 +287,11 @@ export async function sendLiveClip(
     }
   }
 
-  const relayed = config.platforms.filter(
-    (platform) => platform !== 'youtube' && decision.destinations.includes(platform),
+  const relayed = learnedSequence(
+    config.platforms.filter(
+      (platform) => platform !== 'youtube' && decision.destinations.includes(platform),
+    ),
+    learnSummary(),
   );
   if (relayed.length > 0) {
     if (!config.relayEndpoint.trim()) {
@@ -313,6 +317,14 @@ export async function sendLiveClip(
     }
   }
 
+  // Only destinations that were really attempted teach the next send: a row
+  // the app's own check held back never reached the platform.
+  recordLearned(
+    results.filter(
+      (row) => !decision.refused.some((refused) => refused.platform === row.platform),
+    ),
+    { seconds: clip.seconds },
+  );
   if (results.some((row) => row.ok)) {
     recordPost({ title: metadata.title, bytes: blob.size, at: Date.now() });
   }
@@ -347,7 +359,10 @@ export async function pacedSend(
   run: () => Promise<PublishResult[]>,
 ): Promise<AutoPublishOutcome> {
   const now = Date.now();
-  const slot = reserveSlot(config, now);
+  // The learned pause is added to the user's own gap, never used instead of it.
+  const learned = learnedGap(clampLimits(config).gapMinutes, learnSummary(now));
+  const limits = clampLimits({ gapMinutes: learned.gapMinutes, perDay: config.perDay });
+  const slot = reserveSlot(limits, now);
   if (!slot.ok) return { kind: 'blocked', message: slot.message };
 
   const waitMs = slot.at - now;
@@ -358,7 +373,7 @@ export async function pacedSend(
     return {
       kind: 'scheduled',
       at: slot.at,
-      message: `Queued for ${formatSlotTime(slot.at)} — clips go out ${clampLimits(config).gapMinutes} min apart, up to ${clampLimits(config).perDay} a day. Keep this tab open.`,
+      message: `Queued for ${formatSlotTime(slot.at)} — clips go out ${limits.gapMinutes} min apart, up to ${limits.perDay} a day. Keep this tab open.`,
     };
   }
   return { kind: 'sent', results: await run() };

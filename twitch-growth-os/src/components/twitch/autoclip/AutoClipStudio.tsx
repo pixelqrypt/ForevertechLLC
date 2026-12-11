@@ -72,6 +72,7 @@ import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
 import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { learnedSequence, learnSummary, pickForToday, recordLearned } from '@/lib/publish/learn';
 import {
   finishSend,
   markDestinations,
@@ -81,7 +82,7 @@ import {
   startSend,
 } from '@/lib/publish/activity';
 import { decide, readHistory, recordPost, type BrainDecision } from '@/lib/publish/brain';
-import { formatSlotTime } from '@/lib/publish/spacing';
+import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
@@ -371,6 +372,8 @@ export function AutoClipStudio({
     setRendering(true);
     try {
       let clipsWithoutCaptions = 0;
+      /** Rendered clips of this batch, sent once the whole batch is cut. */
+      const finished: { job: AutoClipJob; clip: Blob }[] = [];
       for (const job of list) {
         if (rendered[job.id]) continue;
         const windowCues = cues.length ? cuesInWindow(cues, job.startMs, job.endMs) : [];
@@ -435,11 +438,9 @@ export function AutoClipStudio({
           }));
           if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
 
-          // Auto-send: the clip takes its own slot, so a run of ten clips is
-          // spread over the day instead of hitting a platform's limit at once.
-          if (targets.enabled && targets.platforms.length > 0) {
-            await queueAutoSend(job, clip);
-          }
+          // Auto-send runs after the whole batch is cut, so the learned pick can
+          // give today's free slots to the clips that look most like accepted ones.
+          if (autoOn) finished.push({ job, clip });
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Render failed.';
           setRenders((previous) => ({
@@ -451,6 +452,25 @@ export function AutoClipStudio({
             },
           }));
           if (autoOn) patchSend(job.id, { stage: 'failed', message });
+        }
+      }
+      if (finished.length > 0) {
+        const summary = learnSummary();
+        const pace = paceSummary(targets, Date.now());
+        const pick = pickForToday(
+          finished.map((entry) => ({
+            id: entry.job.id,
+            title: entry.job.title,
+            seconds: Math.round((entry.job.endMs - entry.job.startMs) / 1000),
+          })),
+          Math.max(1, pace.limit - pace.used),
+          summary,
+        );
+        if (finished.length > 1) toast.success(pick.note);
+        const byId = new Map(finished.map((entry) => [entry.job.id, entry]));
+        for (const id of pick.ids) {
+          const entry = byId.get(id);
+          if (entry) await queueAutoSend(entry.job, entry.clip);
         }
       }
       if (settings.burnCaptions && clipsWithoutCaptions > 0) {
@@ -644,7 +664,10 @@ export function AutoClipStudio({
         }
       }
 
-      const relayed = plan.destinations.filter((platform) => platform !== 'youtube');
+      const relayed = learnedSequence(
+        plan.destinations.filter((platform) => platform !== 'youtube'),
+        learnSummary(),
+      );
       if (relayed.length > 0) {
         if (!targets.relayEndpoint.trim()) {
           output.push(
@@ -681,6 +704,11 @@ export function AutoClipStudio({
         recordPost({ title: metadata.title, bytes: clip.size, at: Date.now() });
       }
       setResults((previous) => ({ ...previous, [job.id]: output }));
+      // Real answers only: a destination the check held back never tried.
+      recordLearned(
+        output.filter((row) => !plan.refused.some((refused) => refused.platform === row.platform)),
+        { seconds: Math.round((job.endMs - job.startMs) / 1000) },
+      );
     }
     return output;
   }

@@ -12,6 +12,8 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Progress } from '@/components/ui/progress';
 import { platformLabel } from '@/lib/publish/platforms';
+import { readAutoPublish } from '@/lib/publish/auto';
+import { learnedSequence, learnSummary, type LearnSummary } from '@/lib/publish/learn';
 import { formatSlotTime } from '@/lib/publish/spacing';
 import { formatBytes } from '@/lib/sources/url';
 import {
@@ -85,10 +87,14 @@ function DestinationLine({ row }: { row: SendDestination }) {
 
 export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const [sends, setSends] = useState<SendActivity[]>(() => readSendActivity());
+  const [learn, setLearn] = useState<LearnSummary>(() => learnSummary());
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const refresh = () => setSends(readSendActivity());
+    const refresh = () => {
+      setSends(readSendActivity());
+      setLearn(learnSummary());
+    };
     window.addEventListener(SEND_ACTIVITY_EVENT, refresh);
     window.addEventListener('storage', refresh);
     // The clock keeps "sending for 34 s" true while a send runs.
@@ -109,6 +115,7 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const preview = shown ? previewOf(shown.id) : undefined;
   const elapsed = shown ? Math.max(0, Math.round((now - shown.startedAt) / 1000)) : 0;
   const showBar = shown ? shown.stage === 'processing' || shown.stage === 'sending' : false;
+  const learnedOrder = learnedSequence(readAutoPublish().platforms, learn);
 
   // With auto-send off and nothing to show, the card stays out of the way.
   if (!enabled && sends.length === 0) return null;
@@ -124,6 +131,33 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
           The clip that is being cut, queued or sent now — with its video, its progress and
           what each destination answered.
         </p>
+      </div>
+
+      <div className="space-y-1 rounded-md border border-dashed px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="font-medium text-foreground">Smart auto-send</p>
+        <p>{learn.note}</p>
+        {learn.learned ? (
+          <>
+            {learnedOrder.length > 0 ? (
+              <p>Order now: {learnedOrder.map(platformLabel).join(' → ')}</p>
+            ) : null}
+            <p>
+              {learn.bestHour === null
+                ? 'Best hour so far: not known yet.'
+                : `Best hour so far: ${String(learn.bestHour).padStart(2, '0')}:00.`}
+              {learn.bestSeconds === null
+                ? ''
+                : ` Accepted clips are about ${learn.bestSeconds} s.`}
+            </p>
+            <p>
+              {learn.pauseMinutes > 0
+                ? `Pause: +${learn.pauseMinutes} min, because a platform refused a clip in the last 6 hours.`
+                : 'Pause: none — no refusal in the last 6 hours.'}
+            </p>
+          </>
+        ) : (
+          <p>The app keeps your own order and gap until a platform answers.</p>
+        )}
       </div>
         {!shown ? (
           <EmptyState
