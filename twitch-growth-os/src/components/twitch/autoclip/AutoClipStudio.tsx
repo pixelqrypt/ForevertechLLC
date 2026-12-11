@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AudioLines,
@@ -259,6 +259,21 @@ export function AutoClipStudio({
   const barEnd = Math.min(
     recordingMs,
     Math.max(windowEndMs > 0 ? windowEndMs : recordingMs, barStart + 60_000),
+  );
+  /** Sets the slice length in whole minutes, 1 to 360; the recording caps it. */
+  const setWindowLength = useCallback(
+    (minutes: number) => {
+      const clamped = Math.max(1, Math.min(360, Math.round(minutes) || 1));
+      const wanted = clamped * 60_000;
+      const end = Math.min(recordingMs, barStart + wanted);
+      setWindowEndMs(end);
+      setWindowNote(
+        end - barStart < wanted
+          ? `The recording ends at ${timestampLabel(end)}, so the slice is ${timestampLabel(end - barStart)}.`
+          : `Slice set to ${clamped} minute${clamped === 1 ? '' : 's'}.`,
+      );
+    },
+    [barStart, recordingMs],
   );
   const windowRange = { startMs: barStart, endMs: barEnd, count: windowCount };
   const insideWindow = inWindow(candidates, windowRange).length;
@@ -1714,7 +1729,6 @@ export function AutoClipStudio({
                       }
                       className="w-full accent-primary"
                       aria-label="Window start"
-                      disabled={candidates.length === 0}
                     />
                   </label>
                   <label className="space-y-1 text-[11px] text-muted-foreground">
@@ -1735,9 +1749,39 @@ export function AutoClipStudio({
                       }
                       className="w-full accent-primary"
                       aria-label="Window end"
-                      disabled={candidates.length === 0}
                     />
                   </label>
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="space-y-1 text-[11px] text-muted-foreground">
+                    <span className="block">Slice length · {timestampLabel(barEnd - barStart)}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={360}
+                      value={Math.max(1, Math.round((barEnd - barStart) / 60_000))}
+                      onChange={(event) => setWindowLength(Math.round(Number(event.target.value)) || 1)}
+                      className="block h-8 w-24 rounded-md border border-input bg-background px-2 text-sm"
+                      aria-label="Slice length in minutes"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {[1, 5, 15, 60, 360].map((minutes) => (
+                      <Button
+                        key={minutes}
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => setWindowLength(minutes)}
+                      >
+                        {minutes === 60 ? '1 hr' : minutes === 360 ? '6 hrs' : `${minutes} min`}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="max-w-xs text-[11px] text-muted-foreground">
+                    {windowNote ||
+                      '1 minute to 6 hours. A slice longer than the recording stops at its end.'}
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="space-y-1 text-[11px] text-muted-foreground">
