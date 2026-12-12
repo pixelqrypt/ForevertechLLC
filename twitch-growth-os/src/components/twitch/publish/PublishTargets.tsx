@@ -73,12 +73,14 @@ export function PublishTargets({
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
   const metaPageName = meta?.pages.find((page) => page.id === meta.pageId)?.name ?? '';
+  /** A site token saved before this card asked for one still posts as the site. */
+  const savedSiteToken = config.relayToken.trim().length > 0;
 
   /** Ready only when this browser holds the login that can post there. */
   function readyFor(id: PublishPlatform): boolean {
     if (id === 'youtube') return youtubeReady;
-    if (id === 'facebook') return Boolean(meta?.pageId);
-    if (id === 'instagram') return Boolean(meta?.instagramId);
+    if (id === 'facebook') return Boolean(meta?.pageId) || savedSiteToken;
+    if (id === 'instagram') return Boolean(meta?.instagramId) || savedSiteToken;
     return false;
   }
 
