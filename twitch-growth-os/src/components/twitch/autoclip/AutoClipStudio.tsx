@@ -931,32 +931,21 @@ export function AutoClipStudio({
         learnSummary(),
       );
       if (relayed.length > 0) {
-        if (!targets.relayEndpoint.trim()) {
-          output.push(
-            ...relayed.map((platform) => ({
-              platform,
-              ok: false,
-              message:
-                'No relay is set up, so this platform cannot receive the clip — it refuses browser uploads. Add your relay endpoint under “1 · Where clips go”.',
-            })),
+        if (activityId) markDestinations(activityId, relayed, 'sending');
+        try {
+          const relayResults = await postClipToRelay(
+            { endpoint: targets.relayEndpoint, token: targets.relayToken || undefined },
+            {
+              fileName: clipFileName(job, Math.max(0, jobs.findIndex((item) => item.id === job.id))),
+              file: clip,
+              metadata,
+              platforms: relayed,
+            },
           );
-        } else {
-          if (activityId) markDestinations(activityId, relayed, 'sending');
-          try {
-            const relayResults = await postClipToRelay(
-              { endpoint: targets.relayEndpoint.trim(), token: targets.relayToken || undefined },
-              {
-                fileName: clipFileName(job, Math.max(0, jobs.findIndex((item) => item.id === job.id))),
-                file: clip,
-                metadata,
-                platforms: relayed,
-              },
-            );
-            output.push(...relayResults);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
-            output.push(...relayed.map((platform) => ({ platform, ok: false, message })));
-          }
+          output.push(...relayResults);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
+          output.push(...relayed.map((platform) => ({ platform, ok: false, message })));
         }
       }
     } finally {

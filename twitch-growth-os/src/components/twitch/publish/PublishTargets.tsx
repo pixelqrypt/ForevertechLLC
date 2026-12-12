@@ -3,15 +3,18 @@
  * cutting and by the clips the Live panel finishes.
  *
  * YouTube is a genuine one-click connection: Google's token flow runs in the
- * browser and the site needs only its public client id. The other platforms do
- * not accept a browser upload at all, so their one button opens the account
- * page and a single relay field covers all of them. The card never shows a
- * destination as ready when it is not.
+ * browser and the site needs only its public client id. Facebook and Instagram
+ * work the same way, with the visitor's own Facebook login: the clip goes to a
+ * Page that person manages. TikTok, X and LinkedIn accept no browser upload
+ * and need their own approved developer app each, so they say so plainly
+ * instead of failing late. The card never shows a destination as ready when it
+ * is not.
  */
 import { useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
+  Facebook,
   Loader2,
   Plug,
   RefreshCw,
@@ -21,7 +24,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -32,11 +34,17 @@ import {
 } from '@/components/ui/select';
 import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
 import { googleSignInReady } from '@/lib/connections/google-oauth';
+import {
+  clearMetaAccount,
+  connectMeta,
+  metaSignInReady,
+  readMetaAccount,
+  type MetaAccount,
+} from '@/lib/connections/meta-oauth';
 import { signInWithGoogle } from '@/lib/connections/signin';
 import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { PLATFORM_LIMITS } from '@/lib/publish/brain';
-import { isSiteRelay } from '@/lib/publish/relay';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
 import { errorText } from '@/lib/utils';
 import type { YouTubeCredentials } from '@/types/twitch-growth';
@@ -58,17 +66,20 @@ export function PublishTargets({
 }: PublishTargetsProps) {
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
+  const [metaBusy, setMetaBusy] = useState(false);
+  /** The visitor's own Facebook login: their Page and its Instagram account. */
+  const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
 
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
-  const relayReady = config.relayEndpoint.trim().length > 0;
-  /** This site's own relay posts to Facebook and Instagram only. */
-  const siteRelay = isSiteRelay(config.relayEndpoint);
+  const metaPageName = meta?.pages.find((page) => page.id === meta.pageId)?.name ?? '';
 
+  /** Ready only when this browser holds the login that can post there. */
   function readyFor(id: PublishPlatform): boolean {
     if (id === 'youtube') return youtubeReady;
-    if (siteRelay) return relayReady && (id === 'facebook' || id === 'instagram');
-    return relayReady;
+    if (id === 'facebook') return Boolean(meta?.pageId);
+    if (id === 'instagram') return Boolean(meta?.instagramId);
+    return false;
   }
 
   const unreadySelected = config.platforms.filter((id) => !readyFor(id));
@@ -88,9 +99,9 @@ export function PublishTargets({
       toast.error(
         id === 'youtube'
           ? 'YouTube is not connected yet. Press Connect YouTube above, then add it here.'
-          : !relayReady
-            ? `${label} needs your own relay. Open “Your relay” below, paste the endpoint, then add it here.`
-            : `${label} is not wired in this site's relay yet. It posts to Facebook and Instagram only. TikTok, X and LinkedIn need their own app credentials in Vercel.`,
+          : id === 'facebook' || id === 'instagram'
+            ? `Sign in with Facebook first. Press Connect Facebook & Instagram above, then add ${label} here.`
+            : `${label} needs its own approved developer app, so it is not wired yet. The site owner creates the app, then this button starts working.`,
       );
       return;
     }
@@ -100,6 +111,32 @@ export function PublishTargets({
   /** One click fixes a saved selection whose destination is not set up. */
   function stopSendingUnready() {
     onChange({ ...config, platforms: config.platforms.filter((id) => readyFor(id)) });
+  }
+
+  async function connectMetaAccount() {
+    setMetaBusy(true);
+    setConnectError('');
+    try {
+      const account = await connectMeta();
+      setMeta(account);
+      const page = account.pages.find((item) => item.id === account.pageId);
+      toast.success(
+        page ? `Connected to ${page.name}.${account.instagramId ? ' Instagram is ready.' : ''}` : 'Facebook connected.',
+      );
+    } catch (error) {
+      setConnectError(errorText(error, 'Could not finish the Facebook sign-in.'));
+    } finally {
+      setMetaBusy(false);
+    }
+  }
+
+  function disconnectMeta() {
+    clearMetaAccount();
+    setMeta(null);
+    onChange({
+      ...config,
+      platforms: config.platforms.filter((id) => id !== 'facebook' && id !== 'instagram'),
+    });
   }
 
   async function connectYouTube() {
@@ -164,29 +201,76 @@ export function PublishTargets({
               </Button>
             )}
 
-            {PLATFORMS.filter((platform) => platform.id !== 'youtube' && platform.connectUrl).map(
-              (platform) => (
-                <Button
-                  key={platform.id}
-                  size="sm"
-                  variant="outline"
-                  className="h-8"
-                  asChild
-                  title={platform.requirement}
-                >
-                  <a href={platform.connectUrl} target="_blank" rel="noreferrer noopener">
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    {platform.label}
-                  </a>
-                </Button>
-              ),
+            {meta ? (
+              <Badge variant="secondary" className="h-8 gap-1.5 px-2.5">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {meta.userName || 'Facebook'}
+                {metaPageName ? ` · ${metaPageName}` : ''}
+              </Badge>
+            ) : (
+              <Button
+                size="sm"
+                className="h-8"
+                onClick={() => void connectMetaAccount()}
+                disabled={metaBusy || !metaSignInReady}
+                title={
+                  metaSignInReady
+                    ? 'Facebook sign-in with pages_manage_posts and instagram_content_publish'
+                    : 'The site owner adds VITE_FACEBOOK_APP_ID to switch this on'
+                }
+              >
+                {metaBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Facebook className="h-3.5 w-3.5" />
+                )}
+                Connect Facebook & Instagram
+              </Button>
             )}
+
+            {PLATFORMS.filter(
+              (platform) =>
+                platform.id !== 'youtube' &&
+                platform.id !== 'facebook' &&
+                platform.id !== 'instagram' &&
+                platform.connectUrl,
+            ).map((platform) => (
+              <Button
+                key={platform.id}
+                size="sm"
+                variant="outline"
+                className="h-8"
+                asChild
+                title={platform.requirement}
+              >
+                <a href={platform.connectUrl} target="_blank" rel="noreferrer noopener">
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {platform.label}
+                </a>
+              </Button>
+            ))}
           </div>
           <p className="text-[11px] text-muted-foreground">
-            YouTube connects right here. The rest open that site so you can get your app
-            credentials, then one relay endpoint below covers all of them — those platforms block
-            a browser upload.
+            YouTube connects with your Google login. Facebook and Instagram connect with your
+            Facebook login, and a clip goes to a Page you manage. TikTok, X and LinkedIn need
+            their own developer app, so they are not wired yet.
           </p>
+          {meta ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2"
+              onClick={disconnectMeta}
+            >
+              Sign out of Facebook
+            </Button>
+          ) : null}
+          {!metaSignInReady && !meta ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+              Facebook sign-in is not switched on for this site yet — the owner adds
+              VITE_FACEBOOK_APP_ID and redeploys.
+            </p>
+          ) : null}
           {youtubeConnected ? (
             <div className="flex flex-wrap gap-1.5">
               {googleSignInReady ? (
@@ -319,61 +403,6 @@ export function PublishTargets({
 
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer text-xs font-medium">
-            Your relay (needed for TikTok, Instagram, X, Facebook, LinkedIn)
-          </summary>
-          <div className="mt-3 space-y-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="relay-endpoint" className="text-xs">
-                Relay endpoint
-              </Label>
-              <Input
-                id="relay-endpoint"
-                value={config.relayEndpoint}
-                onChange={(event) => onChange({ ...config, relayEndpoint: event.target.value })}
-                placeholder="https://www.pixelclip.tech/api/social"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="relay-token" className="text-xs">
-                Relay token (optional)
-              </Label>
-              <Input
-                id="relay-token"
-                type="password"
-                autoComplete="off"
-                value={config.relayToken}
-                onChange={(event) => onChange({ ...config, relayToken: event.target.value })}
-                placeholder="Bearer token your relay expects"
-              />
-            </div>
-            {siteRelay ? (
-              <p className="text-[11px] text-muted-foreground">
-                Facebook answers “(100) No permission to publish the video” or “(200) Subject does
-                not have permission to post videos on this target” when the token cannot act for
-                the Page. The relay reads the Page token from a user token itself, so
-                FACEBOOK_PAGE_TOKEN can be either. The token must come from the same Page as
-                FACEBOOK_PAGE_ID, it needs pages_show_list and pages_manage_posts, and the person
-                needs a Page role that can create content.{' '}
-                <a className="underline" href="/api/social?check=facebook" target="_blank" rel="noreferrer noopener">
-                  Check the token this site holds
-                </a>
-                . With FACEBOOK_APP_ID and FACEBOOK_APP_SECRET in Vercel, the link also lists the
-                token&apos;s permissions.
-              </p>
-            ) : null}
-            <p className="text-[11px] text-muted-foreground">
-              This site's own relay is <code>/api/social</code> — it posts to Facebook and
-              Instagram. A relay of your own receives a multipart POST with{' '}
-              <code>platforms</code>, <code>metadata</code>, <code>fileName</code> and{' '}
-              <code>file</code>, and answers{' '}
-              <code>{'{"results":[{"platform":"tiktok","ok":true,"url":"…"}]}'}</code>. The
-              contract is in <code>README.md</code>.
-            </p>
-          </div>
-        </details>
-
-        <details className="rounded-lg border p-3">
-          <summary className="cursor-pointer text-xs font-medium">
             The text every post uses (template)
           </summary>
           <div className="mt-3 space-y-2 text-[11px] text-muted-foreground">
@@ -446,9 +475,10 @@ export function PublishTargets({
         </details>
 
         <RealityNote>
-          YouTube uploads straight from this tab with your own Google sign-in. Instagram and
-          Facebook post through this site's relay once its Page token is in Vercel. TikTok, X and
-          LinkedIn still need an approved app each, so they are not wired yet. Before a post, the
+          YouTube uploads straight from this tab with your own Google sign-in. Facebook and
+          Instagram use your own Facebook login too, so a clip lands on a Page you manage; the
+          site's server only carries the request. TikTok, X and LinkedIn still need an approved
+          developer app each, so they are not wired yet and say so before you tick them. Before a post, the
           clip's length, shape, size and words are checked against each destination: a file that
           would be refused is held, and the reason is shown. Auto-send runs while PixelClip is
           open, one clip per gap and up to the day's limit. Nothing is queued in the background, so

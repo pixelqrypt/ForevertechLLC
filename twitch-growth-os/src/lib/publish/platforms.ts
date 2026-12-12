@@ -4,10 +4,10 @@ import type { PlatformInfo, PublishPlatform } from './types';
  * What each destination actually requires.
  *
  * Only YouTube accepts a video upload from a browser with a user token. The
- * rest send no CORS headers on their upload endpoints, so they need a relay
- * (the user's own server) holding that platform's app credentials — and TikTok
- * and Instagram also require an approved app / business account. The UI reads
- * this list instead of pretending everything is one click.
+ * rest send no CORS headers on their upload endpoints, so they go through this
+ * site's posting service, which holds that platform's app credentials — and
+ * TikTok and Instagram also require an approved app / business account. The UI
+ * reads this list instead of pretending everything is one click.
  */
 export const PLATFORMS: PlatformInfo[] = [
   {
@@ -23,7 +23,7 @@ export const PLATFORMS: PlatformInfo[] = [
     label: 'TikTok',
     transport: 'relay',
     requirement: 'Content Posting API app, audited by TikTok',
-    note: 'TikTok blocks browser uploads and only posts for approved apps, so it goes through your relay.',
+    note: 'TikTok blocks browser uploads and only posts for approved apps, so this site posts it from its server.',
     connectUrl: 'https://www.tiktok.com/',
   },
   {
@@ -31,7 +31,7 @@ export const PLATFORMS: PlatformInfo[] = [
     label: 'Instagram Reels',
     transport: 'relay',
     requirement: 'Business/Creator account + Graph API token',
-    note: 'Reels publish through the Instagram Graph API on a server, never from a static page.',
+    note: 'Posted with your own Facebook login, to the Instagram account linked to a Page you manage.',
     connectUrl: 'https://www.instagram.com/',
   },
   {
@@ -39,7 +39,7 @@ export const PLATFORMS: PlatformInfo[] = [
     label: 'X',
     transport: 'relay',
     requirement: 'API v2 access with media upload',
-    note: 'X POSTs are not CORS-enabled and need paid API access, so they go through your relay.',
+    note: 'X POSTs are not CORS-enabled and need paid API access, so this site posts them from its server.',
     connectUrl: 'https://x.com/',
   },
   {
@@ -47,7 +47,7 @@ export const PLATFORMS: PlatformInfo[] = [
     label: 'Facebook',
     transport: 'relay',
     requirement: 'Page + Graph API token with publish rights',
-    note: 'Page video publishing is Graph API only, from a server.',
+    note: 'Posted with your own Facebook login, to a Page you manage.',
     connectUrl: 'https://www.facebook.com/',
   },
   {

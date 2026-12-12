@@ -1,3 +1,4 @@
+import { readMetaAccount } from '@/lib/connections/meta-oauth';
 import type { PublishPlatform, PublishRequest, PublishResult, RelayConfig } from './types';
 
 interface RelayRow {
@@ -107,6 +108,12 @@ export function toResults(list: RelayRow[], platforms: PublishPlatform[]): Publi
   });
 }
 
+/**
+ * This site's own posting service. The app always uses it, so nobody has to
+ * paste an endpoint.
+ */
+export const SITE_RELAY_ENDPOINT = '/api/social';
+
 /** True when the endpoint is this site's own relay, which posts by URL. */
 export function isSiteRelay(endpoint: string): boolean {
   const raw = (endpoint || '').trim();
@@ -124,6 +131,10 @@ export function isSiteRelay(endpoint: string): boolean {
  * Sends the clip to this site's relay: the file goes to Blob first, then the
  * relay gets a public URL. Facebook and Instagram fetch the video themselves,
  * and the function body limit is far below one clip.
+ *
+ * The visitor's own Facebook sign-in travels with the post, so the clip lands
+ * on a Page that person manages. Without it, the relay uses the accounts the
+ * site itself holds.
  */
 export async function postToSiteRelay(
   config: RelayConfig,
@@ -133,12 +144,21 @@ export async function postToSiteRelay(
   if (!endpoint) throw new Error('Set a relay endpoint before posting.');
   if (request.platforms.length === 0) throw new Error('Choose at least one platform.');
 
+  const meta = readMetaAccount();
+  const accounts = meta
+    ? {
+        metaToken: meta.accessToken,
+        facebookPageId: meta.pageId || undefined,
+        instagramBusinessId: meta.instagramId || undefined,
+      }
+    : undefined;
+
   const { uploadClipToBlob } = await import('./blob');
 
   let fileUrl: string;
   try {
     fileUrl = await uploadClipToBlob(request.file, request.fileName, {
-      token: config.token?.trim() || undefined,
+      token: config.token?.trim() || meta?.accessToken || undefined,
       onProgress: request.onUploadProgress,
     });
   } catch (error) {
@@ -151,7 +171,8 @@ export async function postToSiteRelay(
     Accept: 'application/json',
     'Content-Type': 'application/json',
   };
-  if (config.token?.trim()) headers.Authorization = `Bearer ${config.token.trim()}`;
+  const bearer = config.token?.trim() || meta?.accessToken?.trim();
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
 
   const post = async (body: Record<string, unknown>, platforms: PublishPlatform[]) => {
     const response = await fetch(target, {
@@ -180,10 +201,13 @@ export async function postToSiteRelay(
   /** Asks the relay about an Instagram upload it already made. */
   const check = async (containerId: string): Promise<PublishResult> => {
     const separator = target.includes('?') ? '&' : '?';
-    const response = await fetch(`${target}${separator}instagram=${encodeURIComponent(containerId)}`, {
-      method: 'GET',
-      headers,
-    });
+    const accountParam = meta?.instagramId
+      ? `&account=${encodeURIComponent(meta.instagramId)}`
+      : '';
+    const response = await fetch(
+      `${target}${separator}instagram=${encodeURIComponent(containerId)}${accountParam}`,
+      { method: 'GET', headers },
+    );
     const text = await response.text().catch(() => '');
     if (!response.ok) {
       throw new Error(
@@ -215,6 +239,7 @@ export async function postToSiteRelay(
       metadata: request.metadata,
       fileName: request.fileName,
       fileUrl,
+      ...(accounts ? { accounts } : {}),
     },
     request.platforms,
   );

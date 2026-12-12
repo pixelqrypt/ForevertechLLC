@@ -6,10 +6,13 @@
  * that: the browser asks this route for a key, sends the file straight to the
  * store, then hands `/api/social` the public URL.
  *
- * Only a caller with SOCIAL_RELAY_TOKEN gets a key, so a stranger cannot fill
- * the store. Nothing is kept here.
+ * A caller gets a key in one of two ways: with the site's own relay token, or
+ * with a Facebook sign-in Facebook itself accepts. Both are checked before a
+ * key is issued, so a stranger cannot fill the store. Nothing is kept here.
  */
 import { handleUpload } from '@vercel/blob/client';
+
+const GRAPH = 'https://graph.facebook.com/v21.0';
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const ALLOWED_TYPES = [
@@ -45,21 +48,24 @@ export default async function handler(request, response) {
   }
 
   const token = String(process.env.SOCIAL_RELAY_TOKEN || '').trim();
-  if (!token) {
-    sendJson(response, 503, {
-      message:
-        'Uploads are not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, redeploy, then type the same value in the relay token field.',
-    });
-    return;
-  }
 
   const header = String(request.headers?.authorization || '');
   const given = header.toLowerCase().startsWith('bearer ')
     ? header.slice(7).trim()
     : String(request.headers?.['x-relay-token'] || '').trim();
-  if (!safeEqual(given, token)) {
-    sendJson(response, 401, { message: 'The relay token does not match SOCIAL_RELAY_TOKEN.' });
-    return;
+  const siteTokenOk = token ? safeEqual(given, token) : false;
+  if (!siteTokenOk) {
+    const personOk = given ? await metaTokenOk(given) : false;
+    if (!personOk) {
+      sendJson(response, token || given ? 401 : 503, {
+        message: !token && !given
+          ? 'Uploads are not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, then redeploy.'
+          : given
+            ? 'That Facebook sign-in is not valid any more. Press Connect Facebook & Instagram again.'
+            : 'The relay token does not match SOCIAL_RELAY_TOKEN.',
+      });
+      return;
+    }
   }
 
   if (!String(process.env.BLOB_READ_WRITE_TOKEN || '').trim()) {
@@ -91,6 +97,21 @@ export default async function handler(request, response) {
     sendJson(response, 400, {
       message: error instanceof Error ? error.message : 'The upload key could not be made.',
     });
+  }
+}
+
+/** True when Facebook itself accepts this as a user token. */
+async function metaTokenOk(value) {
+  try {
+    const url = new URL(`${GRAPH}/me`);
+    url.searchParams.set('fields', 'id');
+    url.searchParams.set('access_token', value);
+    const response = await fetch(url, { signal: AbortSignal.timeout?.(8000) });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return Boolean(String(data?.id || ''));
+  } catch {
+    return false;
   }
 }
 

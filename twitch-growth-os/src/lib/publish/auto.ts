@@ -3,7 +3,8 @@
  *
  * The browser is the client, so a clip is sent from this tab right after it is
  * cut, to the destinations set in AutoClip & Publish. YouTube accepts a user
- * upload directly; every other platform goes through the user's own relay. When no
+ * upload directly; every other platform goes through this site's own posting
+ * service. When no
  * destination is ready this does nothing at all — nothing is queued in the
  * background, so a closed tab sends nothing.
  *
@@ -24,7 +25,7 @@ import {
 import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
 import { learnedGap, learnedSequence, learnSummary, recordLearned } from './learn';
 import { filterByRoom, notePost } from './limits';
-import { postClipToRelay } from './relay';
+import { postClipToRelay, SITE_RELAY_ENDPOINT } from './relay';
 import { PLATFORMS } from './platforms';
 import {
   clampLimits,
@@ -59,7 +60,7 @@ export const DEFAULT_AUTO_PUBLISH: AutoPublishConfig = {
   enabled: false,
   platforms: ['youtube'],
   privacy: 'public',
-  relayEndpoint: '',
+  relayEndpoint: SITE_RELAY_ENDPOINT,
   relayToken: '',
   gapMinutes: DEFAULT_GAP_MINUTES,
   perDay: DEFAULT_PER_DAY,
@@ -105,7 +106,7 @@ export function readAutoPublish(): AutoPublishConfig {
     privacy: PRIVACY.includes(stored.privacy as Privacy)
       ? (stored.privacy as Privacy)
       : DEFAULT_AUTO_PUBLISH.privacy,
-    relayEndpoint: typeof stored.relayEndpoint === 'string' ? stored.relayEndpoint : '',
+    relayEndpoint: SITE_RELAY_ENDPOINT,
     relayToken: typeof stored.relayToken === 'string' ? stored.relayToken : '',
     gapMinutes: limits.gapMinutes,
     perDay: limits.perDay,
@@ -309,26 +310,15 @@ export async function sendLiveClip(
     learnSummary(),
   );
   if (relayed.length > 0) {
-    if (!config.relayEndpoint.trim()) {
-      results.push(
-        ...relayed.map((platform) => ({
-          platform,
-          ok: false,
-          message:
-            'No relay is set up, so this platform cannot receive the clip — it refuses browser uploads. Add your relay endpoint under “1 · Where clips go”.',
-        })),
+    try {
+      const relayResults = await postClipToRelay(
+        { endpoint: SITE_RELAY_ENDPOINT, token: config.relayToken || undefined },
+        { fileName, file: blob, metadata, platforms: relayed },
       );
-    } else {
-      try {
-        const relayResults = await postClipToRelay(
-          { endpoint: config.relayEndpoint.trim(), token: config.relayToken || undefined },
-          { fileName, file: blob, metadata, platforms: relayed },
-        );
-        results.push(...relayResults);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
-        results.push(...relayed.map((platform) => ({ platform, ok: false, message })));
-      }
+      results.push(...relayResults);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
+      results.push(...relayed.map((platform) => ({ platform, ok: false, message })));
     }
   }
 

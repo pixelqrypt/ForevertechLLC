@@ -144,6 +144,44 @@ export function missingFor(platform, config = relayConfig()) {
 /** Platforms this build can actually post to today. */
 const WIRED = new Set(['facebook', 'instagram']);
 
+/**
+ * A visitor's own Facebook sign-in, checked before it is used: a made-up value
+ * gets nowhere. Nothing is stored, and the token is never logged.
+ */
+export async function verifyMetaToken(token) {
+  const clean = String(token || '').trim();
+  if (!clean) return null;
+  try {
+    const me = await graph('/me', { query: { fields: 'id,name', access_token: clean } });
+    const id = String(me?.id || '');
+    if (!id) return null;
+    return { id, name: String(me?.name || '') };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Page or Instagram account a post uses.
+ *
+ * With a visitor's own token the account comes from that login, so the site
+ * needs no Page id of its own. The relay still trades the user token for the
+ * Page's own token, which pages_show_list allows.
+ */
+function personTarget(platform, config, accounts, personToken) {
+  const pageId = String(accounts?.facebookPageId || '').trim();
+  const instagramId = String(accounts?.instagramBusinessId || '').trim();
+  if (platform === 'facebook') {
+    if (!pageId) return { missing: ['a Facebook Page from that login'] };
+    return { config: { ...config, pageId, pageToken: personToken }, token: personToken };
+  }
+  if (platform === 'instagram') {
+    if (!instagramId) return { missing: ['an Instagram business account linked to that Page'] };
+    return { config: { ...config, instagramId, pageToken: personToken }, token: personToken };
+  }
+  return { config, token: personToken };
+}
+
 function safeEqual(a, b) {
   const left = String(a || '');
   const right = String(b || '');
@@ -670,30 +708,46 @@ export default async function handler(request, response) {
   // timer, so a slow upload publishes itself instead of waiting for a resend.
   const container = String(request.query?.instagram || '').trim();
   if (method === 'GET' && container) {
-    if (!config.token) {
-      sendJson(response, 400, {
-        message: 'This relay is not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, redeploy, then type the same value in the relay token field.',
+    const siteTokenOk = Boolean(config.token) && safeEqual(bearerOf(request), config.token);
+    const personToken = siteTokenOk ? '' : bearerOf(request);
+    const person = siteTokenOk ? null : await verifyMetaToken(personToken);
+    if (!siteTokenOk && !person) {
+      sendJson(response, config.token || personToken ? 401 : 400, {
+        message:
+          config.token || personToken
+            ? 'That Facebook sign-in is not valid any more. Press Connect Facebook & Instagram again.'
+            : 'This relay is not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, then redeploy.',
       });
       return;
     }
-    if (!safeEqual(bearerOf(request), config.token)) {
-      sendJson(response, 401, { message: 'The relay token does not match SOCIAL_RELAY_TOKEN.' });
-      return;
-    }
-    const missing = missingFor('instagram', config);
-    if (missing.length > 0) {
-      sendJson(response, 200, {
-        ok: false,
-        platform: 'instagram',
-        message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
-      });
-      return;
+    let active = config;
+    if (person) {
+      const accountId = String(request.query?.account || '').trim();
+      if (!accountId) {
+        sendJson(response, 400, {
+          ok: false,
+          platform: 'instagram',
+          message: 'Send account: the Instagram account id from your login, then try again.',
+        });
+        return;
+      }
+      active = { ...config, instagramId: accountId, pageToken: personToken };
+    } else {
+      const missing = missingFor('instagram', config);
+      if (missing.length > 0) {
+        sendJson(response, 200, {
+          ok: false,
+          platform: 'instagram',
+          message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
+        });
+        return;
+      }
     }
     try {
-      const resolved = await pageTokenFor(config);
+      const resolved = await pageTokenFor(active);
       // The status is read again first: publishing an upload Instagram has not
       // finished is what answers code 9007.
-      const posted = await postInstagram(config, {
+      const posted = await postInstagram(active, {
         token: resolved.token,
         containerId: container,
       });
@@ -736,18 +790,22 @@ export default async function handler(request, response) {
     return;
   }
 
-  if (!config.token) {
-    sendJson(response, 503, {
-      message: 'This relay is not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, redeploy, then type the same value in the relay token field.',
+  const body = bodyOf(request);
+  const accounts = body.accounts && typeof body.accounts === 'object' ? body.accounts : {};
+  const siteTokenOk = Boolean(config.token) && safeEqual(bearerOf(request), config.token);
+  const personToken = String(accounts.metaToken || '').trim();
+  const person = siteTokenOk ? null : await verifyMetaToken(personToken);
+  if (!siteTokenOk && !person) {
+    sendJson(response, !config.token && !personToken ? 503 : 401, {
+      message:
+        !config.token && !personToken
+          ? 'This relay is not switched on. Add SOCIAL_RELAY_TOKEN in Vercel, then redeploy.'
+          : personToken
+            ? 'That Facebook sign-in is not valid any more. Press Connect Facebook & Instagram again, then post.'
+            : 'The relay token does not match SOCIAL_RELAY_TOKEN.',
     });
     return;
   }
-  if (!safeEqual(bearerOf(request), config.token)) {
-    sendJson(response, 401, { message: 'The relay token does not match SOCIAL_RELAY_TOKEN.' });
-    return;
-  }
-
-  const body = bodyOf(request);
   const requested = Array.isArray(body.platforms) ? body.platforms.filter((id) => typeof id === 'string') : [];
   if (requested.length === 0) {
     sendJson(response, 400, { message: 'Send platforms: an array with at least one destination.' });
@@ -779,22 +837,36 @@ export default async function handler(request, response) {
       continue;
     }
 
-    const missing = missingFor(platform, config);
-    if (missing.length > 0) {
+    const target = person
+      ? personTarget(platform, config, accounts, personToken)
+      : { config, token: '', missing: [] };
+    if (person && target.missing?.length) {
       results.push({
         platform,
         ok: false,
-        message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
+        message: `That login needs ${target.missing.join(', ')}. Connect Facebook & Instagram again and pick the Page, then post.`,
       });
       continue;
     }
+    if (!person) {
+      const missing = missingFor(platform, config);
+      if (missing.length > 0) {
+        results.push({
+          platform,
+          ok: false,
+          message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
+        });
+        continue;
+      }
+    }
+    const active = target.config;
 
     try {
-      const resolved = await pageTokenFor(config);
+      const resolved = await pageTokenFor(active);
       const posted =
         platform === 'facebook'
-          ? await postFacebook(config, { fileUrl, metadata, token: resolved.token })
-          : await postInstagram(config, {
+          ? await postFacebook(active, { fileUrl, metadata, token: resolved.token })
+          : await postInstagram(active, {
               fileUrl,
               metadata,
               token: resolved.token,

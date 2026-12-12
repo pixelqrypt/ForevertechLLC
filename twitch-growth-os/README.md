@@ -199,10 +199,10 @@ of those pages already carries its own connect card at the top.
 
 **Connect** is a row of buttons. **Connect YouTube** is a real one-click sign-in (Google's own
 token flow, `youtube.upload`, nothing secret in the page). The other buttons open that network's
-site so you can create the app credentials, and a single relay endpoint below covers all of them
-— those platforms reject a browser upload, so a relay (or a posting service you already pay for)
-is the only honest route. The app never ships platform secrets and never shows a destination as
-ready when it is not.
+site so you can create the app credentials. Those platforms reject a browser upload, so this
+site's own posting service at `/api/social` sends them; nobody pastes an endpoint. The app never
+ships platform secrets and never shows a destination as ready when it is not: the card repeats
+what `GET /api/social` reports about its own credentials.
 
 **Send to** chooses the destinations; **Auto-send finished clips** queues each clip that finishes,
 from either the file clipper or the Live panel. It is off until you turn it on. Posts are spaced:
@@ -517,9 +517,15 @@ build`, start `npm run start`. That service serves the same SPA and adds `/api/v
 auto-deploys from the branch it is pointed at. Render's disk is ephemeral, so uploads disappear on
 a redeploy — attach a persistent disk and set `MEDIA_DIR` to its mount path if they must stay.
 
-**The posting relay.** TikTok, Instagram, X, Facebook and LinkedIn reject browser uploads, so the
-clip goes through a server that holds the app credentials. This project ships one at
-`/api/social`, and it posts to **Facebook Pages and Instagram Reels**. The browser puts the clip
+**Posting.** YouTube and Facebook/Instagram are per-person: each visitor signs in with Google or
+Facebook in this browser, and a clip goes to that person's own channel, Page or Reel. The site
+needs only public app ids (`VITE_GOOGLE_CLIENT_ID`, `VITE_FACEBOOK_APP_ID`) and no secret for
+either sign-in.
+
+**The posting relay.** Facebook and Instagram fetch the video by URL themselves, so the browser
+puts the clip in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a
+public URL. The relay carries the visitor's own Facebook token, trades it for the Page's token
+with `pages_show_list`, and posts as that person's Page. The browser puts the clip
 in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a public URL,
 because a Vercel function refuses a body over 4.5 MB and both networks fetch the video
 themselves. The temporary copy is deleted when every destination said yes. Instagram often needs
@@ -538,25 +544,28 @@ Set these in Vercel → Settings → Environment Variables, then redeploy:
 
 | Variable | Needed for | Where it comes from |
 | --- | --- | --- |
-| `SOCIAL_RELAY_TOKEN` | every post | You make it: any long random text. Type the same value in **Relay token** |
-| `FACEBOOK_PAGE_ID` | Facebook, Instagram | Meta App dashboard → your Page → Page id |
-| `FACEBOOK_PAGE_TOKEN` | Facebook, Instagram | A long-lived Page access token with `pages_manage_posts` and `instagram_content_publish`, or a user token with `pages_show_list` — the relay reads the Page token from it with `/me/accounts` |
+| `VITE_FACEBOOK_APP_ID` | Facebook, Instagram sign-in | Meta App dashboard → Settings → Basic → App ID. Public, like the Google id |
+| `SOCIAL_RELAY_TOKEN` | the site's own fallback account | Any long random text. Only needed when the site itself posts, with no visitor signed in |
+| `FACEBOOK_PAGE_ID` | the fallback account | Meta App dashboard → your Page → Page id |
+| `FACEBOOK_PAGE_TOKEN` | the fallback account | A long-lived Page access token with `pages_manage_posts` and `instagram_content_publish` |
 | `FACEBOOK_APP_ID` | the Facebook token check | App dashboard → Settings → Basic → App ID |
 | `FACEBOOK_APP_SECRET` | the Facebook token check | Same page → App secret. The check reads the token's permissions and still refuses to post |
-| `INSTAGRAM_BUSINESS_ID` | Instagram | Graph API: `GET /{page-id}?fields=instagram_business_account` |
+| `INSTAGRAM_BUSINESS_ID` | the fallback account | Graph API: `GET /{page-id}?fields=instagram_business_account` |
 | `BLOB_READ_WRITE_TOKEN` | every post | Added by Vercel when a Blob store is connected to the project |
 
-Then paste `https://www.pixelclip.tech/api/social` into **AutoClip & Publish → Where clips go →
-Your relay endpoint**. `GET /api/social` answers with the exact variable names this deployment
-still misses; it never returns a value.
+The Meta app needs `pages_show_list`, `pages_manage_posts`, `instagram_basic` and
+`instagram_content_publish`. Outside Development mode each one needs Meta's review before a
+stranger can use it; until then only people with a role on the app can sign in.
+
+The app always posts to `/api/social` on the site it is served from, so there is nothing to paste.
+`GET /api/social` answers with the exact variable names this deployment still misses; it never
+returns a value.
 
 TikTok, X and LinkedIn are not wired: each needs an approved app (TikTok Content Posting audit,
 X paid API tier, LinkedIn product access), and the relay says so instead of failing late. Their
 names are reserved for that work: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `X_CLIENT_ID`,
 `X_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`.
 
-A relay of your own still works: the app keeps the documented multipart contract for any endpoint
-that is not this site's `/api/social` (see above).
 
 This workspace has no Vercel token, so deployment is the one step that has to run from your side:
 `npx vercel --prod` after `vercel login`, or the dashboard's Git import.
