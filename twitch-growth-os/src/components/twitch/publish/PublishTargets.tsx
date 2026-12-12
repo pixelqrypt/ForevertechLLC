@@ -24,6 +24,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -39,6 +40,7 @@ import {
   connectMeta,
   metaSignInReady,
   readMetaAccount,
+  saveMetaAppId,
   type MetaAccount,
 } from '@/lib/connections/meta-oauth';
 import { signInWithGoogle } from '@/lib/connections/signin';
@@ -69,6 +71,7 @@ export function PublishTargets({
   const [metaBusy, setMetaBusy] = useState(false);
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
+  const [appIdDraft, setAppIdDraft] = useState('');
 
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
@@ -268,10 +271,39 @@ export function PublishTargets({
             </Button>
           ) : null}
           {!metaSignInReady && !meta ? (
-            <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
-              Facebook sign-in is not switched on for this site yet — the owner adds
-              VITE_FACEBOOK_APP_ID and redeploys.
-            </p>
+            <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-2 text-[11px] text-amber-800">
+              <p>
+                Facebook sign-in needs the site&apos;s Meta app id. It is a number, not a secret.
+                Paste it here to switch the button on in this browser. For every visitor, add
+                VITE_FACEBOOK_APP_ID in Vercel too.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Input
+                  value={appIdDraft}
+                  onChange={(event) => setAppIdDraft(event.target.value)}
+                  placeholder="Meta app id, e.g. 1234567890"
+                  className="h-8 max-w-[220px] bg-background text-xs"
+                />
+                <Button
+                  size="sm"
+                  className="h-8"
+                  onClick={() => saveMetaAppId(appIdDraft)}
+                  disabled={appIdDraft.trim().length === 0}
+                >
+                  Turn on
+                </Button>
+                <Button size="sm" variant="outline" className="h-8" asChild>
+                  <a
+                    href="https://developers.facebook.com/apps/"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Get an app id
+                  </a>
+                </Button>
+              </div>
+            </div>
           ) : null}
           {youtubeConnected ? (
             <div className="flex flex-wrap gap-1.5">
