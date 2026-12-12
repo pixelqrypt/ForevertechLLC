@@ -225,11 +225,42 @@ declare global {
 const SCRIPT_ID = 'tgos-facebook-sdk';
 const SCRIPT_SRC = 'https://connect.facebook.net/en_US/sdk.js';
 
-function loadFacebookSdk(): Promise<FacebookSdk> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Facebook sign-in needs a browser.'));
-  }
-  if (window.FB) return Promise.resolve(window.FB);
+/** Limits that stop the button spinning when Facebook never answers. */
+const SDK_TIMEOUT_MS = 20_000;
+const LOGIN_TIMEOUT_MS = 90_000;
+const API_TIMEOUT_MS = 30_000;
+
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function startSdk(): FacebookSdk | null {
+  const fb = window.FB;
+  if (!fb) return null;
+  fb.init({
+    appId: APP_ID,
+    version: META_API_VERSION,
+    cookie: false,
+    xfbml: false,
+  });
+  return fb;
+}
+
+function loadScript(): Promise<FacebookSdk> {
+  const ready = startSdk();
+  if (ready) return Promise.resolve(ready);
 
   return new Promise((resolve, reject) => {
     const existing = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
@@ -238,14 +269,9 @@ function loadFacebookSdk(): Promise<FacebookSdk> {
     script.addEventListener(
       'load',
       () => {
-        if (window.FB) {
-          window.FB.init({
-            appId: APP_ID,
-            version: META_API_VERSION,
-            cookie: false,
-            xfbml: false,
-          });
-          resolve(window.FB);
+        const fb = startSdk();
+        if (fb) {
+          resolve(fb);
         } else {
           reject(new Error('Facebook sign-in loaded but was not available. A script blocker may be on.'));
         }
@@ -268,39 +294,76 @@ function loadFacebookSdk(): Promise<FacebookSdk> {
   });
 }
 
-function fbLogin(sdk: FacebookSdk): Promise<FacebookAuthResponse> {
-  return new Promise((resolve, reject) => {
-    sdk.login(
-      (response) => {
-        const auth = response.authResponse;
-        if (!auth?.accessToken) {
-          reject(
-            new Error(
-              response.status === 'not_authorized'
-                ? 'Facebook sign-in did not grant the permissions the clip needs.'
-                : 'Facebook sign-in was cancelled.',
-            ),
-          );
-          return;
-        }
-        resolve(auth);
-      },
-      { scope: META_SCOPES.join(',') },
+let sdkPromise: Promise<FacebookSdk> | null = null;
+
+/**
+ * Loads and starts the SDK once. The card calls this before the visitor clicks,
+ * so the sign-in window below stays tied to the click and the browser allows it.
+ */
+export function preloadMetaSdk(): void {
+  if (!metaSignInReady || typeof window === 'undefined') return;
+  void loadFacebookSdk().catch(() => undefined);
+}
+
+function loadFacebookSdk(): Promise<FacebookSdk> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Facebook sign-in needs a browser.'));
+  }
+  if (!sdkPromise) {
+    sdkPromise = withTimeout(
+      loadScript(),
+      SDK_TIMEOUT_MS,
+      'Facebook sign-in did not load. A script blocker may be on, or the connection is slow. Try again.',
     );
-  });
+    void sdkPromise.catch(() => {
+      // A failed load clears the cache, so the next click tries again.
+      sdkPromise = null;
+    });
+  }
+  return sdkPromise;
+}
+
+function fbLogin(sdk: FacebookSdk): Promise<FacebookAuthResponse> {
+  return withTimeout(
+    new Promise<FacebookAuthResponse>((resolve, reject) => {
+      sdk.login(
+        (response) => {
+          const auth = response.authResponse;
+          if (!auth?.accessToken) {
+            reject(
+              new Error(
+                response.status === 'not_authorized'
+                  ? 'Facebook sign-in did not grant the permissions the clip needs.'
+                  : 'Facebook sign-in closed before it finished. Try again and allow the Facebook window.',
+              ),
+            );
+            return;
+          }
+          resolve(auth);
+        },
+        { scope: META_SCOPES.join(',') },
+      );
+    }),
+    LOGIN_TIMEOUT_MS,
+    'Facebook did not answer. Allow pop-ups for this site in your browser, then try again.',
+  );
 }
 
 function fbApi(sdk: FacebookSdk, path: string): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    sdk.api(path, (response) => {
-      const error = asRecord(response).error as FacebookError | undefined;
-      if (error) {
-        reject(new Error(error.message || 'Facebook refused that request.'));
-        return;
-      }
-      resolve(response);
-    });
-  });
+  return withTimeout(
+    new Promise<unknown>((resolve, reject) => {
+      sdk.api(path, (response) => {
+        const error = asRecord(response).error as FacebookError | undefined;
+        if (error) {
+          reject(new Error(error.message || 'Facebook refused that request.'));
+          return;
+        }
+        resolve(response);
+      });
+    }),
+    API_TIMEOUT_MS,
+    'Facebook did not answer that request. Try again.',
+  );
 }
 
 /**

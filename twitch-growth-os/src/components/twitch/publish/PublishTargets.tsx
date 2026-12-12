@@ -10,7 +10,7 @@
  * instead of failing late. The card never shows a destination as ready when it
  * is not.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -39,6 +39,7 @@ import {
   clearMetaAccount,
   connectMeta,
   metaSignInReady,
+  preloadMetaSdk,
   readMetaAccount,
   saveMetaAppId,
   type MetaAccount,
@@ -72,6 +73,14 @@ export function PublishTargets({
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
   const [appIdDraft, setAppIdDraft] = useState('');
+  /** True when Facebook has not answered yet, so the card can say what to do. */
+  const [metaSlow, setMetaSlow] = useState(false);
+
+  // Start Facebook's SDK now, so the click below opens its window at once and
+  // the browser does not block it as a pop-up.
+  useEffect(() => {
+    preloadMetaSdk();
+  }, []);
 
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
   const youtubeReady = youtubeTokenReady(youtubeCredentials);
@@ -120,7 +129,9 @@ export function PublishTargets({
 
   async function connectMetaAccount() {
     setMetaBusy(true);
+    setMetaSlow(false);
     setConnectError('');
+    const slow = window.setTimeout(() => setMetaSlow(true), 6000);
     try {
       const account = await connectMeta();
       setMeta(account);
@@ -131,6 +142,8 @@ export function PublishTargets({
     } catch (error) {
       setConnectError(errorText(error, 'Could not finish the Facebook sign-in.'));
     } finally {
+      window.clearTimeout(slow);
+      setMetaSlow(false);
       setMetaBusy(false);
     }
   }
@@ -232,6 +245,12 @@ export function PublishTargets({
                 Connect Facebook & Instagram
               </Button>
             )}
+            {metaBusy && metaSlow ? (
+              <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+                Still waiting for Facebook. No window yet? Allow pop-ups for this site in the
+                address bar, then press the button again.
+              </p>
+            ) : null}
 
             {PLATFORMS.filter(
               (platform) =>
