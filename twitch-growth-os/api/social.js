@@ -23,6 +23,10 @@
  *        that answer is code 9007, “Media ID is not available”. Code 2207085 is
  *        a fault on Instagram's side, so the same upload is kept and asked
  *        again rather than reported as a bad clip.
+ *   GET ?accounts=1, Authorization: Bearer <visitor's Facebook token>
+ *        → { ok, user: { id, name }, pages: [{ id, name, instagram_business_account }] }
+ *        The card's sign-in: it names the Pages that person can post to. The
+ *        token comes from the visitor's own Facebook login and is never stored.
  *   GET ?check=facebook → { ok, tokenIsPage, swapped, pageName, pages, permissions, message }
  *        Reads /me with the token, so a user token is named before a post.
  *        A user token that holds pages_show_list is read through /me/accounts
@@ -630,6 +634,53 @@ export default async function handler(request, response) {
   }
 
   const config = relayConfig();
+
+  // The card's Facebook sign-in: which Pages can this visitor's login post to?
+  // Asked here so the browser never calls Facebook's API itself, and so a
+  // refused Page list comes back as one clear sentence.
+  if (
+    method === 'GET' &&
+    ['1', 'true', 'yes'].includes(String(request.query?.accounts || '').toLowerCase())
+  ) {
+    const token = bearerOf(request);
+    if (!token) {
+      sendJson(response, 401, {
+        ok: false,
+        message: 'Sign in with Facebook first, then press Connect Facebook & Instagram again.',
+      });
+      return;
+    }
+    const person = await verifyMetaToken(token);
+    if (!person) {
+      sendJson(response, 401, {
+        ok: false,
+        message: 'That Facebook sign-in is not valid any more. Press Connect Facebook & Instagram again.',
+      });
+      return;
+    }
+    try {
+      const list = await graph('/me/accounts', {
+        query: {
+          fields: 'id,name,instagram_business_account{id,username}',
+          limit: 100,
+          access_token: token,
+        },
+      });
+      sendJson(response, 200, {
+        ok: true,
+        user: person,
+        pages: Array.isArray(list?.data) ? list.data : [],
+      });
+    } catch (error) {
+      sendJson(response, 200, {
+        ok: false,
+        user: person,
+        pages: [],
+        message: `Facebook did not list this login's Pages: ${error instanceof Error ? error.message : 'no reason given'}. On the Facebook page, press Continue and allow access to the Page. In the Meta app, pages_show_list also needs to be allowed.`,
+      });
+    }
+    return;
+  }
 
   if (method === 'GET' && String(request.query?.check || '').toLowerCase() === 'facebook') {
     const missing = missingFor('facebook', config);

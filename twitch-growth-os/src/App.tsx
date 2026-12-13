@@ -32,7 +32,15 @@ import { toast } from 'sonner';
 function App() {
   const growth = useGrowthState();
   const engine = useSignalEngine();
-  const [tab, setTab] = useState('live');
+  // A Facebook sign-in comes back to this page with its answer after the #.
+  // Open the tab that reads it, so the person sees the finished sign-in.
+  const [tab, setTab] = useState(() =>
+    typeof window !== 'undefined' &&
+    (window.location.hash.includes('access_token=') ||
+      window.location.hash.includes('error_reason='))
+      ? 'studio'
+      : 'live',
+  );
   const [pinned, setPinned] = useState<string[]>([]);
   const [plans, setPlans] = useState<ClipPlan[]>([]);
   const [videos, setVideos] = useState<TwitchVideo[]>([]);

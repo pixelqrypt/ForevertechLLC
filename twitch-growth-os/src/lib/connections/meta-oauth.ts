@@ -1,11 +1,15 @@
 /**
  * "Connect Facebook & Instagram" for every visitor, with no server secret.
  *
- * Facebook's own SDK runs the sign-in in the browser and hands back the
- * visitor's own user token. That token posts only for Pages the visitor can
- * already act on, so this cannot post on someone else's behalf. The site needs
- * one public value — the Meta app id — and no secret, so nobody prepares a
- * token for a customer.
+ * Facebook's own dialog signs the visitor in and hands back that visitor's
+ * token. The token posts only for Pages the visitor can already act on, so the
+ * site cannot post on anyone else's behalf. The site needs one public value —
+ * the Meta app id — and no secret.
+ *
+ * The sign-in is a full-page redirect, never a pop-up. Browsers such as Opera
+ * and Firefox block a window that a script opens, and then the visitor sees
+ * nothing at all. A redirect cannot be blocked: Facebook replaces this page,
+ * and the browser returns to it when the person allows the app.
  */
 
 const BUILD_APP_ID = (import.meta.env.VITE_FACEBOOK_APP_ID ?? '').trim();
@@ -14,6 +18,8 @@ const BUILD_APP_ID = (import.meta.env.VITE_FACEBOOK_APP_ID ?? '').trim();
 const APP_KEY = 'tgos.facebook-app-id.v1';
 /** The visitor's own sign-in, kept in this browser only. */
 const ACCOUNT_KEY = 'tgos.meta-account.v1';
+/** Guards the redirect: the answer must match the request this page sent. */
+export const META_STATE_KEY = 'tgos.meta-state.v1';
 
 function readLocal(key: string): string {
   if (typeof window === 'undefined') return '';
@@ -31,6 +37,11 @@ export const metaAppId = APP_ID;
 
 /** True when the sign-in button can work. */
 export const metaSignInReady = APP_ID.length > 0;
+
+/** A Meta app id is a long number. Anything else is a typing mistake. */
+export function isMetaAppId(value: string): boolean {
+  return /^\d{6,25}$/.test(value.trim());
+}
 
 /** The permissions a Page video and a Reel need, and nothing more. */
 export const META_SCOPES = [
@@ -190,44 +201,111 @@ export function forgetMetaAppId(): void {
   }
 }
 
-interface FacebookAuthResponse {
-  accessToken?: string;
-  expiresIn?: number;
-  userID?: string;
+/** The page Facebook sends the visitor back to: this exact page, no hash. */
+function redirectUri(): string {
+  const { origin, pathname } = window.location;
+  return `${origin}${pathname}`;
 }
 
-interface FacebookLoginStatus {
-  status?: string;
-  authResponse?: FacebookAuthResponse;
+function newState(): string {
+  try {
+    const made = window.crypto?.randomUUID?.();
+    if (made) return made.replace(/-/g, '');
+  } catch {
+    // Older browser: the time is enough for a one-page check.
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 }
 
-interface FacebookError {
-  message?: string;
+/**
+ * The page that asks Facebook for the sign-in. The whole page goes there, so
+ * no browser can call it a blocked pop-up.
+ */
+export function metaSignInUrl(appId = APP_ID, redirect = redirectUri()): string {
+  const state = newState();
+  try {
+    window.sessionStorage.setItem(META_STATE_KEY, state);
+  } catch {
+    // Storage blocked: the answer is still checked against Facebook itself.
+  }
+  const url = new URL(`https://www.facebook.com/${META_API_VERSION}/dialog/oauth`);
+  url.searchParams.set('client_id', appId.trim());
+  url.searchParams.set('redirect_uri', redirect);
+  url.searchParams.set('response_type', 'token');
+  url.searchParams.set('display', 'page');
+  url.searchParams.set('scope', META_SCOPES.join(','));
+  url.searchParams.set('auth_type', 'rerequest');
+  url.searchParams.set('return_scopes', 'true');
+  url.searchParams.set('state', state);
+  return url.toString();
 }
 
-interface FacebookSdk {
-  init: (options: Record<string, unknown>) => void;
-  login: (
-    callback: (response: FacebookLoginStatus) => void,
-    options: { scope: string; return_scopes?: boolean },
-  ) => void;
-  logout: (callback?: () => void) => void;
-  api: (path: string, callback: (response: unknown) => void) => void;
+export type MetaRedirect =
+  | { kind: 'none' }
+  | { kind: 'token'; token: string; expiresIn: number }
+  | { kind: 'error'; message: string };
+
+/**
+ * Reads what Facebook put in this page's address after the visitor came back.
+ * Facebook sends the token in the part after `#`, which a server never sees.
+ */
+export function readMetaRedirect(hash = typeof window === 'undefined' ? '' : window.location.hash): MetaRedirect {
+  const raw = String(hash).replace(/^#/, '');
+  if (!raw) return { kind: 'none' };
+  const params = new URLSearchParams(raw);
+  const error = params.get('error_description') || params.get('error_reason') || params.get('error');
+  const token = (params.get('access_token') ?? '').trim();
+
+  if (!token && !error) return { kind: 'none' };
+
+  let saved = '';
+  try {
+    saved = (window.sessionStorage.getItem(META_STATE_KEY) ?? '').trim();
+  } catch {
+    saved = '';
+  }
+  try {
+    window.sessionStorage.removeItem(META_STATE_KEY);
+  } catch {
+    // Nothing saved; nothing to remove.
+  }
+  const state = (params.get('state') ?? '').trim();
+  if (saved && state !== saved) {
+    return {
+      kind: 'error',
+      message:
+        'The Facebook answer did not match this page, so it was not used. Press Connect Facebook & Instagram again.',
+    };
+  }
+
+  if (!token) {
+    const cancelled = String(error).toLowerCase().includes('denied') || params.get('error') === 'access_denied';
+    return {
+      kind: 'error',
+      message: cancelled
+        ? 'You closed the Facebook page or said No. Press Connect Facebook & Instagram again, and press Continue on the Facebook page to allow the Pages and Instagram it lists.'
+        : `Facebook did not finish the sign-in: ${error ?? 'no reason given'}. Press Connect Facebook & Instagram again.`,
+    };
+  }
+
+  const expiresIn = Number(params.get('expires_in') ?? 0);
+  return { kind: 'token', token, expiresIn: Number.isFinite(expiresIn) ? expiresIn : 0 };
 }
 
-declare global {
-  interface Window {
-    FB?: FacebookSdk;
-    fbAsyncInit?: () => void;
+/** Removes the token from the address bar, so it is not kept in history. */
+export function clearMetaHash(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  } catch {
+    // An old browser keeps the address; the sign-in itself still works.
   }
 }
 
-const SCRIPT_ID = 'tgos-facebook-sdk';
-const SCRIPT_SRC = 'https://connect.facebook.net/en_US/sdk.js';
+/** This site's own route: it reads the Pages a Facebook login can post to. */
+const ACCOUNTS_ENDPOINT = '/api/social?accounts=1';
 
-/** Limits that stop the button spinning when Facebook never answers. */
-const SDK_TIMEOUT_MS = 20_000;
-const LOGIN_TIMEOUT_MS = 90_000;
+/** Limits that stop the card spinning when a request never answers. */
 const API_TIMEOUT_MS = 30_000;
 
 function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
@@ -246,157 +324,47 @@ function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<
   });
 }
 
-function startSdk(): FacebookSdk | null {
-  const fb = window.FB;
-  if (!fb) return null;
-  fb.init({
-    appId: APP_ID,
-    version: META_API_VERSION,
-    cookie: false,
-    xfbml: false,
-  });
-  return fb;
-}
-
-function loadScript(): Promise<FacebookSdk> {
-  const ready = startSdk();
-  if (ready) return Promise.resolve(ready);
-
-  return new Promise((resolve, reject) => {
-    const existing = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
-    const script = existing ?? document.createElement('script');
-
-    script.addEventListener(
-      'load',
-      () => {
-        const fb = startSdk();
-        if (fb) {
-          resolve(fb);
-        } else {
-          reject(new Error('Facebook sign-in loaded but was not available. A script blocker may be on.'));
-        }
-      },
-      { once: true },
-    );
-    script.addEventListener(
-      'error',
-      () => reject(new Error('Facebook sign-in could not load. Check the connection or any script blocker.')),
-      { once: true },
-    );
-
-    if (!existing) {
-      script.id = SCRIPT_ID;
-      script.src = SCRIPT_SRC;
-      script.async = true;
-      script.defer = true;
-      document.body.appendChild(script);
-    }
-  });
-}
-
-let sdkPromise: Promise<FacebookSdk> | null = null;
-
 /**
- * Loads and starts the SDK once. The card calls this before the visitor clicks,
- * so the sign-in window below stays tied to the click and the browser allows it.
- */
-export function preloadMetaSdk(): void {
-  if (!metaSignInReady || typeof window === 'undefined') return;
-  void loadFacebookSdk().catch(() => undefined);
-}
-
-function loadFacebookSdk(): Promise<FacebookSdk> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Facebook sign-in needs a browser.'));
-  }
-  if (!sdkPromise) {
-    sdkPromise = withTimeout(
-      loadScript(),
-      SDK_TIMEOUT_MS,
-      'Facebook sign-in did not load. A script blocker may be on, or the connection is slow. Try again.',
-    );
-    void sdkPromise.catch(() => {
-      // A failed load clears the cache, so the next click tries again.
-      sdkPromise = null;
-    });
-  }
-  return sdkPromise;
-}
-
-function fbLogin(sdk: FacebookSdk): Promise<FacebookAuthResponse> {
-  return withTimeout(
-    new Promise<FacebookAuthResponse>((resolve, reject) => {
-      sdk.login(
-        (response) => {
-          const auth = response.authResponse;
-          if (!auth?.accessToken) {
-            reject(
-              new Error(
-                response.status === 'not_authorized'
-                  ? 'Facebook sign-in did not grant the permissions the clip needs.'
-                  : 'Facebook sign-in closed before it finished. Try again and allow the Facebook window.',
-              ),
-            );
-            return;
-          }
-          resolve(auth);
-        },
-        { scope: META_SCOPES.join(',') },
-      );
-    }),
-    LOGIN_TIMEOUT_MS,
-    'Facebook did not answer. Allow pop-ups for this site in your browser, then try again.',
-  );
-}
-
-function fbApi(sdk: FacebookSdk, path: string): Promise<unknown> {
-  return withTimeout(
-    new Promise<unknown>((resolve, reject) => {
-      sdk.api(path, (response) => {
-        const error = asRecord(response).error as FacebookError | undefined;
-        if (error) {
-          reject(new Error(error.message || 'Facebook refused that request.'));
-          return;
-        }
-        resolve(response);
-      });
-    }),
-    API_TIMEOUT_MS,
-    'Facebook did not answer that request. Try again.',
-  );
-}
-
-/**
- * Opens Facebook's sign-in window and returns the visitor's own account.
+ * Takes the token Facebook handed back and stores the visitor's own account:
+ * their name, their Pages, and the Instagram account on the chosen Page.
  * Throws a sentence the card can show as it is.
  */
-export async function connectMeta(): Promise<MetaAccount> {
-  if (!metaSignInReady) {
+export async function completeMetaSignIn(token: string, expiresIn = 0): Promise<MetaAccount> {
+  const clean = token.trim();
+  if (!clean) throw new Error('Facebook did not send a sign-in, so nothing was connected.');
+
+  const response = await withTimeout(
+    fetch(ACCOUNTS_ENDPOINT, {
+      headers: { Authorization: `Bearer ${clean}`, Accept: 'application/json' },
+    }),
+    API_TIMEOUT_MS,
+    'Facebook did not answer. Check your connection, then press Connect Facebook & Instagram again.',
+  );
+
+  const text = await response.text().catch(() => '');
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    payload = {};
+  }
+
+  if (!response.ok || payload.ok !== true) {
+    const answer = String(payload.message ?? '').trim();
     throw new Error(
-      'This site has no Meta app id yet. The site owner sets VITE_FACEBOOK_APP_ID and redeploys.',
+      answer ||
+        `The sign-in could not be read (${response.status}). Press Connect Facebook & Instagram again.`,
     );
   }
 
-  const sdk = await loadFacebookSdk();
-  const auth = await fbLogin(sdk);
-  const me = asRecord(await fbApi(sdk, '/me?fields=id,name'));
-  const accounts = await fbApi(
-    sdk,
-    '/me/accounts?fields=id,name,instagram_business_account{id,username}&limit=100',
-  );
-  const pages = parsePages(accounts);
+  const pages = parsePages({ data: payload.pages });
   if (pages.length === 0) {
     throw new Error(
-      'That Facebook login reaches no Page. Sign in with an account that manages the Page you post to, then try again.',
+      'That Facebook login reaches no Page. Sign in with the account that runs the Page you post to, and press Continue on the Facebook page to allow the Page.',
     );
   }
 
-  const account = accountsFor(
-    String(auth.accessToken),
-    typeof auth.expiresIn === 'number' ? auth.expiresIn : 0,
-    { id: String(me.id ?? ''), name: String(me.name ?? '') },
-    pages,
-  );
+  const account = accountsFor(clean, expiresIn, asRecord(payload.user), pages);
   saveMetaAccount(account);
   return account;
 }

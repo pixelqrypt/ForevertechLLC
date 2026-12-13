@@ -522,6 +522,12 @@ Facebook in this browser, and a clip goes to that person's own channel, Page or 
 needs only public app ids (`VITE_GOOGLE_CLIENT_ID`, `VITE_FACEBOOK_APP_ID`) and no secret for
 either sign-in.
 
+Facebook sign-in is a full-page redirect, not a pop-up: the button sends the whole page to
+`facebook.com/v21.0/dialog/oauth` with `response_type=token`, Facebook returns to this page with
+the token after the `#`, and the card reads it, tidies the address bar and asks `/api/social`
+which Pages that login can post to. Browsers that block script-opened windows (Opera, Firefox)
+therefore cannot stop it.
+
 **The posting relay.** Facebook and Instagram fetch the video by URL themselves, so the browser
 puts the clip in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a
 public URL. The relay carries the visitor's own Facebook token, trades it for the Page's token
@@ -556,6 +562,10 @@ Set these in Vercel → Settings → Environment Variables, then redeploy:
 The Meta app needs `pages_show_list`, `pages_manage_posts`, `instagram_basic` and
 `instagram_content_publish`. Outside Development mode each one needs Meta's review before a
 stranger can use it; until then only people with a role on the app can sign in.
+
+In the Meta app, Facebook Login → Settings: list `https://www.pixelclip.tech/` and
+`https://pixelclip.tech/` under **Valid OAuth redirect URIs**, and turn **Client OAuth Login**
+and **Web OAuth Login** on. Facebook sends the person back only to an address on that list.
 
 The app always posts to `/api/social` on the site it is served from, so there is nothing to paste.
 `GET /api/social` answers with the exact variable names this deployment still misses; it never

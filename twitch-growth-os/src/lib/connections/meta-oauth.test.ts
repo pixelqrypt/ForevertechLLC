@@ -2,17 +2,22 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   accountsFor,
   clearMetaAccount,
+  isMetaAppId,
   META_API_VERSION,
   META_SCOPES,
+  META_STATE_KEY,
+  metaSignInUrl,
   parsePages,
   pickPage,
   readMetaAccount,
+  readMetaRedirect,
   saveMetaAccount,
 } from './meta-oauth';
 
 afterEach(() => {
   clearMetaAccount();
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 describe('meta scopes', () => {
@@ -24,6 +29,71 @@ describe('meta scopes', () => {
       'instagram_content_publish',
     ]);
     expect(META_API_VERSION).toMatch(/^v\d+\.\d+$/);
+  });
+});
+
+describe('meta app id', () => {
+  it('accepts a long number and rejects a typing mistake', () => {
+    expect(isMetaAppId('1234567890123456')).toBe(true);
+    expect(isMetaAppId(' 123456789 ')).toBe(true);
+    expect(isMetaAppId('my-app-id')).toBe(false);
+    expect(isMetaAppId('abc123456789')).toBe(false);
+    expect(isMetaAppId('')).toBe(false);
+  });
+});
+
+describe('the page that asks Facebook', () => {
+  it('is a full-page redirect that asks for the Page and Reels permissions', () => {
+    const url = new URL(metaSignInUrl('1234567890123456', 'https://www.pixelclip.tech/'));
+
+    expect(`${url.origin}${url.pathname}`).toBe('https://www.facebook.com/v21.0/dialog/oauth');
+    expect(url.searchParams.get('client_id')).toBe('1234567890123456');
+    expect(url.searchParams.get('redirect_uri')).toBe('https://www.pixelclip.tech/');
+    // The token comes back in the address, so the browser needs no pop-up.
+    expect(url.searchParams.get('response_type')).toBe('token');
+    expect(url.searchParams.get('scope')).toBe(META_SCOPES.join(','));
+    expect(url.searchParams.get('state')).toBeTruthy();
+    expect(window.sessionStorage.getItem(META_STATE_KEY)).toBe(url.searchParams.get('state'));
+  });
+});
+
+describe('the answer from Facebook', () => {
+  it('is none when the address holds no sign-in', () => {
+    expect(readMetaRedirect('')).toEqual({ kind: 'none' });
+    expect(readMetaRedirect('#tab=clips')).toEqual({ kind: 'none' });
+  });
+
+  it('reads the token and how long it lasts', () => {
+    window.sessionStorage.setItem(META_STATE_KEY, 'state-1');
+    expect(readMetaRedirect('#access_token=tok-1&expires_in=5183999&state=state-1')).toEqual({
+      kind: 'token',
+      token: 'tok-1',
+      expiresIn: 5183999,
+    });
+  });
+
+  it('accepts a token when this browser kept no state', () => {
+    expect(readMetaRedirect('#access_token=tok-1')).toEqual({
+      kind: 'token',
+      token: 'tok-1',
+      expiresIn: 0,
+    });
+  });
+
+  it('refuses an answer that belongs to another request', () => {
+    window.sessionStorage.setItem(META_STATE_KEY, 'state-1');
+    const result = readMetaRedirect('#access_token=tok-1&state=state-2');
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') expect(result.message).toContain('did not match');
+  });
+
+  it('says plainly that the person said no', () => {
+    const result = readMetaRedirect('#error=access_denied&error_reason=user_denied&error_code=200');
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') {
+      expect(result.message).toContain('said No');
+      expect(result.message).toContain('Connect Facebook & Instagram');
+    }
   });
 });
 

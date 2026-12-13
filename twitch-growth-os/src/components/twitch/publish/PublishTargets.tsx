@@ -37,10 +37,14 @@ import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
 import { googleSignInReady } from '@/lib/connections/google-oauth';
 import {
   clearMetaAccount,
-  connectMeta,
+  clearMetaHash,
+  completeMetaSignIn,
+  isMetaAppId,
+  metaAppId,
   metaSignInReady,
-  preloadMetaSdk,
+  metaSignInUrl,
   readMetaAccount,
+  readMetaRedirect,
   saveMetaAppId,
   type MetaAccount,
 } from '@/lib/connections/meta-oauth';
@@ -73,13 +77,31 @@ export function PublishTargets({
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
   const [appIdDraft, setAppIdDraft] = useState('');
-  /** True when Facebook has not answered yet, so the card can say what to do. */
-  const [metaSlow, setMetaSlow] = useState(false);
+  const [appIdError, setAppIdError] = useState('');
 
-  // Start Facebook's SDK now, so the click below opens its window at once and
-  // the browser does not block it as a pop-up.
+  // The Facebook button sends this whole page to Facebook, so the answer comes
+  // back in the address. Read it once, tidy the address bar, keep the account.
   useEffect(() => {
-    preloadMetaSdk();
+    const result = readMetaRedirect();
+    if (result.kind === 'none') return;
+    clearMetaHash();
+    if (result.kind === 'error') {
+      setConnectError(result.message);
+      return;
+    }
+    setMetaBusy(true);
+    completeMetaSignIn(result.token, result.expiresIn)
+      .then((account) => {
+        setMeta(account);
+        const page = account.pages.find((item) => item.id === account.pageId);
+        toast.success(
+          page
+            ? `Connected to ${page.name}.${account.instagramId ? ' Instagram is ready.' : ''}`
+            : 'Facebook connected.',
+        );
+      })
+      .catch((error) => setConnectError(errorText(error, 'Could not finish the Facebook sign-in.')))
+      .finally(() => setMetaBusy(false));
   }, []);
 
   const youtubeConnected = Boolean(youtubeCredentials?.accessToken);
@@ -127,25 +149,28 @@ export function PublishTargets({
     onChange({ ...config, platforms: config.platforms.filter((id) => readyFor(id)) });
   }
 
-  async function connectMetaAccount() {
-    setMetaBusy(true);
-    setMetaSlow(false);
+  /**
+   * Sends the whole page to Facebook. A redirect cannot be blocked as a
+   * pop-up, which is what stopped Opera and Firefox from showing anything.
+   */
+  function startMetaSignIn() {
     setConnectError('');
-    const slow = window.setTimeout(() => setMetaSlow(true), 6000);
-    try {
-      const account = await connectMeta();
-      setMeta(account);
-      const page = account.pages.find((item) => item.id === account.pageId);
-      toast.success(
-        page ? `Connected to ${page.name}.${account.instagramId ? ' Instagram is ready.' : ''}` : 'Facebook connected.',
+    if (!isMetaAppId(metaAppId)) {
+      setConnectError(
+        'Facebook sign-in is not switched on yet. Paste the Meta app id — a long number — in the box, press Turn on, then press this button.',
       );
-    } catch (error) {
-      setConnectError(errorText(error, 'Could not finish the Facebook sign-in.'));
-    } finally {
-      window.clearTimeout(slow);
-      setMetaSlow(false);
-      setMetaBusy(false);
+      return;
     }
+    window.location.assign(metaSignInUrl());
+  }
+
+  function turnOnAppId() {
+    if (!isMetaAppId(appIdDraft)) {
+      setAppIdError('That is not a Meta app id. It is a long number, like 1234567890123456.');
+      return;
+    }
+    setAppIdError('');
+    saveMetaAppId(appIdDraft);
   }
 
   function disconnectMeta() {
@@ -229,7 +254,7 @@ export function PublishTargets({
               <Button
                 size="sm"
                 className="h-8"
-                onClick={() => void connectMetaAccount()}
+                onClick={startMetaSignIn}
                 disabled={metaBusy || !metaSignInReady}
                 title={
                   metaSignInReady
@@ -245,10 +270,9 @@ export function PublishTargets({
                 Connect Facebook & Instagram
               </Button>
             )}
-            {metaBusy && metaSlow ? (
+            {metaBusy ? (
               <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
-                Still waiting for Facebook. No window yet? Allow pop-ups for this site in the
-                address bar, then press the button again.
+                Finishing the Facebook sign-in…
               </p>
             ) : null}
 
@@ -275,9 +299,9 @@ export function PublishTargets({
             ))}
           </div>
           <p className="text-[11px] text-muted-foreground">
-            YouTube connects with your Google login. Facebook and Instagram connect with your
-            Facebook login, and a clip goes to a Page you manage. TikTok, X and LinkedIn need
-            their own developer app, so they are not wired yet.
+            YouTube connects with your Google login. Facebook opens in this same window — no
+            pop-up — and brings you back here, then a clip goes to a Page you manage. TikTok, X
+            and LinkedIn need their own developer app, so they are not wired yet.
           </p>
           {meta ? (
             <Button
@@ -291,22 +315,39 @@ export function PublishTargets({
           ) : null}
           {!metaSignInReady && !meta ? (
             <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-2 text-[11px] text-amber-800">
+              <p className="font-medium">
+                Facebook sign-in needs the site&apos;s Meta app id first. It is a long number, not
+                a secret, and it is free.
+              </p>
+              <ol className="list-decimal space-y-0.5 pl-4">
+                <li>Open the Meta app page and make an app of the type “Business”.</li>
+                <li>
+                  In that app open Settings → Basic. Copy the <span className="font-medium">App ID</span>{' '}
+                  number.
+                </li>
+                <li>Paste the number in the box and press Turn on. The page reloads.</li>
+                <li>Press Connect Facebook &amp; Instagram. Facebook asks you to press Continue.</li>
+              </ol>
               <p>
-                Facebook sign-in needs the site&apos;s Meta app id. It is a number, not a secret.
-                Paste it here to switch the button on in this browser. For every visitor, add
-                VITE_FACEBOOK_APP_ID in Vercel too.
+                In the Meta app open Facebook Login → Settings. Put{' '}
+                <span className="font-medium">https://www.pixelclip.tech/</span> in “Valid OAuth
+                redirect URIs”, and set Client OAuth Login and Web OAuth Login to Yes. That is
+                what lets Facebook send you back to this page.
               </p>
               <div className="flex flex-wrap gap-1.5">
                 <Input
                   value={appIdDraft}
-                  onChange={(event) => setAppIdDraft(event.target.value)}
-                  placeholder="Meta app id, e.g. 1234567890"
+                  onChange={(event) => {
+                    setAppIdDraft(event.target.value);
+                    setAppIdError('');
+                  }}
+                  placeholder="Meta app id (a long number)"
                   className="h-8 max-w-[220px] bg-background text-xs"
                 />
                 <Button
                   size="sm"
                   className="h-8"
-                  onClick={() => saveMetaAppId(appIdDraft)}
+                  onClick={turnOnAppId}
                   disabled={appIdDraft.trim().length === 0}
                 >
                   Turn on
@@ -322,6 +363,10 @@ export function PublishTargets({
                   </a>
                 </Button>
               </div>
+              {appIdError ? <p className="font-medium">{appIdError}</p> : null}
+              <p>
+                For every visitor, add VITE_FACEBOOK_APP_ID in Vercel as well, then redeploy.
+              </p>
             </div>
           ) : null}
           {youtubeConnected ? (
