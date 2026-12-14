@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   accountsFor,
   clearMetaAccount,
+  instagramIdForPost,
   isMetaAppId,
   META_API_VERSION,
   META_SCOPES,
@@ -13,7 +14,9 @@ import {
   readMetaAccount,
   readMetaRedirect,
   resetMetaConnection,
+  savedInstagramId,
   savedMetaAppId,
+  saveInstagramId,
   saveMetaAccount,
 } from './meta-oauth';
 
@@ -215,5 +218,50 @@ describe('stored account', () => {
   it('ignores junk', () => {
     window.localStorage.setItem('tgos.meta-account.v1', 'not json');
     expect(readMetaAccount()).toBeNull();
+  });
+});
+
+describe('the typed Instagram account id', () => {
+  const pageWithoutInstagram = () =>
+    accountsFor('tok', 3600, { id: '9', name: 'Me' }, parsePages({
+      data: [{ id: '111', name: 'Forevertech' }],
+    }));
+
+  it('is empty until the owner types one', () => {
+    expect(savedInstagramId()).toBe('');
+  });
+
+  it('keeps only the digits of what was typed', () => {
+    expect(saveInstagramId(' 17841447439636064 ')).toBe('17841447439636064');
+    expect(savedInstagramId()).toBe('17841447439636064');
+    expect(saveInstagramId('1784-1447 9636')).toBe('178414479636');
+  });
+
+  it('is forgotten when the box is emptied', () => {
+    saveInstagramId('17841447439636064');
+    saveInstagramId('   ');
+    expect(savedInstagramId()).toBe('');
+  });
+
+  it('is used when Facebook reports no account for the Page', () => {
+    saveMetaAccount(pageWithoutInstagram());
+    expect(instagramIdForPost()).toBe('');
+    saveInstagramId('17841447439636064');
+    expect(instagramIdForPost()).toBe('17841447439636064');
+  });
+
+  it('stands in front of the id Facebook reported', () => {
+    saveMetaAccount(
+      accountsFor('tok', 3600, { id: '9', name: 'Me' }, parsePages({
+        data: [{ id: '111', name: 'Forevertech', instagram_business_account: { id: 'ig-1' } }],
+      })),
+    );
+    expect(instagramIdForPost()).toBe('ig-1');
+    saveInstagramId('17841447439636064');
+    expect(instagramIdForPost()).toBe('17841447439636064');
+  });
+
+  it('has nothing to give without a login and without a typed id', () => {
+    expect(instagramIdForPost()).toBe('');
   });
 });

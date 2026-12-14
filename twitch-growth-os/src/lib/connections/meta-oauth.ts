@@ -178,6 +178,44 @@ export function saveMetaAccount(account: MetaAccount): void {
   }
 }
 
+/**
+ * The Instagram account a clip is posted to, typed by the owner.
+ *
+ * Facebook usually reports the Instagram account linked to the Page, but not
+ * every Page lists one in `/me/accounts` — a Page with no `instagram_basic`
+ * answer looks like that. The owner can type the number once, and it is used
+ * even when the login says nothing.
+ */
+export const INSTAGRAM_ID_KEY = 'tgos.meta.instagram-id.v1';
+
+/** The saved account id, or '' when none was typed. Digits only. */
+export function savedInstagramId(): string {
+  try {
+    return String(window.localStorage.getItem(INSTAGRAM_ID_KEY) ?? '')
+      .replace(/\D/g, '')
+      .trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Saves the typed id; an empty box forgets it. Returns what was kept. */
+export function saveInstagramId(value: string): string {
+  const clean = value.replace(/\D/g, '');
+  try {
+    if (clean) window.localStorage.setItem(INSTAGRAM_ID_KEY, clean);
+    else window.localStorage.removeItem(INSTAGRAM_ID_KEY);
+  } catch {
+    // Private mode: the id lasts for this page only.
+  }
+  return clean;
+}
+
+/** The Instagram account a post goes to: the typed one wins over the login's. */
+export function instagramIdForPost(): string {
+  return savedInstagramId() || readMetaAccount()?.instagramId || '';
+}
+
 export function clearMetaAccount(): void {
   try {
     window.localStorage.removeItem(ACCOUNT_KEY);

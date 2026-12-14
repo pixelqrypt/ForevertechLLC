@@ -1,4 +1,4 @@
-import { readMetaAccount } from '@/lib/connections/meta-oauth';
+import { instagramIdForPost, readMetaAccount } from '@/lib/connections/meta-oauth';
 import type { PublishPlatform, PublishRequest, PublishResult, RelayConfig } from './types';
 
 interface RelayRow {
@@ -149,7 +149,8 @@ export async function postToSiteRelay(
     ? {
         metaToken: meta.accessToken,
         facebookPageId: meta.pageId || undefined,
-        instagramBusinessId: meta.instagramId || undefined,
+        // The typed id wins: a Page can answer without its Instagram account.
+        instagramBusinessId: instagramIdForPost() || undefined,
       }
     : undefined;
 
@@ -201,9 +202,8 @@ export async function postToSiteRelay(
   /** Asks the relay about an Instagram upload it already made. */
   const check = async (containerId: string): Promise<PublishResult> => {
     const separator = target.includes('?') ? '&' : '?';
-    const accountParam = meta?.instagramId
-      ? `&account=${encodeURIComponent(meta.instagramId)}`
-      : '';
+    const instagramId = instagramIdForPost();
+    const accountParam = instagramId ? `&account=${encodeURIComponent(instagramId)}` : '';
     const response = await fetch(
       `${target}${separator}instagram=${encodeURIComponent(containerId)}${accountParam}`,
       { method: 'GET', headers },

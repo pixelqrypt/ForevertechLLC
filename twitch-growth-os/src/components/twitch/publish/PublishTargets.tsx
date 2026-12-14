@@ -49,7 +49,9 @@ import {
   readMetaAccount,
   readMetaRedirect,
   resetMetaConnection,
+  savedInstagramId,
   savedMetaAppId,
+  saveInstagramId,
   saveMetaAppId,
   type MetaAccount,
 } from '@/lib/connections/meta-oauth';
@@ -88,6 +90,8 @@ export function PublishTargets({
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
   const [appIdDraft, setAppIdDraft] = useState(() => savedMetaAppId());
+  /** The Instagram account id, typed when Facebook reports none for the Page. */
+  const [igDraft, setIgDraft] = useState(() => savedInstagramId());
   const [appIdError, setAppIdError] = useState('');
   /** The id box is hidden once an id works, so it can be opened to fix a typo. */
   const [showAppId, setShowAppId] = useState(false);
@@ -127,7 +131,7 @@ export function PublishTargets({
   function readyFor(id: PublishPlatform): boolean {
     if (id === 'youtube') return youtubeReady;
     if (id === 'facebook') return Boolean(meta?.pageId) || savedSiteToken;
-    if (id === 'instagram') return Boolean(meta?.instagramId) || savedSiteToken;
+    if (id === 'instagram') return Boolean(meta?.instagramId || igDraft) || savedSiteToken;
     return false;
   }
 
@@ -337,6 +341,30 @@ export function PublishTargets({
             pop-up — and brings you back here, then a clip goes to a Page you manage. TikTok, X
             and LinkedIn need their own developer app, so they are not wired yet.
           </p>
+          {meta ? (
+            <div className="space-y-1.5 rounded-md border px-2 py-2 text-[11px]">
+              <Label htmlFor="instagram-account" className="text-[11px] font-medium">
+                Instagram account id
+              </Label>
+              <Input
+                id="instagram-account"
+                className="h-8 max-w-[220px] text-xs"
+                inputMode="numeric"
+                value={igDraft}
+                placeholder="17841447439636064"
+                onChange={(event) => {
+                  const next = event.target.value.replace(/\D/g, '');
+                  setIgDraft(next);
+                  saveInstagramId(next);
+                }}
+              />
+              <p className="text-muted-foreground">
+                {meta.instagramId
+                  ? `Facebook reported ${meta.instagramId} for this Page. A number here is used instead.`
+                  : 'Facebook reported no Instagram account for this Page. Paste the number from your Instagram professional account settings, then tick Instagram Reels below.'}
+              </p>
+            </div>
+          ) : null}
           {meta ? (
             <Button
               size="sm"
