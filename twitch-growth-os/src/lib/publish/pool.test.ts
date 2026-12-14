@@ -117,16 +117,17 @@ describe('the pool list', () => {
 });
 
 describe('the threshold', () => {
-  it('starts at 3 and stays between 2 and 6', () => {
+  it('starts at 24 and stays between 2 and 24', () => {
     expect(readThreshold()).toBe(DEFAULT_POOL_MIN);
     expect(writeThreshold(1)).toBe(2);
-    expect(writeThreshold(9)).toBe(6);
+    expect(writeThreshold(30)).toBe(24);
     expect(writeThreshold(4)).toBe(4);
     expect(readThreshold()).toBe(4);
     expect(clampThreshold(Number.NaN)).toBe(DEFAULT_POOL_MIN);
   });
 
   it('is not enough until the ready count reaches it', () => {
+    writeThreshold(3);
     addToPool(entry('a'));
     addToPool(entry('b'));
     expect(poolStatus().enough).toBe(false);
@@ -164,6 +165,7 @@ describe('release order', () => {
 
 describe('the held sentence', () => {
   it('says how many clips are ready and what it waits for', () => {
+    writeThreshold(3);
     addToPool(entry('a'));
     expect(heldMessage(poolStatus())).toBe(
       'Held in the pool: 1 of 3 ready clips. Nothing posts until 3 are ready.',
