@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
+import { ClipPoolBoard } from '@/components/twitch/publish/ClipPoolBoard';
 import { googleSignInReady } from '@/lib/connections/google-oauth';
 import {
   clearMetaAccount,
@@ -67,6 +68,10 @@ interface PublishTargetsProps {
   onChange: (next: AutoPublishConfig) => void;
   youtubeCredentials: YouTubeCredentials | null;
   onSaveYouTubeCredentials: (credentials: YouTubeCredentials | null) => void;
+  /** Releases the best ready clips, through the Studio tab's own sender. */
+  onSendBest?: () => void;
+  /** True while a release is running. */
+  poolSending?: boolean;
 }
 
 export function PublishTargets({
@@ -74,6 +79,8 @@ export function PublishTargets({
   onChange,
   youtubeCredentials,
   onSaveYouTubeCredentials,
+  onSendBest,
+  poolSending = false,
 }: PublishTargetsProps) {
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
@@ -494,6 +501,12 @@ export function PublishTargets({
         </div>
 
         <AutoSendBoard enabled={config.enabled} />
+
+        <ClipPoolBoard
+          autoSendOn={config.enabled}
+          onSendBest={onSendBest}
+          sending={poolSending}
+        />
 
         <div className="space-y-2">
           <Label className="text-xs">Send to</Label>

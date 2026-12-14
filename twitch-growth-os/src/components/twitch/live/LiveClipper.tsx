@@ -514,6 +514,10 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
             toast.success(outcome.message);
             return;
           }
+          if (outcome.kind === 'held') {
+            toast.info(outcome.message);
+            return;
+          }
           const failed = outcome.results.filter((result) => !result.ok);
           if (failed.length > 0) toast.error(`Auto-send failed: ${failed[0].message}`);
           else toast.success(`Sent to ${outcome.results.map((result) => result.platform).join(', ')}.`);

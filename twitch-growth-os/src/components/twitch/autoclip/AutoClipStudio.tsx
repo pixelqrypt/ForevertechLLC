@@ -5,6 +5,7 @@ import {
   Captions,
   CheckCircle2,
   Download,
+  Eye,
   FileText,
   Film,
   Loader2,
@@ -86,6 +87,15 @@ import {
   startSend,
 } from '@/lib/publish/activity';
 import { decide, readHistory, recordPost, type BrainDecision } from '@/lib/publish/brain';
+import {
+  addToPool,
+  entryFromDecision,
+  heldMessage,
+  markSending,
+  poolStatus,
+  removeFromPool,
+  unmarkSending,
+} from '@/lib/publish/pool';
 import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
@@ -94,6 +104,7 @@ import { LanguagePicker } from '../shared/LanguagePicker';
 import { downloadBlob } from '@/lib/download';
 import { readClip, readSession, saveClip, saveSession } from '@/lib/autoclip/session';
 import { Panel } from '../shared/shared';
+import { ClipPostPreview } from './ClipPostPreview';
 
 interface AutoClipStudioProps {
   sources: VideoSource[];
@@ -272,6 +283,15 @@ export function AutoClipStudio({
   const [renderStage, setRenderStage] = useState<RenderStage | null>(null);
   const [rendered, setRendered] = useState<Record<string, Blob>>({});
   const [rendering, setRendering] = useState(false);
+  /** One clip shown as it will look on the phone: its own file and its post text. */
+  const [preview, setPreview] = useState<{
+    clip: Blob;
+    title: string;
+    text: string;
+    lines: string[];
+    hook: string;
+    seconds: number;
+  } | null>(null);
 
   const [postingId, setPostingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -596,23 +616,66 @@ export function AutoClipStudio({
         }
       }
       if (finished.length > 0) {
-        const summary = learnSummary();
-        const pace = paceSummary(targets, Date.now());
-        const pick = pickForToday(
-          finished.map((entry) => ({
+        // Every cut clip joins the pool with its own check. Nothing goes out
+        // until the pool holds the number of ready clips the user set.
+        /** Clips the check marked ready; only they may go out now. */
+        const readyIds = new Set<string>();
+        for (const entry of finished) {
+          const plan = planJob(entry.job, entry.clip);
+          const row = entryFromDecision({
             id: entry.job.id,
             title: entry.job.title,
             seconds: Math.round((entry.job.endMs - entry.job.startMs) / 1000),
-            startMs: entry.job.startMs,
-          })),
-          Math.max(1, pace.limit - pace.used),
-          summary,
-        );
-        if (finished.length > 1) toast.success(pick.note);
-        const byId = new Map(finished.map((entry) => [entry.job.id, entry]));
-        for (const id of pick.ids) {
-          const entry = byId.get(id);
-          if (entry) await queueAutoSend(entry.job, entry.clip);
+            kind: 'job',
+            decision: plan,
+            job: entry.job,
+          });
+          if (row.verdict === 'ready') readyIds.add(row.id);
+          addToPool(row);
+          setRenders((previous) => {
+            const state = previous[entry.job.id];
+            return state ? { ...previous, [entry.job.id]: { ...state, plan } } : previous;
+          });
+        }
+        const pool = poolStatus();
+        if (!pool.enough) {
+          const message = heldMessage(pool);
+          for (const entry of finished) {
+            patchSend(entry.job.id, { stage: 'waiting', message });
+            setRenders((previous) => {
+              const state = previous[entry.job.id];
+              return state ? { ...previous, [entry.job.id]: { ...state, note: message } } : previous;
+            });
+          }
+          toast.info(message);
+        } else {
+          const goNow = finished.filter((entry) => readyIds.has(entry.job.id));
+          const summary = learnSummary();
+          const pace = paceSummary(targets, Date.now());
+          const pick = pickForToday(
+            goNow.map((entry) => ({
+              id: entry.job.id,
+              title: entry.job.title,
+              seconds: Math.round((entry.job.endMs - entry.job.startMs) / 1000),
+              startMs: entry.job.startMs,
+            })),
+            Math.max(1, pace.limit - pace.used),
+            summary,
+          );
+          if (finished.length > 1) toast.success(pick.note);
+          const byId = new Map(finished.map((entry) => [entry.job.id, entry]));
+          // The release in the Studio tab skips these ids while they go out.
+          markSending(pick.ids);
+          try {
+            for (const id of pick.ids) {
+              const entry = byId.get(id);
+              if (!entry) continue;
+              removeFromPool(id);
+              await queueAutoSend(entry.job, entry.clip);
+            }
+          } finally {
+            unmarkSending(pick.ids);
+          }
         }
       }
       if (settings.burnCaptions && clipsWithoutCaptions > 0) {
@@ -1943,6 +2006,25 @@ export function AutoClipStudio({
                             </Button>
                             <Button
                               size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setPreview({
+                                  clip,
+                                  title: postText.title,
+                                  text: postText.description,
+                                  lines: cuesInWindow(cues, job.startMs, job.endMs).map(
+                                    (cue) => cue.text,
+                                  ),
+                                  hook: hookFromCaption(job.caption),
+                                  seconds: Math.round((job.endMs - job.startMs) / 1000),
+                                })
+                              }
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Preview
+                            </Button>
+                            <Button
+                              size="sm"
                               onClick={() => void publish(job)}
                               disabled={postingId !== null || targets.platforms.length === 0}
                             >
@@ -2045,6 +2127,22 @@ export function AutoClipStudio({
 
         </div>
       </div>
+
+      {preview ? (
+        <ClipPostPreview
+          clip={preview.clip}
+          title={preview.title}
+          text={preview.text}
+          lines={preview.lines}
+          hook={preview.hook}
+          seconds={preview.seconds}
+          aspect={settings.aspect}
+          templateId={templateId}
+          accent={accent}
+          platforms={targets.platforms}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
     </div>
   );
 }

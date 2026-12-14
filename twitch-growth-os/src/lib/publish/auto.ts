@@ -25,6 +25,13 @@ import {
 import { decide, probeClip, readHistory, recordPost, type BrainDecision } from './brain';
 import { learnedGap, learnedSequence, learnSummary, recordLearned } from './learn';
 import { filterByRoom, notePost } from './limits';
+import {
+  addToPool,
+  entryFromDecision,
+  heldMessage,
+  poolStatus,
+  removeFromPool,
+} from './pool';
 import { postClipToRelay, SITE_RELAY_ENDPOINT } from './relay';
 import { PLATFORMS } from './platforms';
 import {
@@ -346,6 +353,8 @@ export type AutoPublishOutcome =
   | { kind: 'off' }
   /** Today's limit is used up, so this clip is not sent. */
   | { kind: 'blocked'; message: string }
+  /** The pool holds too few ready clips, so this clip waits with them. */
+  | { kind: 'held'; message: string }
   /** The clip holds a later slot and goes then, while this tab stays open. */
   | { kind: 'scheduled'; at: number; message: string }
   | { kind: 'sent'; results: PublishResult[] };
@@ -418,6 +427,29 @@ export async function autoPublishClip(
     patchSend(activityId, { stage: 'failed', message });
     return { kind: 'blocked', message };
   }
+
+  // Every checked clip joins the pool. Nothing goes out until enough ready
+  // clips wait there, so a burst cannot hit one account all at once.
+  const row = entryFromDecision({
+    id: clip.id,
+    title: clip.title,
+    seconds: clip.seconds,
+    kind: 'live',
+    decision,
+    clip,
+  });
+  addToPool(row);
+  const pool = poolStatus();
+  if (!pool.enough || row.verdict !== 'ready') {
+    const message =
+      row.verdict === 'ready'
+        ? heldMessage(pool)
+        : `Held in the pool: this clip scored ${row.score} of 100, so it is not one of the ready clips. The pool sends the best ready clips only.`;
+    patchSend(activityId, { stage: 'waiting', message });
+    return { kind: 'held', message };
+  }
+  // It goes now, so it must not go again from the pool.
+  removeFromPool(clip.id);
 
   const outcome = await pacedSend(config, async () => {
     patchSend(activityId, { stage: 'sending', progress: 0 });
