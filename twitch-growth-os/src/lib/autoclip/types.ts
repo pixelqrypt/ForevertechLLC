@@ -98,6 +98,13 @@ export interface ExportPreset {
   maxSeconds: number;
 }
 
+/**
+ * The shortest clip the app cuts. Instagram Reels and Facebook refuse anything
+ * under 3 seconds, and one cut goes to every chosen destination, so no clip is
+ * made shorter than that.
+ */
+export const MIN_CLIP_SECONDS = 3;
+
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
     // One 9:16 preset for every destination, so a single cut is never remade.

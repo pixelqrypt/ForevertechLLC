@@ -1,4 +1,4 @@
-import type { AutoClipCandidate, AutoClipJob, Cue } from './types';
+import { MIN_CLIP_SECONDS, type AutoClipCandidate, type AutoClipJob, type Cue } from './types';
 import { captionTextFor } from './transcript';
 import type { ClipMetadata } from '@/lib/publish/types';
 
@@ -153,14 +153,20 @@ export function buildJobs(
   cues: Cue[],
   options: { maxTitleChars?: number } = {},
 ): AutoClipJob[] {
+  const minMs = MIN_CLIP_SECONDS * 1_000;
   return candidates.map((candidate) => {
-    const caption = cues.length
-      ? captionTextFor(cues, candidate.startMs, candidate.endMs, 180)
-      : '';
+    // A moment found at the very start or end of a recording can be a second
+    // long. It is grown to the shortest clip a platform takes, with the extra
+    // frames taken from the recording itself.
+    const startMs = Math.max(0, Math.min(candidate.startMs, candidate.endMs - minMs));
+    const endMs = Math.max(candidate.endMs, startMs + minMs);
+    const caption = cues.length ? captionTextFor(cues, startMs, endMs, 180) : '';
     return {
       ...candidate,
+      startMs,
+      endMs,
       caption,
-      title: sceneTitleFromCaption(caption, candidate.startMs, options.maxTitleChars),
+      title: sceneTitleFromCaption(caption, startMs, options.maxTitleChars),
     };
   });
 }

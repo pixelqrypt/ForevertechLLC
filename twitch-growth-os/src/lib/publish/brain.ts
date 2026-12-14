@@ -20,6 +20,7 @@
  *   LinkedIn         3 s to 10 min
  */
 import { platformLabel } from './platforms';
+import { MIN_CLIP_SECONDS } from '@/lib/autoclip/types';
 import { postIssues, tidyMetadata } from './check';
 import { normalTitle } from './title';
 import type { ClipMetadata, PublishPlatform } from './types';
@@ -115,7 +116,7 @@ function secondsLabel(seconds: number): string {
     const minutes = seconds / 60;
     return `${minutes} minute${minutes === 1 ? '' : 's'}`;
   }
-  return `${seconds} seconds`;
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
 }
 
 /** Why a destination cannot take this clip, or null when it can. */
@@ -263,10 +264,24 @@ export function decide(facts: ClipFacts, options: DecideOptions): BrainDecision 
   const now = options.now ?? Date.now();
   const metadata = tidyMetadata(facts.metadata);
   const issues = postIssues(metadata);
+  const seconds = Math.round(facts.seconds);
+
+  // One cut goes to every chosen destination. Instagram Reels and Facebook
+  // refuse a clip under 3 seconds, so a shorter clip is held whole: posting it
+  // to the rest and failing on those two only fills the card with failures.
+  const shortestAllowed = Math.max(
+    MIN_CLIP_SECONDS,
+    ...options.platforms.map((platform) => limitFor(platform)?.minSeconds ?? 0),
+  );
+  const tooShort = seconds < shortestAllowed;
 
   const destinations: PublishPlatform[] = [];
   const refused: { platform: PublishPlatform; message: string }[] = [];
-  for (const platform of options.platforms) {
+  if (tooShort) {
+    const message = `This clip is ${secondsLabel(seconds)}. A clip needs at least ${shortestAllowed} seconds, because Instagram Reels and Facebook refuse anything shorter.`;
+    for (const platform of options.platforms) refused.push({ platform, message });
+  }
+  for (const platform of tooShort ? [] : options.platforms) {
     const limit = limitFor(platform);
     if (!limit) {
       destinations.push(platform);
@@ -291,7 +306,6 @@ export function decide(facts: ClipFacts, options: DecideOptions): BrainDecision 
     );
   }
 
-  const seconds = Math.round(facts.seconds);
   if (seconds < 8 || seconds > 60) {
     reasons.push(
       `This clip is ${secondsLabel(seconds)}. A clip between 8 and 60 seconds holds attention best on every platform.`,

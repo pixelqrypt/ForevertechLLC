@@ -40,7 +40,13 @@ import { languageLabel } from '@/lib/autoclip/language';
 import { readBrandPrefs } from '@/lib/autoclip/brand-settings';
 import { canTranslate, translateCues } from '@/lib/autoclip/translate';
 import { LanguagePicker } from '../shared/LanguagePicker';
-import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
+import {
+  ALL_PLATFORM_MAX_SECONDS,
+  ASPECTS,
+  MIN_CLIP_SECONDS,
+  type AspectChoice,
+  type Cue,
+} from '@/lib/autoclip/types';
 import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
 import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
 import {
@@ -741,6 +747,18 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         return;
       }
       const capturedAtMs = Date.now();
+      // A clip cut from the first seconds of a stream would be shorter than
+      // Instagram and Facebook take, so it is not made at all.
+      const recordedMs = capturedAtMs - segmentStartRef.current;
+      if (recordedMs < MIN_CLIP_SECONDS * 1_000) {
+        const have = recordedMs / 1_000;
+        const label =
+          have < 1 ? 'Less than a second' : `${Math.round(have)} second${Math.round(have) === 1 ? '' : 's'}`;
+        setError(
+          `${label} of the stream is recorded so far. A clip needs ${MIN_CLIP_SECONDS} seconds, so wait a moment and press Clip again.`,
+        );
+        return;
+      }
       queueRef.current.push({
         id: uid(),
         requestedAt: capturedAtMs,

@@ -112,6 +112,17 @@ describe('decide', () => {
     expect(decision.headline).toContain('Held');
   });
 
+  it('holds a one second clip whole, instead of posting it to YouTube alone', () => {
+    const decision = decide(facts({ seconds: 1 }), {
+      platforms: ['youtube', 'instagram', 'facebook'],
+    });
+    expect(decision.verdict).toBe('hold');
+    expect(decision.destinations).toEqual([]);
+    expect(decision.refused.map((row) => row.platform)).toEqual(['youtube', 'instagram', 'facebook']);
+    expect(decision.reasons.join(' ')).toContain('This clip is 1 second.');
+    expect(decision.reasons.join(' ')).toContain('at least 3 seconds');
+  });
+
   it('holds a clip with no title', () => {
     const decision = decide(facts({ metadata: text({ title: '   ' }) }), { platforms: ['youtube'] });
     expect(decision.verdict).toBe('hold');

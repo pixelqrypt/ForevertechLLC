@@ -20,9 +20,10 @@ describe('clipOffsets', () => {
     expect(offsets.endMs).toBe(6_000);
   });
 
-  it('never returns a window shorter than a second', () => {
+  it('never returns a window shorter than three seconds', () => {
     const offsets = clipOffsets(0, { startMs: 10_000, endMs: 10_200 }, 30_000);
-    expect(offsets.endMs - offsets.startMs).toBeGreaterThanOrEqual(1_000);
+    expect(offsets.endMs - offsets.startMs).toBe(3_000);
+    expect(offsets.startMs).toBe(7_200);
   });
 
   it('ignores an end before the segment start', () => {

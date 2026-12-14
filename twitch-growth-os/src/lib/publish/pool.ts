@@ -11,7 +11,7 @@
  * The pool holds only facts and small metadata, never video: the file itself
  * stays in the app's own store, and a send reads it back by clip id.
  */
-import type { AutoClipJob } from '@/lib/autoclip/types';
+import { MIN_CLIP_SECONDS, type AutoClipJob } from '@/lib/autoclip/types';
 import type { StoredLiveClip } from '@/lib/live/clip-store';
 import type { BrainDecision } from './brain';
 import type { PublishPlatform } from './types';
@@ -90,7 +90,14 @@ function toEntry(value: unknown): PoolEntry | null {
     title: typeof row.title === 'string' && row.title ? row.title : 'Clip',
     seconds: Math.max(0, number(row.seconds, 0)),
     score: Math.max(0, Math.min(100, number(row.score, 0))),
-    verdict: row.verdict === 'ready' ? 'ready' : 'hold',
+    // A clip shorter than a platform takes is not ready, even when an older
+    // build scored it as ready: Instagram and Facebook would refuse it.
+    verdict:
+      row.verdict === 'ready' &&
+      (Math.max(0, number(row.seconds, 0)) === 0 ||
+        Math.max(0, number(row.seconds, 0)) >= MIN_CLIP_SECONDS)
+        ? 'ready'
+        : 'hold',
     reasons: Array.isArray(row.reasons)
       ? row.reasons.filter((reason): reason is string => typeof reason === 'string')
       : [],

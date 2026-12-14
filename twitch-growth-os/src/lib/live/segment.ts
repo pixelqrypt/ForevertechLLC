@@ -7,6 +7,7 @@
  * the first chunk and nothing decodes — which is why the clipper keeps one
  * segment in memory and rotates it only while the stream is quiet.
  */
+import { MIN_CLIP_SECONDS } from '@/lib/autoclip/types';
 import type { ClipWindow } from './detect';
 
 export interface SegmentInfo {
@@ -40,7 +41,10 @@ export function clipOffsets(
 ): { startMs: number; endMs: number } {
   const endMs = Math.max(segmentStartMs, window.endMs);
   const earliest = Math.max(segmentStartMs, endMs - Math.max(1_000, maxMs));
-  const startMs = Math.max(earliest, Math.min(window.startMs, endMs - 1_000));
+  // A cut never asks for less than the shortest clip a platform takes; the
+  // extra frames come from before the moment, never after it.
+  const floorMs = Math.min(MIN_CLIP_SECONDS * 1_000, Math.max(1_000, maxMs));
+  const startMs = Math.max(earliest, Math.min(window.startMs, endMs - floorMs));
   return {
     startMs: Math.round(startMs - segmentStartMs),
     endMs: Math.round(endMs - segmentStartMs),

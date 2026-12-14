@@ -71,6 +71,12 @@ describe('buildJobs', () => {
     expect(job.reason).toContain('loudness');
   });
 
+  it('grows a one second moment to the shortest clip a platform takes', () => {
+    const [job] = buildJobs([{ ...candidate, startMs: 60_000, endMs: 61_000 }], []);
+    expect(job.endMs - job.startMs).toBe(3_000);
+    expect(job.endMs).toBe(61_000);
+  });
+
   it('truncates long titles on a word boundary', () => {
     const long = 'word '.repeat(40).trim();
     const title = titleFromCaption(long, 0, 30);
