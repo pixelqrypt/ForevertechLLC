@@ -154,12 +154,21 @@ export async function postToSiteRelay(
       }
     : undefined;
 
+  const bearer = config.token?.trim() || meta?.accessToken?.trim() || '';
+  if (!bearer) {
+    // The key comes only from a sign-in or the relay token. Without one the
+    // upload cannot start, and the storage error would name the wrong thing.
+    throw new Error(
+      'Your Facebook sign-in has ended, so the clip cannot be stored. Press Connect Facebook & Instagram again, then press Post.',
+    );
+  }
+
   const { uploadClipToBlob } = await import('./blob');
 
   let fileUrl: string;
   try {
     fileUrl = await uploadClipToBlob(request.file, request.fileName, {
-      token: config.token?.trim() || meta?.accessToken || undefined,
+      token: bearer,
       onProgress: request.onUploadProgress,
     });
   } catch (error) {
@@ -172,8 +181,7 @@ export async function postToSiteRelay(
     Accept: 'application/json',
     'Content-Type': 'application/json',
   };
-  const bearer = config.token?.trim() || meta?.accessToken?.trim();
-  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  headers.Authorization = `Bearer ${bearer}`;
 
   const post = async (body: Record<string, unknown>, platforms: PublishPlatform[]) => {
     const response = await fetch(target, {
