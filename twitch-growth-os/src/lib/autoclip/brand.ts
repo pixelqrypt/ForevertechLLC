@@ -1,14 +1,14 @@
 /**
- * The site banner that bounces on every cut clip.
+ * The site address on every cut clip.
  *
  * The clip travels to other platforms, so it carries the site's own name: a
- * neon wordmark in Orbitron, on a dark box, gliding left and right across the
- * middle of the frame. It is a third libass pass, drawn after the captions and
- * the title, so it uses the same render path and the same font folder as they
- * do — nothing extra is downloaded at play time.
+ * small neon line in Orbitron on a dark plate, at the top of the frame, with the
+ * logo beside it. It is a third libass pass, drawn after the captions and the
+ * title, so it uses the same render path and the same font folder as they do —
+ * nothing extra is downloaded at play time.
  *
- * The band is the middle of the frame on purpose: the title sits at the top and
- * the captions at the bottom, so the banner never covers a word.
+ * The line stays still. A still address reads at a glance, and it never moves
+ * away from the logo it belongs to.
  */
 import { assTimestamp, escapeAssText } from './transcript';
 
@@ -18,30 +18,54 @@ export const BRAND_FONT_FILE = 'Orbitron.ttf';
 export const BRAND_LOGO_FILE = 'logo.png';
 /** Neon cyan words, the colour the site uses on dark. */
 export const BRAND_COLOR = '#22d3ee';
-/** One direction of the glide, in milliseconds. */
-export const BRAND_PASS_MS = 2400;
-/** A 60 s clip needs 25 passes; this only stops a nonsense duration. */
-const MAX_PASSES = 400;
+/** The words' height as a part of the frame, so the line stays small. */
+const LINE_RATIO = 0.012;
+/** The logo is a little taller than the words, so the two read as one row. */
+const LOGO_RATIO = 1.8;
+/** The logo never takes more of the frame width than this. */
+const LOGO_MAX_WIDTH = 0.22;
+
+export interface BrandLogoBox {
+  width: number;
+  height: number;
+}
 
 export interface BrandAssOptions {
   width: number;
   height: number;
-  /** How long the banner stays on screen: normally the whole clip. */
+  /** How long the line stays on screen: normally the whole clip. */
   durationMs: number;
-  /** What the banner says. Defaults to the site address. */
+  /** What the line says. Defaults to the site address. */
   text?: string;
   /** #rrggbb neon colour of the words. */
   color?: string;
+  /** The logo drawn beside the words, in pixels. */
+  logo?: BrandLogoBox | null;
 }
 
-/** The wordmark's size in pixels, relative to the frame height. */
+/** The words' size in pixels, relative to the frame height. */
 export function brandFontSize(height: number): number {
-  return Math.max(10, Math.round(height * 0.018));
+  return Math.max(9, Math.round(height * LINE_RATIO));
 }
 
-/** True while the banner should move right; every other pass goes back. */
-export function brandGoesRight(pass: number): boolean {
-  return pass % 2 === 0;
+/**
+ * The logo's size in pixels, taken from its own shape so a wide logo stays wide.
+ * A square is the fallback when the picture cannot be read.
+ */
+export function brandLogoBox(
+  width: number,
+  height: number,
+  shape?: { width: number; height: number } | null,
+): BrandLogoBox {
+  const ratio = shape && shape.width > 0 && shape.height > 0 ? shape.width / shape.height : 1;
+  let logoHeight = Math.max(12, Math.round(brandFontSize(height) * LOGO_RATIO));
+  let logoWidth = Math.max(1, Math.round(logoHeight * ratio));
+  const widest = Math.max(1, Math.round(width * LOGO_MAX_WIDTH));
+  if (logoWidth > widest) {
+    logoWidth = widest;
+    logoHeight = Math.max(1, Math.round(logoWidth / ratio));
+  }
+  return { width: Math.max(1, logoWidth), height: Math.max(1, logoHeight) };
 }
 
 /** #rrggbb → ASS `&H00BBGGRR`. */
@@ -61,10 +85,10 @@ function assColor(hex: string): string {
 }
 
 /**
- * Build the ASS document for the bouncing wordmark, or null when there is
- * nothing to say. The box behind the words is the outline colour: libass draws
- * BorderStyle 3 with a filled border, which is the dark plate that keeps the
- * neon legible over bright gameplay.
+ * Build the ASS document for the address line, or null when there is nothing to
+ * say. The box behind the words is the outline colour: libass draws BorderStyle
+ * 3 with a filled border, which is the dark plate that keeps the neon legible
+ * over bright gameplay.
  */
 export function buildBrandAss(options: BrandAssOptions): string | null {
   // The owner may write anything: braces and backslashes mean something to
@@ -74,32 +98,22 @@ export function buildBrandAss(options: BrandAssOptions): string | null {
 
   const width = Math.max(2, Math.round(options.width));
   const height = Math.max(2, Math.round(options.height));
-  const durationMs = Math.max(1, Math.round(options.durationMs));
   const size = brandFontSize(height);
-  const marginX = Math.round(width * 0.34);
-  const lowY = Math.round(height * 0.45);
-  const highY = Math.round(height * 0.33);
-
-  const events: string[] = [];
-  for (let pass = 0; pass * BRAND_PASS_MS < durationMs && pass < MAX_PASSES; pass += 1) {
-    const start = pass * BRAND_PASS_MS;
-    const end = Math.min(durationMs, start + BRAND_PASS_MS);
-    const right = brandGoesRight(pass);
-    const fromX = right ? width - marginX : marginX;
-    const toX = right ? marginX : width - marginX;
-    const fromY = right ? highY : lowY;
-    const toY = right ? lowY : highY;
-    // \an5 anchors the move on the centre of the words, so no width is guessed.
-    events.push(
-      `Dialogue: 1,${assTimestamp(start)},${assTimestamp(end)},Brand,,0,0,0,,{\\an5\\move(${Math.round(fromX)},${Math.round(fromY)},${Math.round(toX)},${Math.round(toY)})}${text}`,
-    );
-  }
+  const margin = Math.max(4, Math.round(width * 0.03));
+  const logo =
+    options.logo && options.logo.width > 0 && options.logo.height > 0 ? options.logo : null;
+  const gap = Math.round(size * 0.7);
+  // \an4 anchors the line on its own left middle, so the words sit in the middle
+  // of the logo's height instead of guessing a base line.
+  const left = logo ? margin + logo.width + gap : margin;
+  const middle = logo ? Math.round(margin + logo.height / 2) : Math.round(margin + size);
+  const end = Math.max(1, Math.round(options.durationMs));
 
   return [
     '[Script Info]',
-    '; Generated by PixelClip AutoClip — site banner',
+    '; Generated by PixelClip AutoClip — site address',
     'ScriptType: v4.00+',
-    // 2 = no automatic wrap: the wordmark is one line that glides.
+    // 2 = no automatic wrap: the address is one line.
     'WrapStyle: 2',
     'ScaledBorderAndShadow: yes',
     `PlayResX: ${width}`,
@@ -108,11 +122,11 @@ export function buildBrandAss(options: BrandAssOptions): string | null {
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     // &H78000000 is a 53% black plate; BorderStyle 3 fills the border with it.
-    `Style: Brand,${BRAND_FONT},${size},${assColor(options.color ?? BRAND_COLOR)},${assColor(options.color ?? BRAND_COLOR)},&H78000000,&H00000000,-1,0,0,0,100,100,2,0,3,4,0,5,0,0,0,1`,
+    `Style: Brand,${BRAND_FONT},${size},${assColor(options.color ?? BRAND_COLOR)},${assColor(options.color ?? BRAND_COLOR)},&H78000000,&H00000000,-1,0,0,0,100,100,2,0,3,3,0,1,0,0,0,1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    ...events,
+    `Dialogue: 1,${assTimestamp(0)},${assTimestamp(end)},Brand,,0,0,0,,{\\an4\\pos(${left},${middle})}${text}`,
     '',
   ].join('\n');
 }

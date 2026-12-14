@@ -12,7 +12,7 @@
  * on the next visit instead of throwing it away.
  */
 import { deleteVideoFile, getVideoFile, putVideoFile } from '@/lib/sources/db';
-import type { AutoClipCandidate, AutoClipJob, AutoClipSettings } from './types';
+import { clampMaxSeconds, type AutoClipCandidate, type AutoClipJob, type AutoClipSettings } from './types';
 
 const KEY = 'tgos.autoclip.session.v1';
 const CLIPS_KEY = 'tgos.autoclip.clips.v1';
@@ -75,7 +75,7 @@ export function readSession(): AutoClipSession | null {
       sourceId: parsed.sourceId,
       candidates: Array.isArray(parsed.candidates) ? parsed.candidates.filter(isCandidate) : [],
       transcript: typeof parsed.transcript === 'string' ? parsed.transcript : '',
-      settings: parsed.settings,
+      settings: { ...parsed.settings, maxSeconds: clampMaxSeconds(parsed.settings.maxSeconds) },
       windowStartMs: typeof parsed.windowStartMs === 'number' ? parsed.windowStartMs : 0,
       windowMinutes: typeof parsed.windowMinutes === 'number' ? parsed.windowMinutes : 1,
       windowCount: typeof parsed.windowCount === 'number' ? parsed.windowCount : 12,

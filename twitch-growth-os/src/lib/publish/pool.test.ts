@@ -9,6 +9,8 @@ import {
   heldMessage,
   markSending,
   orderedReady,
+  platformPool,
+  reelsMessage,
   POOL_LIMIT,
   poolStatus,
   readPool,
@@ -160,6 +162,102 @@ describe('release order', () => {
     expect(releaseList(2).map((row) => row.id)).toEqual(['b']);
     unmarkSending(['a']);
     expect(releaseList(2).map((row) => row.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('the Instagram Reels pool', () => {
+  function instagramEntry(seconds: number, platforms: ('instagram' | 'facebook')[] = ['instagram']) {
+    return entryFromDecision({
+      id: `reel-${seconds}`,
+      title: `clip ${seconds}`,
+      seconds,
+      kind: 'live',
+      decision: decision({ destinations: platforms }),
+      addedAt: 1,
+    });
+  }
+
+  it('accepts a clip inside 3 to 60 seconds', () => {
+    addToPool(instagramEntry(60));
+    expect(poolStatus().reels.ready).toBe(1);
+    expect(poolStatus().reels.refused).toBe(0);
+  });
+
+  it('refuses a 63 second clip and says why', () => {
+    addToPool(instagramEntry(63));
+    const reels = poolStatus().reels;
+    expect(reels.ready).toBe(0);
+    expect(reels.refused).toBe(1);
+    expect(reelsMessage(reels)).toBe(
+      'Instagram Reels pool: 0 ready, 1 refused. A Reel is 3 to 60 seconds.',
+    );
+  });
+
+  it('turns a saved 63 second row that still says ready into a refusal', () => {
+    window.localStorage.setItem(
+      'tgos.publish.pool.v1',
+      JSON.stringify([
+        {
+          id: 'old',
+          title: 'old clip',
+          seconds: 63,
+          score: 90,
+          verdict: 'ready',
+          reasons: [],
+          destinations: ['instagram', 'facebook'],
+          refused: [],
+          kind: 'live',
+          addedAt: 1,
+        },
+      ]),
+    );
+    const [row] = readPool();
+    expect(row.destinations).toEqual(['facebook']);
+    expect(row.refused).toEqual([
+      { platform: 'instagram', message: 'This clip is 63 seconds. Instagram Reels takes 1 minute at most.' },
+    ]);
+    expect(row.verdict).toBe('ready');
+    expect(platformPool('instagram').ready).toBe(0);
+    expect(platformPool('facebook').ready).toBe(1);
+  });
+
+  it('holds a clip that no destination can take', () => {
+    window.localStorage.setItem(
+      'tgos.publish.pool.v1',
+      JSON.stringify([
+        {
+          id: 'long',
+          title: 'long clip',
+          seconds: 63,
+          score: 90,
+          verdict: 'ready',
+          reasons: [],
+          destinations: ['instagram'],
+          refused: [],
+          kind: 'live',
+          addedAt: 1,
+        },
+      ]),
+    );
+    const [row] = readPool();
+    expect(row.verdict).toBe('hold');
+    expect(row.reasons).toContain('This clip is 63 seconds. Instagram Reels takes 1 minute at most.');
+  });
+
+  it('counts a clip held for another reason as refused for Reels too', () => {
+    addToPool(entryFromDecision({
+      id: 'held',
+      title: 'held',
+      seconds: 20,
+      kind: 'live',
+      decision: decision({
+        verdict: 'hold',
+        destinations: [],
+        refused: [{ platform: 'instagram', message: 'This clip is 20 seconds. Instagram Reels needs a title.' }],
+      }),
+      addedAt: 2,
+    }));
+    expect(poolStatus().reels.refused).toBe(1);
   });
 });
 

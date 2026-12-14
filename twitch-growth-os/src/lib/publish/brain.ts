@@ -119,9 +119,9 @@ function secondsLabel(seconds: number): string {
   return `${seconds} second${seconds === 1 ? '' : 's'}`;
 }
 
-/** Why a destination cannot take this clip, or null when it can. */
-export function refusalFor(limit: PlatformLimit, facts: ClipFacts): string | null {
-  const seconds = Math.round(facts.seconds);
+/** Why this length does not fit a destination, or null when it does. */
+export function lengthRefusal(limit: PlatformLimit, rawSeconds: number): string | null {
+  const seconds = Math.round(rawSeconds);
   if (seconds < limit.minSeconds) {
     return `This clip is ${secondsLabel(seconds)}. ${limit.label} needs at least ${limit.minSeconds} seconds.`;
   }
@@ -130,6 +130,13 @@ export function refusalFor(limit: PlatformLimit, facts: ClipFacts): string | nul
       limit.maxSeconds,
     )} at most.`;
   }
+  return null;
+}
+
+/** Why a destination cannot take this clip, or null when it can. */
+export function refusalFor(limit: PlatformLimit, facts: ClipFacts): string | null {
+  const length = lengthRefusal(limit, facts.seconds);
+  if (length) return length;
   if (limit.vertical && facts.width && facts.height && facts.width > facts.height) {
     return `This clip is ${facts.width} wide by ${facts.height} tall. ${limit.label} fills the phone with a square or vertical clip, so a wide file is the wrong shape there.`;
   }

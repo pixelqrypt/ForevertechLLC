@@ -1,6 +1,6 @@
 /**
- * The clip owner's own brand: the address that bounces on the clip and the
- * logo in its corner.
+ * The clip owner's own brand: the address at the top of the clip and the logo
+ * beside it.
  *
  * Both belong to the person cutting the clip, not to this site, so both are
  * settings. The address is one short line kept in localStorage; the logo is a

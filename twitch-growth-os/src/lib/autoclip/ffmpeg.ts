@@ -10,7 +10,7 @@ import { toBlobURL } from '@ffmpeg/util';
 import { ASPECTS, type AspectChoice, type BurnedInfo, type Cue } from './types';
 import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
 import { soundWav, type SoundEffectId } from './sound';
-import { BRAND_FONT_FILE, BRAND_LOGO_FILE, buildBrandAss } from './brand';
+import { BRAND_FONT_FILE, BRAND_LOGO_FILE, brandLogoBox, buildBrandAss } from './brand';
 
 // The loader and its worker are bundled (a cross-origin worker cannot be built);
 // only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
@@ -262,10 +262,10 @@ export interface FFmpegArgsOptions {
     /** Where in the clip it starts. */
     atMs: number;
   } | null;
-  /** The site wordmark bouncing over the picture (banner.ass). */
+  /** The site address and logo at the top of the picture (banner.ass). */
   hasBrand?: boolean;
-  /** The site logo, drawn in the bottom-right corner. */
-  logo?: { file: string } | null;
+  /** The site logo, drawn at the top-left corner. */
+  logo?: { file: string; width?: number; height?: number } | null;
   /** x264 speed preset; live cuts trade a little size for finishing sooner. */
   preset?: 'veryfast' | 'ultrafast';
 }
@@ -318,20 +318,24 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   if (options.logo) args.push('-loop', '1', '-i', options.logo.file);
   args.push('-t', options.durationS.toFixed(3));
 
-  const logoWidth = Math.max(12, Math.round(width * 0.048));
+  const logoWidth = Math.max(12, Math.round(options.logo?.width ?? width * 0.048));
+  // The address line sits beside the logo, so both use the same margin.
   const logoMargin = Math.round(width * 0.03);
 
   if (options.logo) {
     // A second video input needs a complex graph with explicit maps: -vf only
     // ever sees the first stream.
+    const logoScale = options.logo.height
+      ? `${logoWidth}:${Math.max(1, Math.round(options.logo.height))}`
+      : `${logoWidth}:-2`;
     const graph = [
       `[0:v]${chains[0]}`,
       ...chains.slice(1),
       `${tail.join(',')}[v1]`,
-      // Keep the picture's own shape: a wide logo stays wide.
-      `[${logoInput}:v]scale=${logoWidth}:-2[lg]`,
-      // Bottom-right: the title owns the top of the frame.
-      `[v1][lg]overlay=W-w-${logoMargin}:H-h-${logoMargin}[vout]`,
+      // A given box keeps the size the address line was placed against.
+      `[${logoInput}:v]scale=${logoScale}[lg]`,
+      // Top-left: the address line is drawn right of it.
+      `[v1][lg]overlay=${logoMargin}:${logoMargin}[vout]`,
     ];
     if (options.sound) graph.push(soundGraph(options.sound));
     args.push('-filter_complex', graph.join(';'), '-map', '[vout]');
@@ -387,7 +391,7 @@ export interface RenderRequest {
   /** Classic top/bottom meme text drawn over the whole clip. */
   meme?: MemeText | null;
   /**
-   * The bouncing wordmark and the logo. On by default with the site's own
+   * The address line and the logo at the top. On by default with the site's own
    * address; `text` and `logo` replace it with the owner's brand, and `false`
    * renders a clean clip.
    */
@@ -415,6 +419,19 @@ export interface RenderRequest {
 export type RenderStage = 'engine' | 'preparing' | 'encoding';
 export type { BurnedInfo };
 
+/** The logo's own shape, so the address line starts right of it. */
+async function imageShape(file: Blob): Promise<{ width: number; height: number } | null> {
+  if (typeof createImageBitmap !== 'function') return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const shape = { width: bitmap.width, height: bitmap.height };
+    bitmap.close?.();
+    return shape;
+  } catch {
+    return null;
+  }
+}
+
 /** Cut, crop and optionally burn captions into one clip. Returns an MP4 blob. */
 export async function renderClip(request: RenderRequest): Promise<Blob> {
   request.onStage?.('engine');
@@ -439,6 +456,10 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       request.meme && !memeIsEmpty(request.meme)
         ? buildMemeAss(request.meme, { width, height, durationMs: durationS * 1000 })
         : null;
+    // The address line is placed beside the logo, so the logo's shape is read
+    // first; a picture that cannot be read falls back to a square box.
+    const brandLogo = request.brand === false ? null : (request.brand?.logo ?? null);
+    const logoBox = brandLogo ? brandLogoBox(width, height, await imageShape(brandLogo)) : null;
     const banner =
       request.brand === false
         ? null
@@ -448,6 +469,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
             durationMs: durationS * 1000,
             text: request.brand?.text,
             color: request.brand?.color,
+            logo: logoBox,
           });
 
     let hasCaptions = false;
@@ -513,7 +535,10 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         hasCaptions,
         hasMeme,
         hasBrand,
-        logo: hasLogo ? { file: BRAND_LOGO_FILE } : null,
+        logo:
+          hasLogo && logoBox
+            ? { file: BRAND_LOGO_FILE, width: logoBox.width, height: logoBox.height }
+            : null,
         input,
         output,
         preset: request.preset,

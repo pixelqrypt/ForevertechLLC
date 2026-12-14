@@ -2,7 +2,7 @@
  * The post preview for one finished clip, before it is sent.
  *
  * The frame plays the real file, so the burned captions, the title line, the
- * bouncing site address and the logo are the ones in the clip. The words drawn
+ * address line and the logo are the ones in the clip. The words drawn
  * over the picture here are the same words at the same place: they stay on the
  * frame while the sample is on, and they step with the caption times, so the
  * whole clip can be checked in a few seconds instead of by watching all of it.
@@ -234,24 +234,27 @@ export function ClipPostPreview({
                 </p>
               ) : null}
 
-              {/* The site address glides across the middle of the picture. */}
-              <p
-                className="pixelclip-banner pointer-events-none absolute left-1/2 top-1/2 whitespace-nowrap rounded-sm px-1.5 py-0.5"
-                style={{
-                  fontFamily: 'Orbitron, ui-monospace, monospace',
-                  color: '#22d3ee',
-                  letterSpacing: '0.08em',
-                  background: 'rgba(0,0,0,.53)',
-                  fontSize: `${bannerPx}px`,
-                }}
-              >
-                {brandText.toUpperCase()}
-              </p>
-              <img
-                src={logoUrl ?? `${import.meta.env.BASE_URL}icon-512.png`}
-                alt="Your logo"
-                className="pointer-events-none absolute bottom-1.5 right-1.5 h-[4.8%] w-[4.8%] rounded"
-              />
+              {/* The address line and the logo sit together at the top of the picture. */}
+              <div className="pointer-events-none absolute left-[3%] top-[3%] flex items-center gap-1">
+                <img
+                  src={logoUrl ?? `${import.meta.env.BASE_URL}icon-512.png`}
+                  alt="Your logo"
+                  className="h-auto w-auto max-h-[2.2%] max-w-[22%] rounded-sm"
+                  style={{ maxHeight: `${Math.round(bannerPx * 1.8)}px` }}
+                />
+                <span
+                  className="whitespace-nowrap rounded-sm px-1 leading-none"
+                  style={{
+                    fontFamily: 'Orbitron, ui-monospace, monospace',
+                    color: '#22d3ee',
+                    letterSpacing: '0.08em',
+                    background: 'rgba(0,0,0,.53)',
+                    fontSize: `${bannerPx}px`,
+                  }}
+                >
+                  {brandText.toUpperCase()}
+                </span>
+              </div>
             </>
           ) : null}
         </div>
@@ -287,8 +290,8 @@ export function ClipPostPreview({
                 {burned.title ? 'Title line burned at the top.' : 'No title line in this file.'}
               </li>
               <li>
-                {burned.brand ? 'Site address bouncing on the picture.' : 'No site address.'}
-                {burned.logo ? ' Logo in the corner.' : ''}
+                {burned.brand ? 'Site address at the top of the picture.' : 'No site address.'}
+                {burned.logo ? ' Logo beside it.' : ''}
               </li>
             </ul>
           ) : (

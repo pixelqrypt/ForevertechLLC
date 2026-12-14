@@ -13,7 +13,7 @@
  */
 import { MIN_CLIP_SECONDS, type AutoClipJob } from '@/lib/autoclip/types';
 import type { StoredLiveClip } from '@/lib/live/clip-store';
-import type { BrainDecision } from './brain';
+import { lengthRefusal, limitFor, type BrainDecision } from './brain';
 import type { PublishPlatform } from './types';
 
 export const POOL_KEY = 'tgos.publish.pool.v1';
@@ -85,38 +85,60 @@ function toEntry(value: unknown): PoolEntry | null {
   const row = value as Partial<PoolEntry>;
   if (typeof row.id !== 'string' || !row.id) return null;
   const kind: PoolKind = row.kind === 'live' ? 'live' : 'job';
+  const seconds = Math.max(0, number(row.seconds, 0));
+  const refused: PoolRefusal[] = Array.isArray(row.refused)
+    ? row.refused.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const refusal = entry as PoolRefusal;
+        if (!isPlatform(refusal.platform)) return [];
+        return [
+          {
+            platform: refusal.platform,
+            message: typeof refusal.message === 'string' ? refusal.message : '',
+          },
+        ];
+      })
+    : [];
+
+  // A stored row can be older than the app's own rules. A destination the clip
+  // is now too long or too short for moves to refused, so a saved 63 second clip
+  // cannot count as ready for Instagram Reels.
+  const destinations: PublishPlatform[] = [];
+  for (const platform of Array.isArray(row.destinations)
+    ? row.destinations.filter(isPlatform)
+    : []) {
+    const limit = limitFor(platform);
+    const message = limit && seconds > 0 ? lengthRefusal(limit, seconds) : null;
+    if (message) {
+      if (!refused.some((item) => item.platform === platform)) refused.push({ platform, message });
+    } else {
+      destinations.push(platform);
+    }
+  }
+
+  const reasons = Array.isArray(row.reasons)
+    ? row.reasons.filter((reason): reason is string => typeof reason === 'string')
+    : [];
+  for (const item of refused) {
+    if (item.message && !reasons.includes(item.message)) reasons.push(item.message);
+  }
+
   return {
     id: row.id,
     title: typeof row.title === 'string' && row.title ? row.title : 'Clip',
-    seconds: Math.max(0, number(row.seconds, 0)),
+    seconds,
     score: Math.max(0, Math.min(100, number(row.score, 0))),
-    // A clip shorter than a platform takes is not ready, even when an older
-    // build scored it as ready: Instagram and Facebook would refuse it.
+    // A clip shorter than a platform takes, or one no destination can take, is
+    // not ready, even when an older build scored it as ready.
     verdict:
       row.verdict === 'ready' &&
-      (Math.max(0, number(row.seconds, 0)) === 0 ||
-        Math.max(0, number(row.seconds, 0)) >= MIN_CLIP_SECONDS)
+      destinations.length > 0 &&
+      (seconds === 0 || seconds >= MIN_CLIP_SECONDS)
         ? 'ready'
         : 'hold',
-    reasons: Array.isArray(row.reasons)
-      ? row.reasons.filter((reason): reason is string => typeof reason === 'string')
-      : [],
-    destinations: Array.isArray(row.destinations)
-      ? row.destinations.filter(isPlatform)
-      : [],
-    refused: Array.isArray(row.refused)
-      ? row.refused.flatMap((entry) => {
-          if (!entry || typeof entry !== 'object') return [];
-          const refusal = entry as PoolRefusal;
-          if (!isPlatform(refusal.platform)) return [];
-          return [
-            {
-              platform: refusal.platform,
-              message: typeof refusal.message === 'string' ? refusal.message : '',
-            },
-          ];
-        })
-      : [],
+    reasons,
+    destinations,
+    refused,
     kind,
     addedAt: number(row.addedAt, Date.now()),
     ...(row.job && typeof row.job === 'object' ? { job: row.job } : {}),
@@ -206,6 +228,59 @@ export function readyCount(entries: PoolEntry[] = readPool()): number {
   return entries.filter((row) => row.verdict === 'ready').length;
 }
 
+/** True when a length fits one destination's own window. */
+export function fitsPlatform(platform: PublishPlatform, seconds: number): boolean {
+  const limit = limitFor(platform);
+  if (!limit) return true;
+  // An unknown length is not refused here: the check that made the row already
+  // read the file.
+  if (!(seconds > 0)) return true;
+  return lengthRefusal(limit, seconds) === null;
+}
+
+export interface PlatformPool {
+  platform: PublishPlatform;
+  /** Ready clips that this destination can take. */
+  ready: number;
+  /** Pool clips this destination refuses, with the sentence that says why. */
+  refused: number;
+  refusals: PoolRefusal[];
+}
+
+/**
+ * One destination's own pool inside the shared one. Instagram Reels has a tight
+ * window of its own, so a clip that is ready for Facebook can still be refused
+ * there, and only clips inside 3 to 60 seconds count as ready for it.
+ */
+export function platformPool(
+  platform: PublishPlatform,
+  entries: PoolEntry[] = readPool(),
+): PlatformPool {
+  let ready = 0;
+  const refusals: PoolRefusal[] = [];
+  for (const entry of entries) {
+    if (
+      entry.verdict === 'ready' &&
+      entry.destinations.includes(platform) &&
+      fitsPlatform(platform, entry.seconds)
+    ) {
+      ready += 1;
+      continue;
+    }
+    const row = entry.refused.find((item) => item.platform === platform);
+    if (row) refusals.push({ ...row });
+  }
+  return { platform, ready, refused: refusals.length, refusals };
+}
+
+/** The sentence the pool card shows for Instagram Reels. */
+export function reelsMessage(pool: PlatformPool): string {
+  const limit = limitFor('instagram');
+  const from = limit?.minSeconds ?? MIN_CLIP_SECONDS;
+  const to = limit?.maxSeconds ?? 60;
+  return `Instagram Reels pool: ${pool.ready} ready, ${pool.refused} refused. A Reel is ${from} to ${to} seconds.`;
+}
+
 /** The user's setting: how many ready clips the pool must hold before sending. */
 export function clampThreshold(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_POOL_MIN;
@@ -246,6 +321,8 @@ export interface PoolStatus {
   threshold: number;
   /** True when the pool holds enough ready clips to release one. */
   enough: boolean;
+  /** Instagram Reels has its own count: 3 to 60 seconds only. */
+  reels: PlatformPool;
 }
 
 export function poolStatus(entries: PoolEntry[] = readPool(), threshold = readThreshold()): PoolStatus {
@@ -257,6 +334,7 @@ export function poolStatus(entries: PoolEntry[] = readPool(), threshold = readTh
     held: entries.length - ready,
     threshold: min,
     enough: ready >= min,
+    reels: platformPool('instagram', entries),
   };
 }
 

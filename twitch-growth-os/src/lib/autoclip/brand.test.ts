@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BRAND_PASS_MS,
-  brandFontSize,
-  brandGoesRight,
-  buildBrandAss,
-} from './brand';
+import { BRAND_COLOR, brandFontSize, brandLogoBox, buildBrandAss } from './brand';
 
 const dialogueLines = (ass: string) =>
   ass.split('\n').filter((line) => line.startsWith('Dialogue:'));
 
+const posOf = (line: string) => {
+  const match = /\\pos\((\d+),(\d+)\)/.exec(line);
+  return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
+};
+
 describe('buildBrandAss', () => {
-  it('draws the site address in the middle band of the frame', () => {
+  it('draws the site address once, at the top of the frame', () => {
     const ass = buildBrandAss({ width: 1080, height: 1920, durationMs: 5000 });
     expect(ass).toBeTruthy();
     const text = ass ?? '';
@@ -19,38 +19,30 @@ describe('buildBrandAss', () => {
     expect(text).toContain('PIXELCLIP.TECH');
     expect(text).toContain('Brand,Orbitron');
     const lines = dialogueLines(text);
-    expect(lines).toHaveLength(Math.ceil(5000 / BRAND_PASS_MS));
-    // Every pass glides inside the middle third, clear of title and captions.
-    for (const line of lines) {
-      const move = /\\move\((\d+),(\d+),(\d+),(\d+)\)/.exec(line);
-      expect(move).toBeTruthy();
-      for (const y of [Number(move?.[2]), Number(move?.[4])]) {
-        expect(y).toBeGreaterThan(1920 * 0.3);
-        expect(y).toBeLessThan(1920 * 0.5);
-      }
-    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('0:00:00.00,0:00:05.00');
+    // It does not move: one position for the whole clip.
+    expect(lines[0]).not.toContain('\\move');
+    const pos = posOf(lines[0]);
+    expect(pos).toBeTruthy();
+    expect(pos?.y).toBeLessThan(1920 * 0.08);
+    expect(pos?.x).toBeLessThan(1080 * 0.1);
   });
 
-  it('turns back at each end instead of jumping', () => {
+  it('puts the words right of the logo, in the middle of its height', () => {
     const lines = dialogueLines(
-      buildBrandAss({ width: 1080, height: 1920, durationMs: 5000 }) ?? '',
+      buildBrandAss({
+        width: 1080,
+        height: 1920,
+        durationMs: 5000,
+        logo: { width: 40, height: 44 },
+      }) ?? '',
     );
-    const first = /\\move\((\d+),\d+,(\d+),\d+\)/.exec(lines[0]);
-    const second = /\\move\((\d+),\d+,(\d+),\d+\)/.exec(lines[1]);
-    const third = /\\move\((\d+),\d+,(\d+),\d+\)/.exec(lines[2]);
-    expect(Number(first?.[1])).toBeGreaterThan(Number(first?.[2]));
-    // The second pass starts where the first one stopped.
-    expect(Number(second?.[1])).toBe(Number(first?.[2]));
-    // The third starts where the second stopped: a clean bounce, no gap.
-    expect(Number(third?.[1])).toBe(Number(second?.[2]));
-  });
-
-  it('keeps the banner on screen for the time that is left', () => {
-    const lines = dialogueLines(
-      buildBrandAss({ width: 1080, height: 1920, durationMs: BRAND_PASS_MS + 400 }) ?? '',
-    );
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain('0:00:02.40,0:00:02.80');
+    const pos = posOf(lines[0]);
+    expect(pos).toBeTruthy();
+    // 3% margin is 32 px: the words start after the logo and a small gap.
+    expect(pos?.x).toBeGreaterThan(32 + 40);
+    expect(pos?.y).toBe(32 + 22);
   });
 
   it('escapes a wordmark the owner typed', () => {
@@ -78,17 +70,35 @@ describe('buildBrandAss', () => {
     });
     expect(ass).toContain('CLIP.THIS');
     expect(ass).toContain('&H00972EFF');
+    expect(BRAND_COLOR).toBe('#22d3ee');
   });
 
-  it('scales the wordmark with the frame and never below readable', () => {
-    expect(brandFontSize(1920)).toBe(35);
-    expect(brandFontSize(1280)).toBe(23);
-    expect(brandFontSize(240)).toBe(10);
+  it('keeps the line small at every frame size', () => {
+    expect(brandFontSize(1920)).toBe(23);
+    expect(brandFontSize(1280)).toBe(15);
+    expect(brandFontSize(240)).toBe(9);
+  });
+});
+
+describe('brandLogoBox', () => {
+  it('sizes the logo against the words, not the whole frame', () => {
+    const box = brandLogoBox(1080, 1920, { width: 512, height: 512 });
+    expect(box).toEqual({ width: 41, height: 41 });
   });
 
-  it('alternates the direction of each pass', () => {
-    expect(brandGoesRight(0)).toBe(true);
-    expect(brandGoesRight(1)).toBe(false);
-    expect(brandGoesRight(2)).toBe(true);
+  it('keeps a wide logo wide instead of squashing it', () => {
+    const box = brandLogoBox(1080, 1920, { width: 400, height: 100 });
+    expect(box.width).toBe(164);
+    expect(box.height).toBe(41);
+  });
+
+  it('never lets the logo take over the width', () => {
+    const box = brandLogoBox(1080, 1920, { width: 4000, height: 100 });
+    expect(box.width).toBe(238);
+    expect(box.width).toBeLessThanOrEqual(Math.round(1080 * 0.22));
+  });
+
+  it('falls back to a square when the picture cannot be read', () => {
+    expect(brandLogoBox(1080, 1920, null)).toEqual({ width: 41, height: 41 });
   });
 });

@@ -23,6 +23,7 @@ import {
   POOL_EVENT,
   poolStatus,
   readPool,
+  reelsMessage,
   writeThreshold,
   type PoolEntry,
   type PoolStatus,
@@ -46,6 +47,11 @@ function firstReason(entry: PoolEntry): string {
     return 'The check did not pass this clip.';
   }
   return entry.reasons[0] ?? 'The check passed this clip.';
+}
+
+/** Why Instagram Reels refuses this clip, or null when it takes it. */
+function reelsRefusal(entry: PoolEntry): string | null {
+  return entry.refused.find((row) => row.platform === 'instagram')?.message ?? null;
 }
 
 export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipPoolBoardProps) {
@@ -95,6 +101,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
           <span className="text-[11px] text-muted-foreground">{heldMessage(pool)}</span>
         ) : null}
       </div>
+
+      {/* Instagram Reels keeps its own count: only 3 to 60 second clips pass. */}
+      <p className="text-[11px] text-muted-foreground">{reelsMessage(pool.reels)}</p>
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] text-muted-foreground">Ready clips needed before a send</span>
@@ -188,6 +197,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                     </span>
                   </p>
                   <p className="text-muted-foreground">{firstReason(entry)}</p>
+                  {reelsRefusal(entry) ? (
+                    <p className="text-amber-700">Instagram Reels: {reelsRefusal(entry)}</p>
+                  ) : null}
                 </div>
               </li>
             );

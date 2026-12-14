@@ -1534,7 +1534,7 @@ export function AutoClipStudio({
                 <Label className="text-xs">Your link and logo on the clip</Label>
                 <div className="space-y-1">
                   <Label htmlFor="brand-link" className="text-[11px] text-muted-foreground">
-                    The address that bounces on the picture
+                    The address at the top of the picture, beside your logo
                   </Label>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
@@ -1582,7 +1582,7 @@ export function AutoClipStudio({
                   </div>
                   <p className="text-[11px] text-muted-foreground">
                     {brandNote ||
-                      'The address glides across the middle of every clip and your logo sits in the bottom-right corner. Empty the box to use pixelclip.tech. Your picture never leaves this device.'}
+                      'The address sits at the top of every clip, right of your logo, in a small line. Empty the box to use pixelclip.tech. Your picture never leaves this device.'}
                   </p>
                 </div>
               </div>

@@ -59,14 +59,20 @@ describe('buildClipArgs', () => {
   });
 
   it('overlays the logo as a second picture input with explicit maps', () => {
-    const args = buildClipArgs({ ...base, hasBrand: true, logo: { file: 'logo.png' } });
+    const args = buildClipArgs({
+      ...base,
+      hasBrand: true,
+      logo: { file: 'logo.png', width: 40, height: 41 },
+    });
     const joined = args.join(' ');
     expect(joined).toContain('-loop 1 -i logo.png');
     expect(joined).not.toContain('-vf');
     const graph = args[args.indexOf('-filter_complex') + 1];
     expect(graph).toContain('[0:v]split=2[bg][fg]');
-    expect(graph).toContain('[1:v]scale=52:-2[lg]');
-    expect(graph).toContain('[v1][lg]overlay=W-w-32:H-h-32[vout]');
+    // The address line is placed against this same box.
+    expect(graph).toContain('[1:v]scale=40:41[lg]');
+    // Top-left: the words are drawn right of the logo.
+    expect(graph).toContain('[v1][lg]overlay=32:32[vout]');
     expect(args).toEqual(expect.arrayContaining(['-map', '[vout]']));
     expect(args).toContain('0:a?');
   });
