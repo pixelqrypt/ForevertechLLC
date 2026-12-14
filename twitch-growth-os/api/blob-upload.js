@@ -11,6 +11,7 @@
  * key is issued, so a stranger cannot fill the store. Nothing is kept here.
  */
 import { handleUpload } from '@vercel/blob/client';
+import { list } from '@vercel/blob';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
@@ -47,6 +48,16 @@ export default async function handler(request, response) {
     return;
   }
 
+  const body = typeof request.body === 'string' ? safeParse(request.body) : request.body;
+
+  // A health check anyone may run: it says whether clips can be stored at all,
+  // and nothing about who may store them. The app shows this when a key is
+  // refused for a reason the route could not name.
+  if (body && body.type === 'blob.store-check') {
+    await storeCheck(response);
+    return;
+  }
+
   const token = String(process.env.SOCIAL_RELAY_TOKEN || '').trim();
 
   const header = String(request.headers?.authorization || '');
@@ -76,7 +87,6 @@ export default async function handler(request, response) {
     return;
   }
 
-  const body = typeof request.body === 'string' ? safeParse(request.body) : request.body;
   if (!body || body.type !== 'blob.generate-client-token') {
     sendJson(response, 400, { message: 'This route only issues upload keys.' });
     return;
@@ -96,6 +106,30 @@ export default async function handler(request, response) {
   } catch (error) {
     sendJson(response, 400, {
       message: error instanceof Error ? error.message : 'The upload key could not be made.',
+    });
+  }
+}
+
+/** Reads one row from the store, so a missing or broken store is named. */
+async function storeCheck(response) {
+  const token = String(process.env.BLOB_READ_WRITE_TOKEN || '').trim();
+  if (!token) {
+    sendJson(response, 503, {
+      ok: false,
+      message:
+        'No Blob store is connected. In Vercel open Storage, create a Blob store, connect it to this project, then redeploy.',
+    });
+    return;
+  }
+  try {
+    await list({ token, limit: 1 });
+    sendJson(response, 200, { ok: true, message: 'Clip storage is on.' });
+  } catch (error) {
+    sendJson(response, 503, {
+      ok: false,
+      message: `The Blob store did not answer. ${
+        error instanceof Error ? error.message : 'No reason given.'
+      }`,
     });
   }
 }
