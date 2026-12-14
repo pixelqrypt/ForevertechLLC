@@ -7,17 +7,26 @@
  */
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
-import { ASPECTS, type AspectChoice, type Cue } from './types';
+import { ASPECTS, type AspectChoice, type BurnedInfo, type Cue } from './types';
 import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
 import { soundWav, type SoundEffectId } from './sound';
+import { BRAND_FONT_FILE, BRAND_LOGO_FILE, buildBrandAss } from './brand';
 
 // The loader and its worker are bundled (a cross-origin worker cannot be built);
 // only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
 // required: ffmpeg's worker is a module worker, so it `import()`s the core
 // instead of importScripts(), and a UMD bundle cannot be imported.
 const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
-const FONT_URL = 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf';
+// The fonts and the logo ship with the site (public/), so a captioned or
+// bannered clip never depends on a CDN being up.
+const ASSET_BASE = (import.meta.env?.BASE_URL as string | undefined) ?? '/';
+const assetUrl = (path: string): string =>
+  `${ASSET_BASE.endsWith('/') ? ASSET_BASE : `${ASSET_BASE}/`}${path}`;
+const FONT_URL = assetUrl('fonts/DejaVuSans-Bold.ttf');
+const BRAND_FONT_URL = assetUrl('fonts/Orbitron.ttf');
+const LOGO_URL = assetUrl('icon-512.png');
 const FONT_FILE = 'DejaVuSans-Bold.ttf';
+const BANNER_FILE = 'banner.ass';
 const SOUND_FILE = 'effect.wav';
 
 export interface FFmpegLike {
@@ -38,9 +47,9 @@ let instance: FFmpegLike | null = null;
 let loading: Promise<FFmpegLike> | null = null;
 /** The 32 MB core is useless if the download silently stalls forever. */
 const ENGINE_TIMEOUT_MS = 180_000;
-// writeFile transfers (detaches) the typed array it is given, so the fetched
-// font is cached as an ArrayBuffer and a fresh copy is handed over each render.
-let fontBuffer: ArrayBuffer | null = null;
+// writeFile transfers (detaches) the typed array it is given, so a downloaded
+// file is cached as an ArrayBuffer and a fresh copy is handed over each render.
+const fileCache = new Map<string, ArrayBuffer>();
 
 export type LogHandler = (message: string) => void;
 
@@ -210,17 +219,20 @@ async function execWithBudget(
   return code;
 }
 
-async function loadFont(): Promise<Uint8Array | null> {
-  if (!fontBuffer) {
+/** Fetch a file once and hand over a fresh copy, because writeFile detaches it. */
+async function loadFile(url: string): Promise<Uint8Array | null> {
+  let buffer = fileCache.get(url);
+  if (!buffer) {
     try {
-      const response = await fetch(FONT_URL);
+      const response = await fetch(url);
       if (!response.ok) return null;
-      fontBuffer = await response.arrayBuffer();
+      buffer = await response.arrayBuffer();
+      fileCache.set(url, buffer);
     } catch {
       return null;
     }
   }
-  return new Uint8Array(fontBuffer.slice(0));
+  return new Uint8Array(buffer.slice(0));
 }
 
 export interface FFmpegArgsOptions {
@@ -250,6 +262,10 @@ export interface FFmpegArgsOptions {
     /** Where in the clip it starts. */
     atMs: number;
   } | null;
+  /** The site wordmark bouncing over the picture (banner.ass). */
+  hasBrand?: boolean;
+  /** The site logo, drawn in the bottom-right corner. */
+  logo?: { file: string } | null;
   /** x264 speed preset; live cuts trade a little size for finishing sooner. */
   preset?: 'veryfast' | 'ultrafast';
 }
@@ -258,6 +274,15 @@ export interface FFmpegArgsOptions {
  * Pure argument builder, so the exact command can be unit-tested.
  * `-ss` before `-i` seeks by keyframe and keeps the encode short.
  */
+/** The audio half of the effect: [1:a] is always the generated WAV. */
+function soundGraph(sound: { volume: number; atMs: number }): string {
+  const volume = Math.max(0, Math.min(2, sound.volume)).toFixed(2);
+  const delay = Math.max(0, Math.round(sound.atMs));
+  // amix halves both tracks, so a fixed 1.9 gain after it keeps the original
+  // level intact.
+  return `[1:a]volume=${volume},adelay=${delay}|${delay}[fx];[0:a][fx]amix=inputs=2:duration=first:dropout_transition=0,volume=1.9[aout]`;
+}
+
 export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   const { width, height } = clipDimensions(options.aspect, options.maxDimension);
   // Fit keeps everyone in the frame: the picture is scaled down until it fits,
@@ -279,29 +304,52 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
     fit ? '[bgb][fgs]overlay=(W-w)/2:(H-h)/2' : null,
     'setsar=1',
     options.hasCaptions ? 'subtitles=subs.ass:fontsdir=/' : null,
-    // A second libass pass: meme text sits above the captions, never under them.
+    // The title sits above the captions, never under them.
     options.hasMeme ? 'subtitles=meme.ass:fontsdir=/' : null,
+    // The site banner is last, so it is never covered by a caption.
+    options.hasBrand ? `ass=${BANNER_FILE}:fontsdir=/` : null,
   ].filter((filter): filter is string => filter !== null);
 
   const args = ['-ss', options.startS.toFixed(3), '-i', options.input];
   if (options.sound) args.push('-i', options.sound.file);
-  args.push('-t', options.durationS.toFixed(3), '-vf', [...chains, tail.join(',')].join(';'));
-  if (options.fps) args.push('-r', String(Math.max(1, Math.round(options.fps))));
+  // -loop 1 keeps the still logo on screen for the whole clip; the overlay
+  // repeats its last frame, so one picture serves every frame.
+  const logoInput = options.sound ? 2 : 1;
+  if (options.logo) args.push('-loop', '1', '-i', options.logo.file);
+  args.push('-t', options.durationS.toFixed(3));
 
-  if (options.sound) {
-    const volume = Math.max(0, Math.min(2, options.sound.volume)).toFixed(2);
-    const delay = Math.max(0, Math.round(options.sound.atMs));
-    // The effect is a second input; [0:a] is the clip's own track. amix halves
-    // both, so a fixed 1.9 gain after it keeps the original level intact.
-    args.push(
-      '-filter_complex',
-      `[1:a]volume=${volume},adelay=${delay}|${delay}[fx];[0:a][fx]amix=inputs=2:duration=first:dropout_transition=0,volume=1.9[aout]`,
-      '-map',
-      '0:v:0',
-      '-map',
-      '[aout]',
-    );
+  const logoWidth = Math.max(16, Math.round(width * 0.075));
+  const logoMargin = Math.round(width * 0.03);
+
+  if (options.logo) {
+    // A second video input needs a complex graph with explicit maps: -vf only
+    // ever sees the first stream.
+    const graph = [
+      `[0:v]${chains[0]}`,
+      ...chains.slice(1),
+      `${tail.join(',')}[v1]`,
+      `[${logoInput}:v]scale=${logoWidth}:${logoWidth}[lg]`,
+      // Bottom-right: the title owns the top of the frame.
+      `[v1][lg]overlay=W-w-${logoMargin}:H-h-${logoMargin}[vout]`,
+    ];
+    if (options.sound) graph.push(soundGraph(options.sound));
+    args.push('-filter_complex', graph.join(';'), '-map', '[vout]');
+    args.push('-map', options.sound ? '[aout]' : '0:a?');
+  } else {
+    args.push('-vf', [...chains, tail.join(',')].join(';'));
+    if (options.sound) {
+      // The effect is a second input; [0:a] is the clip's own track.
+      args.push(
+        '-filter_complex',
+        soundGraph(options.sound),
+        '-map',
+        '0:v:0',
+        '-map',
+        '[aout]',
+      );
+    }
   }
+  if (options.fps) args.push('-r', String(Math.max(1, Math.round(options.fps))));
 
   args.push(
     '-c:v',
@@ -337,10 +385,17 @@ export interface RenderRequest {
   buildCaptions?: (width: number, height: number) => string | null;
   /** Classic top/bottom meme text drawn over the whole clip. */
   meme?: MemeText | null;
+  /**
+   * The bouncing site wordmark and the logo. On by default: every clip that
+   * leaves this app carries the site address. `false` renders a clean clip.
+   */
+  brand?: { text?: string; color?: string } | false;
   /** A generated sound mixed under the clip's audio; 'none' adds nothing. */
   sound?: { effect: SoundEffectId; volume?: number; atMs?: number } | null;
   /** Called when captions were requested but could not be burned in. */
   onNotice?: (message: string) => void;
+  /** What actually made it into the picture, so the page can say it. */
+  onBurned?: (info: BurnedInfo) => void;
   onProgress?: (ratio: number) => void;
   /** What the render is doing, so the UI is never a bare spinner. */
   onStage?: (stage: RenderStage) => void;
@@ -356,6 +411,7 @@ export interface RenderRequest {
 }
 
 export type RenderStage = 'engine' | 'preparing' | 'encoding';
+export type { BurnedInfo };
 
 /** Cut, crop and optionally burn captions into one clip. Returns an MP4 blob. */
 export async function renderClip(request: RenderRequest): Promise<Blob> {
@@ -381,29 +437,66 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       request.meme && !memeIsEmpty(request.meme)
         ? buildMemeAss(request.meme, { width, height, durationMs: durationS * 1000 })
         : null;
+    const banner =
+      request.brand === false
+        ? null
+        : buildBrandAss({
+            width,
+            height,
+            durationMs: durationS * 1000,
+            text: request.brand?.text,
+            color: request.brand?.color,
+          });
 
     let hasCaptions = false;
     let hasMeme = false;
-    if (ass) await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
-    if (meme) await ffmpeg.writeFile('meme.ass', new TextEncoder().encode(meme));
+    let hasBrand = false;
+    let hasLogo = false;
+
+    const needsSans = Boolean(ass || meme);
+    const [sans, orbitron, logo] = await Promise.all([
+      needsSans ? loadFile(FONT_URL) : Promise.resolve(null),
+      banner ? loadFile(BRAND_FONT_URL) : Promise.resolve(null),
+      banner ? loadFile(LOGO_URL) : Promise.resolve(null),
+    ]);
+
+    if (ass && sans) {
+      await ffmpeg.writeFile('subs.ass', new TextEncoder().encode(ass));
+      hasCaptions = true;
+    }
+    if (meme && sans) {
+      await ffmpeg.writeFile('meme.ass', new TextEncoder().encode(meme));
+      hasMeme = true;
+    }
+    if (banner && orbitron) {
+      await ffmpeg.writeFile(BANNER_FILE, new TextEncoder().encode(banner));
+      await ffmpeg.writeFile(BRAND_FONT_FILE, orbitron);
+      hasBrand = true;
+      if (logo) {
+        await ffmpeg.writeFile(BRAND_LOGO_FILE, logo);
+        hasLogo = true;
+      }
+    }
+    // The caption and title passes share one font file.
+    if ((hasCaptions || hasMeme) && sans) await ffmpeg.writeFile(FONT_FILE, sans);
+
+    if (needsSans && !sans) {
+      const missing = [ass ? 'Captions' : '', meme ? 'The title' : ''].filter(Boolean).join(' and ');
+      request.onNotice?.(
+        `${missing} skipped for this clip: the caption font did not load. Reload the page and cut again.`,
+      );
+    }
+    if (banner && !orbitron) {
+      request.onNotice?.(
+        'The site address and logo were left off this clip: the banner font did not load.',
+      );
+    }
+
+    request.onBurned?.({ captions: hasCaptions, title: hasMeme, brand: hasBrand, logo: hasLogo });
 
     const effectWav =
       request.sound && request.sound.effect !== 'none' ? soundWav(request.sound.effect) : null;
     if (effectWav) await ffmpeg.writeFile(SOUND_FILE, effectWav);
-
-    // One font download serves both passes; writeFile detaches its argument, so
-    // loadFont() hands over a fresh copy every time.
-    if (ass || meme) {
-      const font = await loadFont();
-      if (font) {
-        await ffmpeg.writeFile(FONT_FILE, font);
-        hasCaptions = Boolean(ass);
-        hasMeme = Boolean(meme);
-      } else {
-        const missing = [ass ? 'Captions' : '', meme ? 'Meme text' : ''].filter(Boolean).join(' and ');
-        request.onNotice?.(`${missing} skipped for this clip: the caption font could not be downloaded.`);
-      }
-    }
 
     const buildArgs = (withSound: boolean) =>
       buildClipArgs({
@@ -412,6 +505,8 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         aspect: request.aspect,
         hasCaptions,
         hasMeme,
+        hasBrand,
+        logo: hasLogo ? { file: BRAND_LOGO_FILE } : null,
         input,
         output,
         preset: request.preset,
@@ -452,7 +547,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     // with it, and a fresh one must not have them deleted from under it.
     if (instance === ffmpeg) {
       await Promise.all(
-        [input, output, 'subs.ass', 'meme.ass', SOUND_FILE].map((file) =>
+        [input, output, 'subs.ass', 'meme.ass', BANNER_FILE, SOUND_FILE].map((file) =>
           Promise.resolve()
             .then(() => ffmpeg.deleteFile(file))
             .catch(() => undefined),

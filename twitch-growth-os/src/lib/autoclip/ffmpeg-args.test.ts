@@ -51,6 +51,39 @@ describe('buildClipArgs', () => {
     expect(vf.indexOf('subtitles=subs.ass')).toBeLessThan(vf.indexOf('subtitles=meme.ass'));
   });
 
+  it('draws the site banner last, so a caption never covers it', () => {
+    const args = buildClipArgs({ ...base, hasCaptions: true, hasMeme: true, hasBrand: true });
+    const vf = args[args.indexOf('-vf') + 1];
+    expect(vf).toContain('ass=banner.ass:fontsdir=/');
+    expect(vf.indexOf('subtitles=meme.ass')).toBeLessThan(vf.indexOf('ass=banner.ass'));
+  });
+
+  it('overlays the logo as a second picture input with explicit maps', () => {
+    const args = buildClipArgs({ ...base, hasBrand: true, logo: { file: 'logo.png' } });
+    const joined = args.join(' ');
+    expect(joined).toContain('-loop 1 -i logo.png');
+    expect(joined).not.toContain('-vf');
+    const graph = args[args.indexOf('-filter_complex') + 1];
+    expect(graph).toContain('[0:v]split=2[bg][fg]');
+    expect(graph).toContain('[1:v]scale=81:81[lg]');
+    expect(graph).toContain('[v1][lg]overlay=W-w-32:H-h-32[vout]');
+    expect(args).toEqual(expect.arrayContaining(['-map', '[vout]']));
+    expect(args).toContain('0:a?');
+  });
+
+  it('keeps the effect, the logo and both maps in one graph', () => {
+    const args = buildClipArgs({
+      ...base,
+      hasBrand: true,
+      logo: { file: 'logo.png' },
+      sound: { file: 'effect.wav', volume: 0.8, atMs: 0 },
+    });
+    const graph = args[args.indexOf('-filter_complex') + 1];
+    expect(graph).toContain('[2:v]scale=81:81[lg]');
+    expect(graph).toContain('adelay=0|0');
+    expect(args).toEqual(expect.arrayContaining(['-map', '[vout]', '-map', '[aout]']));
+  });
+
   it('fits the whole picture instead of cropping people off at the edges', () => {
     const args = buildClipArgs(base);
     const graph = args[args.indexOf('-vf') + 1];

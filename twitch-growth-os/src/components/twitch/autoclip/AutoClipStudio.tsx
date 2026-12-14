@@ -69,6 +69,7 @@ import {
   type AutoClipCandidate,
   type AutoClipJob,
   type AutoClipSettings,
+  type BurnedInfo,
 } from '@/lib/autoclip/types';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
 import { platformLabel } from '@/lib/publish/platforms';
@@ -97,7 +98,7 @@ import {
   unmarkSending,
 } from '@/lib/publish/pool';
 import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
-import type { PublishResult } from '@/lib/publish/types';
+import type { PublishPlatform, PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { LanguagePicker } from '../shared/LanguagePicker';
@@ -127,9 +128,35 @@ interface RenderState {
   note?: string;
   /** The pre-post check for this clip, shown beside its Post check. */
   plan?: BrainDecision;
+  /** What the render actually drew into the picture. */
+  burned?: BurnedInfo;
 }
 
 const CLIPPABLE = new Set(['file', 'direct']);
+
+/**
+ * The words burned at the top of a clip: its own first words, or the post's
+ * title when there is no transcript. Both the render and the preview use it, so
+ * the preview shows what the file holds.
+ */
+function titleLineFor(job: AutoClipJob): string {
+  const hook = hookFromCaption(job.caption);
+  if (hook) return hook;
+  const title = job.title.trim().toUpperCase();
+  return title.length <= 42 ? title : `${title.slice(0, 41).trimEnd()}…`;
+}
+
+/** What is really in a finished file, in one line under the clip. */
+function burnedNote(info: BurnedInfo, lines: number): string {
+  const parts: string[] = [
+    info.captions
+      ? `Captions in the file: ${lines} line${lines === 1 ? '' : 's'}.`
+      : 'No captions in this file.',
+    info.title ? 'Title at the top.' : 'No title line in this file.',
+    info.brand ? 'Site address and logo on it.' : 'No site address on it.',
+  ];
+  return parts.join(' ');
+}
 
 /** A slice length in plain words, so "1:00" can never read as an hour. */
 function sliceLengthLabel(minutes: number): string {
@@ -288,8 +315,9 @@ export function AutoClipStudio({
     clip: Blob;
     title: string;
     text: string;
-    lines: string[];
-    hook: string;
+    titleLine: string;
+    captions: { at: number; until: number; text: string; translation?: string }[];
+    burned: BurnedInfo | null;
     seconds: number;
   } | null>(null);
 
@@ -556,10 +584,10 @@ export function AutoClipStudio({
             endMs: job.endMs,
             aspect: settings.aspect,
             cues: windowCues,
-            // The clip's own first words become its title line; no manual funny line.
-            meme: hookFromCaption(job.caption)
-              ? { top: hookFromCaption(job.caption), bottom: '' }
-              : null,
+            // The clip's own first words become its title line. With no
+            // transcript the post's own title goes there instead, so a clip is
+            // never nameless: it says the same words the post does.
+            meme: { top: titleLineFor(job), bottom: '' },
             sound: null,
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
@@ -574,6 +602,11 @@ export function AutoClipStudio({
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
+            onBurned: (info) =>
+              setRenders((previous) => {
+                const state = previous[job.id];
+                return state ? { ...previous, [job.id]: { ...state, burned: info } } : previous;
+              }),
             onStage: (next) => setRenderStage(next),
             onProgress: (ratio) => {
               setRenders((previous) => ({
@@ -593,7 +626,7 @@ export function AutoClipStudio({
           }
           setRenders((previous) => ({
             ...previous,
-            [job.id]: { status: 'done', progress: 1, size: clip.size },
+            [job.id]: { ...previous[job.id], status: 'done', progress: 1, size: clip.size },
           }));
           if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
 
@@ -832,6 +865,16 @@ export function AutoClipStudio({
     } finally {
       setMatching(false);
     }
+  }
+
+  /** The transcript lines inside one clip, timed from the clip's own start. */
+  function previewCues(job: AutoClipJob) {
+    return cuesInWindow(cues, job.startMs, job.endMs).map((cue) => ({
+      at: Math.max(0, (cue.startMs - job.startMs) / 1000),
+      until: Math.max(0, (cue.endMs - job.startMs) / 1000),
+      text: cue.text,
+      ...(cue.translation ? { translation: cue.translation } : {}),
+    }));
   }
 
   /** The pre-post check for one rendered clip: length, shape, words and repeats. */
@@ -1996,6 +2039,17 @@ export function AutoClipStudio({
                       {state?.note ? (
                         <p className="mt-2 text-xs text-amber-700">{state.note}</p>
                       ) : null}
+                      {state?.status === 'done' && state.burned ? (
+                        <p
+                          className={`mt-1 text-[11px] ${
+                            state.burned.captions && state.burned.title
+                              ? 'text-muted-foreground'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {burnedNote(state.burned, captionLines)}
+                        </p>
+                      ) : null}
 
                       {clip && state?.status === 'done' ? (
                         <div className="mt-2 space-y-2">
@@ -2012,16 +2066,15 @@ export function AutoClipStudio({
                                   clip,
                                   title: postText.title,
                                   text: postText.description,
-                                  lines: cuesInWindow(cues, job.startMs, job.endMs).map(
-                                    (cue) => cue.text,
-                                  ),
-                                  hook: hookFromCaption(job.caption),
+                                  titleLine: titleLineFor(job),
+                                  captions: previewCues(job),
+                                  burned: state?.burned ?? null,
                                   seconds: Math.round((job.endMs - job.startMs) / 1000),
                                 })
                               }
                             >
                               <Eye className="h-3.5 w-3.5" />
-                              Preview
+                              Preview before send
                             </Button>
                             <Button
                               size="sm"
@@ -2133,13 +2186,32 @@ export function AutoClipStudio({
           clip={preview.clip}
           title={preview.title}
           text={preview.text}
-          lines={preview.lines}
-          hook={preview.hook}
+          titleLine={preview.titleLine}
+          captions={preview.captions}
+          burned={preview.burned}
           seconds={preview.seconds}
           aspect={settings.aspect}
           templateId={templateId}
           accent={accent}
-          platforms={targets.platforms}
+          autosend={{
+            enabled: targets.enabled,
+            platforms: targets.platforms,
+            gapMinutes: targets.gapMinutes,
+            perDay: targets.perDay,
+            privacy: targets.privacy,
+            poolReady: poolStatus().ready,
+            poolThreshold: poolStatus().threshold,
+          }}
+          onEnableAutosend={() =>
+            onChangeTargets({
+              ...targets,
+              enabled: true,
+              platforms:
+                targets.platforms.length > 0
+                  ? targets.platforms
+                  : (['youtube'] as PublishPlatform[]),
+            })
+          }
           onClose={() => setPreview(null)}
         />
       ) : null}

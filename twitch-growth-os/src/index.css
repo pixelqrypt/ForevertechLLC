@@ -2,6 +2,32 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The wordmark burned on every clip uses this face, so the preview can too. */
+@font-face {
+  font-family: 'Orbitron';
+  src: url('/fonts/Orbitron.ttf') format('truetype');
+  font-display: swap;
+}
+
+/* The site address glides across the middle of the frame in the clip. This is
+   the same path at the same speed, drawn with CSS for the preview. */
+@keyframes pixelclip-banner {
+  from {
+    left: 34%;
+    top: 33%;
+    transform: translate(-50%, -50%);
+  }
+  to {
+    left: 66%;
+    top: 45%;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.pixelclip-banner {
+  animation: pixelclip-banner 2.4s ease-in-out infinite alternate;
+}
+
 @layer base {
   :root {
     --background: 0 0% 100%;

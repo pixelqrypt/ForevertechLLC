@@ -26,6 +26,14 @@ export const ASPECTS: Record<AspectChoice, { label: string; width: number; heigh
   square: { label: '1:1 · feed', width: 1080, height: 1080 },
 };
 
+/** What a render drew into the picture. False means it is not in the file. */
+export interface BurnedInfo {
+  captions: boolean;
+  title: boolean;
+  brand: boolean;
+  logo: boolean;
+}
+
 export interface AutoClipCandidate {
   id: string;
   startMs: number;
