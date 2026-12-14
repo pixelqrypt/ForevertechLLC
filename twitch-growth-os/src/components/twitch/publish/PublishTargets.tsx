@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Facebook,
   Loader2,
+  LogOut,
   Plug,
   RefreshCw,
   Send,
@@ -41,15 +42,18 @@ import {
   completeMetaSignIn,
   isMetaAppId,
   metaAppId,
+  metaAppIdSource,
   metaSignInReady,
   metaSignInUrl,
   readMetaAccount,
   readMetaRedirect,
+  resetMetaConnection,
+  savedMetaAppId,
   saveMetaAppId,
   type MetaAccount,
 } from '@/lib/connections/meta-oauth';
 import { signInWithGoogle } from '@/lib/connections/signin';
-import { youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import { writeAutoPublish, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { PLATFORM_LIMITS } from '@/lib/publish/brain';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
@@ -76,8 +80,10 @@ export function PublishTargets({
   const [metaBusy, setMetaBusy] = useState(false);
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
-  const [appIdDraft, setAppIdDraft] = useState('');
+  const [appIdDraft, setAppIdDraft] = useState(() => savedMetaAppId());
   const [appIdError, setAppIdError] = useState('');
+  /** The id box is hidden once an id works, so it can be opened to fix a typo. */
+  const [showAppId, setShowAppId] = useState(false);
 
   // The Facebook button sends this whole page to Facebook, so the answer comes
   // back in the address. Read it once, tidy the address bar, keep the account.
@@ -162,6 +168,27 @@ export function PublishTargets({
       return;
     }
     window.location.assign(metaSignInUrl());
+  }
+
+  /** Opens the box with the saved id in it, so a wrong one can be replaced. */
+  function changeAppId() {
+    setAppIdDraft(savedMetaAppId());
+    setAppIdError('');
+    setShowAppId(true);
+  }
+
+  /** Signs out and forgets the saved app id, so a new one can be typed. */
+  function signOutAndClearAppId() {
+    setMeta(null);
+    setConnectError('');
+    const next = {
+      ...config,
+      platforms: config.platforms.filter((id) => id !== 'facebook' && id !== 'instagram'),
+    };
+    onChange(next);
+    // The page reloads at once, before React saves the new state, so write it here.
+    writeAutoPublish(next);
+    resetMetaConnection();
   }
 
   function turnOnAppId() {
@@ -310,14 +337,26 @@ export function PublishTargets({
               className="h-7 px-2"
               onClick={disconnectMeta}
             >
+              <LogOut className="h-3.5 w-3.5" />
               Sign out of Facebook
             </Button>
           ) : null}
-          {!metaSignInReady && !meta ? (
+          {!meta && metaAppIdSource() !== 'none' ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2"
+              onClick={changeAppId}
+            >
+              Change Meta app id
+            </Button>
+          ) : null}
+          {!meta && (!metaSignInReady || showAppId) ? (
             <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-2 text-[11px] text-amber-800">
               <p className="font-medium">
-                Facebook sign-in needs the site&apos;s Meta app id first. It is a long number, not
-                a secret, and it is free.
+                {metaSignInReady
+                  ? 'This browser holds a Meta app id. If Facebook refused it, replace the number below with the right one.'
+                  : "Facebook sign-in needs the site's Meta app id first. It is a long number, not a secret, and it is free."}
               </p>
               <ol className="list-decimal space-y-0.5 pl-4">
                 <li>Open the Meta app page and make an app of the type “Business”.</li>
@@ -364,6 +403,17 @@ export function PublishTargets({
                 </Button>
               </div>
               {appIdError ? <p className="font-medium">{appIdError}</p> : null}
+              {savedMetaAppId() ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2"
+                  onClick={signOutAndClearAppId}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign out &amp; clear this app id
+                </Button>
+              ) : null}
               <p>
                 For every visitor, add VITE_FACEBOOK_APP_ID in Vercel as well, then redeploy.
               </p>

@@ -6,11 +6,14 @@ import {
   META_API_VERSION,
   META_SCOPES,
   META_STATE_KEY,
+  metaAppIdSource,
   metaSignInUrl,
   parsePages,
   pickPage,
   readMetaAccount,
   readMetaRedirect,
+  resetMetaConnection,
+  savedMetaAppId,
   saveMetaAccount,
 } from './meta-oauth';
 
@@ -39,6 +42,29 @@ describe('meta app id', () => {
     expect(isMetaAppId('my-app-id')).toBe(false);
     expect(isMetaAppId('abc123456789')).toBe(false);
     expect(isMetaAppId('')).toBe(false);
+  });
+});
+
+describe('the app id saved in this browser', () => {
+  it('reads it back and says where it comes from', () => {
+    expect(savedMetaAppId()).toBe('');
+    expect(metaAppIdSource()).toBe('none');
+    window.localStorage.setItem('tgos.facebook-app-id.v1', '1234567890123456');
+    expect(savedMetaAppId()).toBe('1234567890123456');
+    expect(metaAppIdSource()).toBe('browser');
+  });
+
+  it('signs out by clearing the login and the saved id', () => {
+    saveMetaAccount(
+      accountsFor('token-1', 3600, { id: '555', name: 'Ann' }, [{ id: '111', name: 'Page' }]),
+    );
+    window.localStorage.setItem('tgos.facebook-app-id.v1', '1234567890123456');
+
+    resetMetaConnection(false);
+
+    expect(readMetaAccount()).toBeNull();
+    expect(savedMetaAppId()).toBe('');
+    expect(metaAppIdSource()).toBe('none');
   });
 });
 

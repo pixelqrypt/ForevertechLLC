@@ -30,7 +30,12 @@ function readLocal(key: string): string {
   }
 }
 
-const APP_ID = BUILD_APP_ID || readLocal(APP_KEY);
+/**
+ * A number typed in this browser wins over the build's, so a wrong build id can
+ * be replaced without a new deploy.
+ */
+const SAVED_APP_ID = readLocal(APP_KEY);
+const APP_ID = SAVED_APP_ID || BUILD_APP_ID;
 
 /** The site's public Meta app id, or '' when it has not been set. */
 export const metaAppId = APP_ID;
@@ -199,6 +204,36 @@ export function forgetMetaAppId(): void {
   } catch {
     // Storage blocked; nothing to forget.
   }
+}
+
+/** The app id saved in this browser, or '' when there is none. */
+export function savedMetaAppId(): string {
+  return readLocal(APP_KEY);
+}
+
+/**
+ * Where the app id comes from. One this browser saved can be replaced here; one
+ * that comes from the site's build must be changed in Vercel.
+ */
+export function metaAppIdSource(): 'build' | 'browser' | 'none' {
+  if (readLocal(APP_KEY)) return 'browser';
+  return BUILD_APP_ID ? 'build' : 'none';
+}
+
+/**
+ * Signs out of Facebook and forgets the app id saved in this browser, so a
+ * wrong id can be typed again. The page reloads because the sign-in reads the
+ * id once, at start; without the reload the old id would stay in use.
+ */
+export function resetMetaConnection(reload = true): void {
+  clearMetaAccount();
+  forgetMetaAppId();
+  try {
+    window.sessionStorage.removeItem(META_STATE_KEY);
+  } catch {
+    // Storage blocked; the next sign-in still starts clean.
+  }
+  if (reload && typeof window !== 'undefined') window.location.reload();
 }
 
 /** The page Facebook sends the visitor back to: this exact page, no hash. */
