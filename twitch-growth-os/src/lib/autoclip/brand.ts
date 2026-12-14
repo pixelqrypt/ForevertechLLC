@@ -10,7 +10,7 @@
  * The band is the middle of the frame on purpose: the title sits at the top and
  * the captions at the bottom, so the banner never covers a word.
  */
-import { assTimestamp } from './transcript';
+import { assTimestamp, escapeAssText } from './transcript';
 
 export const BRAND_TEXT = 'pixelclip.tech';
 export const BRAND_FONT = 'Orbitron';
@@ -67,7 +67,9 @@ function assColor(hex: string): string {
  * neon legible over bright gameplay.
  */
 export function buildBrandAss(options: BrandAssOptions): string | null {
-  const text = (options.text ?? BRAND_TEXT).trim().toUpperCase();
+  // The owner may write anything: braces and backslashes mean something to
+  // libass, so the line is escaped before it goes into the script.
+  const text = escapeAssText((options.text ?? BRAND_TEXT).trim().replace(/\s+/g, ' ')).toUpperCase();
   if (!text) return null;
 
   const width = Math.max(2, Math.round(options.width));

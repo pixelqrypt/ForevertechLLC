@@ -53,6 +53,17 @@ describe('buildBrandAss', () => {
     expect(lines[1]).toContain('0:00:02.40,0:00:02.80');
   });
 
+  it('escapes a wordmark the owner typed', () => {
+    const ass = buildBrandAss({
+      width: 1080,
+      height: 1920,
+      durationMs: 2400,
+      text: 'my{brand}',
+    });
+    // Braces would otherwise be read as a libass command, not as text.
+    expect(ass).toContain('MY\\{BRAND\\}');
+  });
+
   it('says nothing when there is nothing to say', () => {
     expect(buildBrandAss({ width: 1080, height: 1920, durationMs: 3000, text: '   ' })).toBeNull();
   });

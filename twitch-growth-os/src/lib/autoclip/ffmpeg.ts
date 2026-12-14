@@ -328,7 +328,8 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
       `[0:v]${chains[0]}`,
       ...chains.slice(1),
       `${tail.join(',')}[v1]`,
-      `[${logoInput}:v]scale=${logoWidth}:${logoWidth}[lg]`,
+      // Keep the picture's own shape: a wide logo stays wide.
+      `[${logoInput}:v]scale=${logoWidth}:-2[lg]`,
       // Bottom-right: the title owns the top of the frame.
       `[v1][lg]overlay=W-w-${logoMargin}:H-h-${logoMargin}[vout]`,
     ];
@@ -386,10 +387,11 @@ export interface RenderRequest {
   /** Classic top/bottom meme text drawn over the whole clip. */
   meme?: MemeText | null;
   /**
-   * The bouncing site wordmark and the logo. On by default: every clip that
-   * leaves this app carries the site address. `false` renders a clean clip.
+   * The bouncing wordmark and the logo. On by default with the site's own
+   * address; `text` and `logo` replace it with the owner's brand, and `false`
+   * renders a clean clip.
    */
-  brand?: { text?: string; color?: string } | false;
+  brand?: { text?: string; color?: string; logo?: Blob | null } | false;
   /** A generated sound mixed under the clip's audio; 'none' adds nothing. */
   sound?: { effect: SoundEffectId; volume?: number; atMs?: number } | null;
   /** Called when captions were requested but could not be burned in. */
@@ -454,10 +456,15 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     let hasLogo = false;
 
     const needsSans = Boolean(ass || meme);
+    // The owner's own logo wins; the site's logo is the fallback.
+    const ownLogo =
+      request.brand !== false && request.brand?.logo
+        ? new Uint8Array(await request.brand.logo.arrayBuffer())
+        : null;
     const [sans, orbitron, logo] = await Promise.all([
       needsSans ? loadFile(FONT_URL) : Promise.resolve(null),
       banner ? loadFile(BRAND_FONT_URL) : Promise.resolve(null),
-      banner ? loadFile(LOGO_URL) : Promise.resolve(null),
+      banner ? (ownLogo ? Promise.resolve(ownLogo) : loadFile(LOGO_URL)) : Promise.resolve(null),
     ]);
 
     if (ass && sans) {

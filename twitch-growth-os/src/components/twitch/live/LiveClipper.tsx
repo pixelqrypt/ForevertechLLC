@@ -37,6 +37,7 @@ import {
 import { hookFromCaption, sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { languageLabel } from '@/lib/autoclip/language';
+import { readBrandPrefs } from '@/lib/autoclip/brand-settings';
 import { canTranslate, translateCues } from '@/lib/autoclip/translate';
 import { LanguagePicker } from '../shared/LanguagePicker';
 import { ALL_PLATFORM_MAX_SECONDS, ASPECTS, type AspectChoice, type Cue } from '@/lib/autoclip/types';
@@ -587,6 +588,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
 
       try {
         const hook = hookFromCaption(liveCues.map((cue) => cue.text).join(' '));
+        // A live clip carries the owner's own address and logo too.
+        const brand = await readBrandPrefs();
         const blob = await renderClip({
           file: cut.raw,
           startMs: offsets.startMs,
@@ -597,6 +600,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
           fps: LIVE_CUT_FPS,
           // The first words heard become the clip's title at the top.
           meme: hook ? { top: hook, bottom: '' } : null,
+          brand,
           sound: null,
           cues: liveCues,
           buildCaptions:

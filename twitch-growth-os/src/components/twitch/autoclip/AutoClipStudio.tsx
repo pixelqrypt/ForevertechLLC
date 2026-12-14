@@ -14,6 +14,7 @@ import {
   Scissors,
   Send,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -72,6 +73,15 @@ import {
   type BurnedInfo,
 } from '@/lib/autoclip/types';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
+import {
+  DEFAULT_BRAND_LINK,
+  MAX_BRAND_LINK,
+  cleanBrandLink,
+  clearBrandLogo,
+  logoTypeOk,
+  readBrandLogo,
+  saveBrandLogo,
+} from '@/lib/autoclip/brand-settings';
 import { platformLabel } from '@/lib/publish/platforms';
 import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
@@ -198,6 +208,30 @@ export function AutoClipStudio({
     DEFAULT_TEMPLATE_ID,
   );
   const [accent, setAccent] = useLocalStorage('tgos.autoclip.accent.v1', '#7c3aed');
+  // The owner's own address and logo, burned on every clip instead of ours.
+  const [brandLink, setBrandLink] = useLocalStorage('tgos.autoclip.brand-link.v1', DEFAULT_BRAND_LINK);
+  const [brandLogo, setBrandLogo] = useState<Blob | null>(null);
+  const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
+  const [brandNote, setBrandNote] = useState('');
+  const brandInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void readBrandLogo().then((saved) => {
+      if (!cancelled && saved) setBrandLogo(saved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!brandLogo) {
+      setBrandLogoUrl(null);
+      return;
+    }
+    const made = URL.createObjectURL(brandLogo);
+    setBrandLogoUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [brandLogo]);
   // Captions and titles come from the sound. No manual funny line, no sound effect.
   const [autoCaptions, setAutoCaptions] = useLocalStorage('tgos.autoclip.auto-captions.v1', true);
   const activePreset = matchExportPreset(settings);
@@ -318,6 +352,8 @@ export function AutoClipStudio({
     titleLine: string;
     captions: { at: number; until: number; text: string; translation?: string }[];
     burned: BurnedInfo | null;
+    brandText: string;
+    logoUrl: string | null;
     seconds: number;
   } | null>(null);
 
@@ -589,6 +625,8 @@ export function AutoClipStudio({
             // never nameless: it says the same words the post does.
             meme: { top: titleLineFor(job), bottom: '' },
             sound: null,
+            // The owner's own address and logo; both are settings, not ours.
+            brand: { text: brandLink, logo: brandLogo },
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
                 ? (width, height) =>
@@ -851,6 +889,30 @@ export function AutoClipStudio({
     if (!found || found.length === 0) return;
     setExcluded([]);
     await cutJobs(buildJobs(found, cues));
+  }
+
+  /** Keep the owner's own logo, or say why it cannot be used. */
+  async function takeOwnLogo(file: File) {
+    if (!logoTypeOk(file)) {
+      toast.error('Use a PNG, JPEG or WebP picture for your logo.');
+      return;
+    }
+    const ok = await saveBrandLogo(file);
+    if (!ok) {
+      toast.error('That logo could not be saved. Use a PNG or JPEG under 4 MB.');
+      return;
+    }
+    setBrandLogo(file);
+    setBrandNote('Your logo sits in the bottom-right corner of every clip.');
+    toast.success('Your logo is saved for every clip.');
+  }
+
+  /** Back to the site's own logo. */
+  async function dropOwnLogo() {
+    await clearBrandLogo();
+    setBrandLogo(null);
+    setBrandNote('Your logo was removed. The PixelClip logo is on the clips again.');
+    toast.success('Your logo was removed.');
   }
 
   async function matchAccent(file: File) {
@@ -1467,6 +1529,63 @@ export function AutoClipStudio({
                 Match a screenshot (a frame, cover or brand sheet) and the app takes its main vivid colour for the
                 brand and neon templates. Nothing is uploaded.
               </p>
+
+              <div className="space-y-2 rounded-lg border p-2.5">
+                <Label className="text-xs">Your link and logo on the clip</Label>
+                <div className="space-y-1">
+                  <Label htmlFor="brand-link" className="text-[11px] text-muted-foreground">
+                    The address that bounces on the picture
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      id="brand-link"
+                      className="min-w-40 flex-1"
+                      value={brandLink}
+                      maxLength={MAX_BRAND_LINK}
+                      placeholder={DEFAULT_BRAND_LINK}
+                      onChange={(event) => setBrandLink(event.target.value)}
+                      onBlur={() =>
+                        setBrandLink(cleanBrandLink(brandLink) || DEFAULT_BRAND_LINK)
+                      }
+                    />
+                    {brandLogoUrl ? (
+                      <img
+                        src={brandLogoUrl}
+                        alt="Your logo"
+                        className="h-9 w-9 rounded border bg-white object-contain p-0.5"
+                      />
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => brandInputRef.current?.click()}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {brandLogo ? 'Change my logo' : 'Add my logo'}
+                    </Button>
+                    {brandLogo ? (
+                      <Button size="sm" variant="ghost" onClick={() => void dropOwnLogo()}>
+                        Use the site logo
+                      </Button>
+                    ) : null}
+                    <input
+                      ref={brandInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void takeOwnLogo(file);
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {brandNote ||
+                      'The address glides across the middle of every clip and your logo sits in the bottom-right corner. Empty the box to use pixelclip.tech. Your picture never leaves this device.'}
+                  </p>
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -2069,6 +2188,8 @@ export function AutoClipStudio({
                                   titleLine: titleLineFor(job),
                                   captions: previewCues(job),
                                   burned: state?.burned ?? null,
+                                  brandText: brandLink || DEFAULT_BRAND_LINK,
+                                  logoUrl: brandLogoUrl,
                                   seconds: Math.round((job.endMs - job.startMs) / 1000),
                                 })
                               }
@@ -2189,6 +2310,8 @@ export function AutoClipStudio({
           titleLine={preview.titleLine}
           captions={preview.captions}
           burned={preview.burned}
+          brandText={preview.brandText}
+          logoUrl={preview.logoUrl}
           seconds={preview.seconds}
           aspect={settings.aspect}
           templateId={templateId}

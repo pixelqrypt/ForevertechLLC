@@ -54,6 +54,10 @@ export interface ClipPostPreviewProps {
   captions: PreviewCue[];
   /** What the render actually put in the file. */
   burned: BurnedInfo | null;
+  /** The owner's own address on the banner. */
+  brandText: string;
+  /** The owner's own logo, or null for the site's. */
+  logoUrl: string | null;
   seconds: number;
   aspect: AspectChoice;
   templateId: Parameters<typeof getTemplate>[0];
@@ -70,6 +74,8 @@ export function ClipPostPreview({
   titleLine,
   captions,
   burned,
+  brandText,
+  logoUrl,
   seconds,
   aspect,
   templateId,
@@ -239,11 +245,11 @@ export function ClipPostPreview({
                   fontSize: `${bannerPx}px`,
                 }}
               >
-                PIXELCLIP.TECH
+                {brandText.toUpperCase()}
               </p>
               <img
-                src={`${import.meta.env.BASE_URL}icon-512.png`}
-                alt="PixelClip logo"
+                src={logoUrl ?? `${import.meta.env.BASE_URL}icon-512.png`}
+                alt="Your logo"
                 className="pointer-events-none absolute bottom-1.5 right-1.5 h-[4.8%] w-[4.8%] rounded"
               />
             </>
@@ -348,7 +354,7 @@ export function ClipPostPreview({
 
         <p className="mt-1 text-[11px] text-muted-foreground">
           The title and the text go in the platform's own boxes. The words on the picture are the
-          burned ones. The site address moves a little here; the exact path is in the file.
+          burned ones. The address moves a little here; the exact path is in the file.
         </p>
       </div>
     </div>
