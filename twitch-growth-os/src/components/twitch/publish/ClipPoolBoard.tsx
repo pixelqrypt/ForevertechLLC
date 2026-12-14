@@ -197,7 +197,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                     </span>
                   </p>
                   <p className="text-muted-foreground">{firstReason(entry)}</p>
-                  {reelsRefusal(entry) ? (
+                  {reelsRefusal(entry) && reelsRefusal(entry) !== firstReason(entry) ? (
                     <p className="text-amber-700">Instagram Reels: {reelsRefusal(entry)}</p>
                   ) : null}
                 </div>
