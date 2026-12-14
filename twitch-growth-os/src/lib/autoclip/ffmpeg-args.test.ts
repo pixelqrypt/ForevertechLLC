@@ -65,7 +65,7 @@ describe('buildClipArgs', () => {
     expect(joined).not.toContain('-vf');
     const graph = args[args.indexOf('-filter_complex') + 1];
     expect(graph).toContain('[0:v]split=2[bg][fg]');
-    expect(graph).toContain('[1:v]scale=81:81[lg]');
+    expect(graph).toContain('[1:v]scale=52:52[lg]');
     expect(graph).toContain('[v1][lg]overlay=W-w-32:H-h-32[vout]');
     expect(args).toEqual(expect.arrayContaining(['-map', '[vout]']));
     expect(args).toContain('0:a?');
@@ -79,7 +79,7 @@ describe('buildClipArgs', () => {
       sound: { file: 'effect.wav', volume: 0.8, atMs: 0 },
     });
     const graph = args[args.indexOf('-filter_complex') + 1];
-    expect(graph).toContain('[2:v]scale=81:81[lg]');
+    expect(graph).toContain('[2:v]scale=52:52[lg]');
     expect(graph).toContain('adelay=0|0');
     expect(args).toEqual(expect.arrayContaining(['-map', '[vout]', '-map', '[aout]']));
   });

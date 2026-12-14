@@ -42,7 +42,7 @@ describe('wrapMemeText', () => {
 describe('fitMemeText', () => {
   it('uses a large size for a short line', () => {
     const fit = fitMemeText('GG', frame.width, frame.height);
-    expect(fit.fontSize).toBeGreaterThan(120);
+    expect(fit.fontSize).toBeGreaterThan(60);
     expect(fit.lines).toEqual(['GG']);
     expect(fit.truncated).toBe(false);
   });
@@ -51,8 +51,8 @@ describe('fitMemeText', () => {
     const short = fitMemeText('GG', frame.width, frame.height).fontSize;
     const long = fitMemeText('this is a much longer meme line for the same frame', frame.width, frame.height)
       .fontSize;
-    expect(long).toBeLessThan(short);
-    expect(long).toBeGreaterThanOrEqual(22);
+    expect(long).toBeLessThanOrEqual(short);
+    expect(long).toBeGreaterThanOrEqual(16);
   });
 
   it('keeps at most three lines on a vertical frame', () => {
@@ -60,13 +60,13 @@ describe('fitMemeText', () => {
     expect(fit.lines.length).toBeLessThanOrEqual(3);
   });
 
-  it('keeps more of a long line on one row in a wide frame than in a tall one', () => {
+  it('fits a long line on the same few rows in a wide frame and a tall one', () => {
     const line = 'this is a much longer meme line that has to wrap somewhere on any frame';
     const wide = fitMemeText(line, 1920, 1080);
     const tall = fitMemeText(line, 1080, 1920);
     expect(wide.lines.length).toBeLessThanOrEqual(3);
     expect(tall.lines.length).toBeLessThanOrEqual(3);
-    expect(wide.fontSize).toBeGreaterThanOrEqual(tall.fontSize);
+    expect(wide.lines.length).toBeLessThanOrEqual(tall.lines.length);
   });
 
   it('reports truncation instead of cutting silently', () => {

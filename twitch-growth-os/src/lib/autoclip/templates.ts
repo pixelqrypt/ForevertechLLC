@@ -195,6 +195,23 @@ export function getTemplate(id: TemplateId): ClipTemplate {
   return CLIP_TEMPLATES.find((template) => template.id === id) ?? CLIP_TEMPLATES[0];
 }
 
+/**
+ * Every caption is drawn at this share of its template size.
+ *
+ * The template sizes were tuned for a full screen; on a phone the words sat too
+ * large over the picture. One number here keeps all six looks smaller together,
+ * and the preview reads the same number, so what is shown is what is burned.
+ */
+export const CAPTION_SCALE = 0.55;
+/** No caption is drawn smaller than this: below it the words stop being text. */
+export const MIN_CAPTION_PX = 20;
+
+/** The pixel size of one caption line at this frame height. */
+export function captionFontSize(height: number, templateId: TemplateId): number {
+  const ratio = getTemplate(templateId).style.fontSizeRatio;
+  return Math.max(MIN_CAPTION_PX, Math.round(height * ratio * CAPTION_SCALE));
+}
+
 /** #rrggbb → ASS `&H00BBGGRR` (alpha 00 = opaque). */
 export function assColor(hex: string, alpha = 0): string {
   const clean = hex.replace('#', '').trim();
@@ -227,7 +244,8 @@ export interface TemplateAssOptions {
 /** Build the ASS document for a clip using the chosen template. */
 export function assFromTemplate(cues: Cue[], options: TemplateAssOptions): string {
   const template = getTemplate(options.templateId);
-  const { fontSizeRatio, ...style } = template.style;
+  // The ratio is turned into pixels below, so it is not passed on as a style.
+  const style: AssStyleOverrides = { ...template.style };
   const accent = options.accent ?? '#7c3aed';
   const { height } = options;
 
@@ -242,7 +260,7 @@ export function assFromTemplate(cues: Cue[], options: TemplateAssOptions): strin
 
   const resolved: AssStyleOverrides = {
     ...style,
-    fontSize: Math.max(24, Math.round(height * fontSizeRatio)),
+    fontSize: captionFontSize(height, options.templateId),
     marginV: style.marginV ?? marginV,
   };
 

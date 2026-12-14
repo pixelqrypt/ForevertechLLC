@@ -70,9 +70,9 @@ describe('buildBrandAss', () => {
   });
 
   it('scales the wordmark with the frame and never below readable', () => {
-    expect(brandFontSize(1920)).toBe(58);
-    expect(brandFontSize(1280)).toBe(38);
-    expect(brandFontSize(240)).toBe(12);
+    expect(brandFontSize(1920)).toBe(35);
+    expect(brandFontSize(1280)).toBe(23);
+    expect(brandFontSize(240)).toBe(10);
   });
 
   it('alternates the direction of each pass', () => {

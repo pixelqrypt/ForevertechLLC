@@ -318,7 +318,7 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
   if (options.logo) args.push('-loop', '1', '-i', options.logo.file);
   args.push('-t', options.durationS.toFixed(3));
 
-  const logoWidth = Math.max(16, Math.round(width * 0.075));
+  const logoWidth = Math.max(12, Math.round(width * 0.048));
   const logoMargin = Math.round(width * 0.03);
 
   if (options.logo) {

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { assColor, assFromTemplate, CLIP_TEMPLATES, getTemplate } from './templates';
+import {
+  assColor,
+  assFromTemplate,
+  captionFontSize,
+  CLIP_TEMPLATES,
+  getTemplate,
+  MIN_CAPTION_PX,
+} from './templates';
 import { pickAccent } from './palette';
 import type { Cue } from './types';
 
@@ -28,7 +35,7 @@ describe('assFromTemplate', () => {
   it('uppercases and outlines the impact style', () => {
     const doc = ass('impact');
     expect(doc).toMatch(/Dialogue: .*TURN IT UP\\NRIGHT NOW/);
-    expect(doc).toContain('Style: AutoClip,DejaVu Sans,128,');
+    expect(doc).toContain('Style: AutoClip,DejaVu Sans,70,');
     expect(doc).toMatch(/,1,6,2,2,/);
     // Two lines at most, and the short pop as each caption appears.
     expect(doc.match(/\\N/g)?.length ?? 0).toBeLessThanOrEqual(1);
@@ -61,7 +68,14 @@ describe('assFromTemplate', () => {
 
   it('scales the font with the canvas', () => {
     const small = assFromTemplate(cues, { ...base, width: 1080, height: 1080, templateId: 'impact' });
-    expect(small).toContain('Style: AutoClip,DejaVu Sans,72,');
+    expect(small).toContain('Style: AutoClip,DejaVu Sans,40,');
+  });
+
+  it('draws every caption smaller than the template used to, with a floor', () => {
+    // Impact was 1/15 of the height: 128 px on a 1920 frame. Now 70 px.
+    expect(captionFontSize(1920, 'impact')).toBe(70);
+    expect(captionFontSize(1920, 'impact')).toBeLessThan(1920 / 15);
+    expect(captionFontSize(120, 'impact')).toBe(MIN_CAPTION_PX);
   });
 
   it('ships six distinct templates with previews', () => {

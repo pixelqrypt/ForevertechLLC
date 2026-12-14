@@ -16,7 +16,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Captions, Send, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ASPECTS, type AspectChoice, type BurnedInfo } from '@/lib/autoclip/types';
-import { getTemplate } from '@/lib/autoclip/templates';
+import { captionFontSize, getTemplate } from '@/lib/autoclip/templates';
+import { titleFontSize } from '@/lib/autoclip/meme';
+import { brandFontSize } from '@/lib/autoclip/brand';
 import { formatDuration } from '@/lib/sources/url';
 import { platformLabel } from '@/lib/publish/platforms';
 import type { PublishPlatform } from '@/lib/publish/types';
@@ -117,7 +119,10 @@ export function ClipPostPreview({
   const shape = ASPECTS[aspect];
   const template = getTemplate(templateId);
   const height = width > 0 ? (width * shape.height) / shape.width : 0;
-  const fontPx = height > 0 ? Math.max(10, Math.round(height * template.style.fontSizeRatio)) : 14;
+  // The same sizes the render burns in, measured on this smaller frame.
+  const fontPx = height > 0 ? captionFontSize(height, templateId) : 12;
+  const titlePx = height > 0 ? titleFontSize(height) : 12;
+  const bannerPx = height > 0 ? brandFontSize(height) : 9;
   const marginV =
     height > 0 ? Math.round(height * (template.vertical === 'top' ? 0.07 : 0.15)) : 12;
   // The burned title sits at 4% from the top, whatever the caption template.
@@ -183,7 +188,7 @@ export function ClipPostPreview({
                     fontWeight: 900,
                     textTransform: 'uppercase',
                     textShadow: '0 2px 0 #000, 0 0 10px rgba(0,0,0,.85)',
-                    fontSize: `${Math.round(fontPx * 0.9)}px`,
+                    fontSize: `${titlePx}px`,
                   }}
                 >
                   {titleLine}
@@ -231,7 +236,7 @@ export function ClipPostPreview({
                   color: '#22d3ee',
                   letterSpacing: '0.08em',
                   background: 'rgba(0,0,0,.53)',
-                  fontSize: `${Math.max(9, Math.round(height * 0.03))}px`,
+                  fontSize: `${bannerPx}px`,
                 }}
               >
                 PIXELCLIP.TECH
@@ -239,7 +244,7 @@ export function ClipPostPreview({
               <img
                 src={`${import.meta.env.BASE_URL}icon-512.png`}
                 alt="PixelClip logo"
-                className="pointer-events-none absolute bottom-1.5 right-1.5 h-[7%] w-[7%] rounded"
+                className="pointer-events-none absolute bottom-1.5 right-1.5 h-[4.8%] w-[4.8%] rounded"
               />
             </>
           ) : null}

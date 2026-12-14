@@ -36,7 +36,7 @@ export interface BrandAssOptions {
 
 /** The wordmark's size in pixels, relative to the frame height. */
 export function brandFontSize(height: number): number {
-  return Math.max(12, Math.round(height * 0.03));
+  return Math.max(10, Math.round(height * 0.018));
 }
 
 /** True while the banner should move right; every other pass goes back. */

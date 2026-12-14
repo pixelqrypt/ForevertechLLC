@@ -21,7 +21,17 @@ export const EMPTY_MEME: MemeText = { top: '', bottom: '' };
 
 /** A meme of three lines already fills most of a vertical frame. */
 const MAX_MEME_LINES = 3;
-const MIN_FONT_SIZE = 22;
+/**
+ * The title line starts at a twentieth of the frame height, which is small
+ * enough to sit over the picture without hiding it. The preview uses it too.
+ */
+export const TITLE_FONT_RATIO = 1 / 20;
+const MIN_FONT_SIZE = 16;
+
+/** The pixel size the title line starts at for this frame height. */
+export function titleFontSize(height: number): number {
+  return Math.max(MIN_FONT_SIZE, Math.round(height * TITLE_FONT_RATIO));
+}
 /** DejaVu Sans Bold averages about 0.62 em per uppercase character. */
 const CHAR_WIDTH_EM = 0.62;
 
@@ -76,10 +86,10 @@ export interface MemeFit {
 export function fitMemeText(text: string, width: number, height: number): MemeFit {
   const clean = text.trim().replace(/\s+/g, ' ');
   if (!clean) {
-    return { fontSize: Math.round(height / 12), maxChars: 1, lines: [], truncated: false };
+    return { fontSize: titleFontSize(height), maxChars: 1, lines: [], truncated: false };
   }
 
-  let fontSize = Math.max(MIN_FONT_SIZE, Math.round(height / 12));
+  let fontSize = titleFontSize(height);
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const maxChars = Math.max(6, Math.floor(width / (fontSize * CHAR_WIDTH_EM)));
     const lines = wrapMemeText(clean, maxChars);
