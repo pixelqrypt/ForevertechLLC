@@ -432,21 +432,47 @@ async function imageShape(file: Blob): Promise<{ width: number; height: number }
   }
 }
 
+/** The useful last words of FFmpeg's log, for the message under a failed clip. */
+function failureDetail(logs: string[]): string {
+  const lines = logs
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^\[[^\]]+\]\s*/, ''));
+  const bad = lines.filter((line) =>
+    /error|invalid|failed|unable|cannot|no such|not found|denied|refused|does not contain|unknown|unsupported|unrecognized|no space/i.test(line),
+  );
+  const pick = (bad.length > 0 ? bad.slice(-2) : lines.slice(-1)).join(' | ');
+  return pick.slice(0, 240);
+}
+
 /** Cut, crop and optionally burn captions into one clip. Returns an MP4 blob. */
 export async function renderClip(request: RenderRequest): Promise<Blob> {
   request.onStage?.('engine');
-  const ffmpeg = await loadFFmpeg(request.onLog);
+  const ffmpeg = await loadFFmpeg();
   request.onStage?.('preparing');
   const { width, height } = clipDimensions(request.aspect, request.maxDimension);
   const durationS = Math.max(0.5, (request.endMs - request.startMs) / 1000);
-  const input = `input-${Date.now()}.bin`;
-  const output = `clip-${Date.now()}.mp4`;
+  const stamp = Date.now();
+  const input = `input-${stamp}.bin`;
+  const output = `clip-${stamp}.mp4`;
+  const extraFiles: string[] = [];
+  const logs: string[] = [];
 
   const progress = request.onProgress;
   const onProgress = (event: { progress: number }) => {
     progress?.(Math.max(0, Math.min(1, event.progress)));
   };
+  // Kept for every render: when FFmpeg refuses a file, its own last words are
+  // the only way to tell a broken recording from a missing font or a bad logo.
+  const onLog = (event: { message: string }) => {
+    const line = String(event.message ?? '').trim();
+    if (!line) return;
+    logs.push(line);
+    if (logs.length > 120) logs.shift();
+    request.onLog?.(line);
+  };
   ffmpeg.on('progress', onProgress);
+  ffmpeg.on('log', onLog);
 
   try {
     await ffmpeg.writeFile(input, new Uint8Array(await request.file.arrayBuffer()));
@@ -457,9 +483,18 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         ? buildMemeAss(request.meme, { width, height, durationMs: durationS * 1000 })
         : null;
     // The address line is placed beside the logo, so the logo's shape is read
-    // first; a picture that cannot be read falls back to a square box.
-    const brandLogo = request.brand === false ? null : (request.brand?.logo ?? null);
-    const logoBox = brandLogo ? brandLogoBox(width, height, await imageShape(brandLogo)) : null;
+    // first. A picture the browser itself cannot read is left out: handed to
+    // FFmpeg, a broken image can loop on its decode error for minutes and then
+    // fail the whole cut instead of just losing the logo.
+    const requestedLogo = request.brand === false ? null : (request.brand?.logo ?? null);
+    const logoShape = requestedLogo ? await imageShape(requestedLogo) : null;
+    if (requestedLogo && !logoShape) {
+      request.onNotice?.(
+        'Your own logo could not be read, so this clip was cut without it. Upload the logo again in the brand box to put it back.',
+      );
+    }
+    const brandLogo = requestedLogo && logoShape ? requestedLogo : null;
+    const logoBox = brandLogo ? brandLogoBox(width, height, logoShape) : null;
     const banner =
       request.brand === false
         ? null
@@ -527,19 +562,20 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       request.sound && request.sound.effect !== 'none' ? soundWav(request.sound.effect) : null;
     if (effectWav) await ffmpeg.writeFile(SOUND_FILE, effectWav);
 
-    const buildArgs = (withSound: boolean) =>
+    let currentInput = input;
+    const buildArgs = (withSound: boolean, withOverlays = true) =>
       buildClipArgs({
         startS: request.startMs / 1000,
         durationS,
         aspect: request.aspect,
-        hasCaptions,
-        hasMeme,
-        hasBrand,
+        hasCaptions: withOverlays && hasCaptions,
+        hasMeme: withOverlays && hasMeme,
+        hasBrand: withOverlays && hasBrand,
         logo:
-          hasLogo && logoBox
+          withOverlays && hasLogo && logoBox
             ? { file: BRAND_LOGO_FILE, width: logoBox.width, height: logoBox.height }
             : null,
-        input,
+        input: currentInput,
         output,
         preset: request.preset,
         framing: request.framing,
@@ -555,18 +591,79 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
             : null,
       });
 
-    request.onStage?.('encoding');
     const budget = renderTimeoutMs(durationS);
-    let code = await execWithBudget(ffmpeg, buildArgs(true), budget);
-    if (code !== 0 && effectWav) {
-      // A clip without the effect still beats no clip: say so and render again.
-      request.onNotice?.(
-        'The sound effect could not be mixed into this clip, so it was rendered with its own audio only.',
-      );
-      code = await execWithBudget(ffmpeg, buildArgs(false), budget);
-    }
+    const run = async (withOverlays: boolean): Promise<number> => {
+      request.onStage?.('encoding');
+      let result = await execWithBudget(ffmpeg, buildArgs(true, withOverlays), budget);
+      if (result !== 0 && effectWav) {
+        // A clip without the effect still beats no clip: say so and render again.
+        request.onNotice?.(
+          'The sound effect could not be mixed into this clip, so it was rendered with its own audio only.',
+        );
+        result = await execWithBudget(ffmpeg, buildArgs(false, withOverlays), budget);
+      }
+      return result;
+    };
+
+    let code = await run(true);
+
+    // A browser recording is a live WebM: its header holds no length and no
+    // seek index. Some builds refuse to cut one directly. Copying its packets
+    // into a fresh WebM takes seconds and rebuilds both, then the same cut is
+    // tried again on the repaired file.
     if (code !== 0) {
-      throw new Error(`FFmpeg exited with code ${code}. The browser may not be able to decode this file.`);
+      const seen = logs.join('\n');
+      const matroska =
+        /matroska,\s*webm|Input #0,\s*matroska/i.test(seen) || /webm/i.test(request.file.type);
+      if (matroska) {
+        const fixedInput = `fixed-${stamp}.webm`;
+        extraFiles.push(fixedInput);
+        try {
+          const fixedCode = await execWithBudget(
+            ffmpeg,
+            ['-fflags', '+genpts', '-i', currentInput, '-c', 'copy', '-y', fixedInput],
+            60_000,
+          );
+          const fixed = fixedCode === 0 ? await ffmpeg.readFile(fixedInput) : null;
+          if (typeof fixed !== 'string' && fixed && fixed.length > 0) {
+            currentInput = fixedInput;
+            code = await run(true);
+          }
+        } catch {
+          // Keep the original failure: it names the reason below.
+        }
+      }
+    }
+
+    // If the file was fine and only the text or logo layer was refused, a cut
+    // without those layers still gives a usable clip instead of the raw file.
+    if (code !== 0 && instance === ffmpeg) {
+      const recent = logs.slice(-60).join('\n');
+      const overlayProblem =
+        /(subs\.ass|meme\.ass|banner\.ass|logo\.png|Orbitron\.ttf|DejaVuSans-Bold\.ttf|Error while filtering|Error opening filter|Error initializing filter|No such filter|Failed to load font|fontselect|Error while decoding stream #1)/i.test(
+          recent,
+        );
+      if (overlayProblem) {
+        const plain = await run(false);
+        if (plain === 0) {
+          code = 0;
+          request.onBurned?.({ captions: false, title: false, brand: false, logo: false });
+          request.onNotice?.(
+            'The captions, title or address could not be drawn on this clip in this browser, so the clip was cut without them. Reload the page and cut again to get them back.',
+          );
+        } else {
+          code = plain;
+        }
+      }
+    }
+
+    if (code !== 0) {
+      const detail = failureDetail(logs);
+      throw new Error(
+        detail
+          ? `FFmpeg exited with code ${code}: ${detail}`
+          : `FFmpeg exited with code ${code}. The browser may not be able to decode this file.`,
+      );
     }
 
     const data = await ffmpeg.readFile(output);
@@ -575,11 +672,12 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     return new Blob([bytes.buffer as ArrayBuffer], { type: 'video/mp4' });
   } finally {
     ffmpeg.off?.('progress', onProgress as (...args: never[]) => void);
+    ffmpeg.off?.('log', onLog as (...args: never[]) => void);
     // Only the live engine owns these files: a terminated one took its memory
     // with it, and a fresh one must not have them deleted from under it.
     if (instance === ffmpeg) {
       await Promise.all(
-        [input, output, 'subs.ass', 'meme.ass', BANNER_FILE, SOUND_FILE].map((file) =>
+        [input, output, 'subs.ass', 'meme.ass', BANNER_FILE, SOUND_FILE, ...extraFiles].map((file) =>
           Promise.resolve()
             .then(() => ffmpeg.deleteFile(file))
             .catch(() => undefined),

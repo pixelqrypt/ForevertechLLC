@@ -256,6 +256,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const optionsRef = useRef<MediaRecorderOptions | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  /** True while one recorder is stopping, so a second rotation cannot start two. */
+  const rotatingRef = useRef(false);
   const segmentStartRef = useRef(0);
   const startedAtRef = useRef(0);
   const lastLoudAtRef = useRef(0);
@@ -381,13 +383,19 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     const stream = streamRef.current;
     const options = optionsRef.current;
     if (!stream || !options) return;
-    chunksRef.current = [];
+    rotatingRef.current = false;
+    const parts: Blob[] = [];
+    chunksRef.current = parts;
     segmentStartRef.current = Date.now();
     const recorder = new MediaRecorder(stream, options);
     recorder.ondataavailable = (event) => {
       if (!event.data.size) return;
-      chunksRef.current.push(event.data);
-      setBuffered(segmentBytes(chunksRef.current));
+      // A stopped recorder can deliver one last chunk after the next segment
+      // has begun. That chunk belongs to the old file and must never land in
+      // the new one, or the WebM has two headers and FFmpeg fails to read it.
+      if (chunksRef.current !== parts) return;
+      parts.push(event.data);
+      setBuffered(segmentBytes(parts));
       // The recorder keeps delivering chunks in a background tab, where page
       // timers are clamped. This is the heartbeat that survives it.
       tickerRef.current?.nudge();
@@ -400,11 +408,13 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   }, []);
 
   const rotateSegment = useCallback(() => {
+    if (rotatingRef.current) return;
     const recorder = recorderRef.current;
     if (!recorder || recorder.state === 'inactive') {
       beginSegment();
       return;
     }
+    rotatingRef.current = true;
     recorder.onstop = () => {
       recorder.onstop = null;
       beginSegment();
@@ -841,6 +851,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     tickerRef.current?.stop();
     tickerRef.current = null;
     releaseWakeLock();
+    rotatingRef.current = false;
     startedAtRef.current = 0;
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -1620,15 +1631,21 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               <div className="space-y-2 rounded-lg border p-2.5">
                 <Label className="text-xs">Captions and titles · automatic</Label>
                 <p className="text-[11px] text-muted-foreground">
-                  This tab hears the stream and writes each cut’s captions. The cut takes its title
-                  from the words inside it, and the first words burn at the top of the clip. No line
-                  to type.
+                  This tab hears the words through the microphone, so play the stream out loud. It
+                  writes each cut’s captions from what it hears. The cut takes its title from the
+                  words inside it. No line to type.
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {captionsOn
                     ? 'Captions are on for live cuts.'
                     : 'Captions are off. Turn on “Burn subtitles” above.'}
                 </p>
+                {captionsOn && live && speechState !== 'listening' ? (
+                  <p className="text-[11px] text-amber-700">
+                    Words are not being heard right now, so a clip cut now has no subtitles. Press
+                    “Listening for words” above and play the stream out loud.
+                  </p>
+                ) : null}
               </div>
 
               {speechState === 'unsupported' ? (

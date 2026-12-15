@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { postToRelay } from './relay';
+import {
+  accountsFor,
+  clearMetaAccount,
+  readMetaAccount,
+  saveMetaAccount,
+} from '@/lib/connections/meta-oauth';
+import { postToRelay, postToSiteRelay } from './relay';
 import { normaliseTitle } from './youtube';
-import type { ClipMetadata, PublishRequest } from './types';
+import type { ClipMetadata, PublishPlatform, PublishRequest } from './types';
+
+const uploadClipToBlob = vi.fn();
+
+vi.mock('./blob', () => ({
+  uploadClipToBlob: (...args: unknown[]) => uploadClipToBlob(...args),
+}));
 
 const metadata: ClipMetadata = {
   title: 'Chat lost it',
@@ -31,6 +43,9 @@ function response(body: unknown, status = 200): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  clearMetaAccount();
+  window.localStorage.clear();
+  uploadClipToBlob.mockReset();
 });
 
 describe('postToRelay', () => {
@@ -119,6 +134,96 @@ describe('postToRelay', () => {
     await expect(
       postToRelay({ endpoint: 'https://relay.example.com' }, request()),
     ).rejects.toThrow(/did not return JSON/);
+  });
+});
+
+describe('postToSiteRelay', () => {
+  function saveLogin(token: string): void {
+    saveMetaAccount(
+      accountsFor(token, 3600, { id: '9', name: 'Ann' }, [
+        { id: '111', name: 'Forevertech', instagramId: 'ig-1' },
+      ]),
+    );
+  }
+
+  function posted(): Response {
+    return response({
+      results: [
+        { platform: 'facebook', ok: true, message: 'Posted to the Facebook Page.' },
+        { platform: 'instagram', ok: true, message: 'Posted to Instagram Reels.' },
+      ],
+    });
+  }
+
+  function siteRequest(platforms: PublishPlatform[] = ['facebook', 'instagram']): PublishRequest {
+    return {
+      fileName: 'clip.mp4',
+      file: new File([new Uint8Array([1, 2, 3])], 'clip.mp4', { type: 'video/mp4' }),
+      metadata,
+      platforms,
+    };
+  }
+
+  it('uses the fresh Facebook login before a saved site token', async () => {
+    saveLogin('fresh-meta-token');
+    uploadClipToBlob.mockResolvedValue('https://store.public.blob.vercel-storage.com/clip.mp4');
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => posted());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await postToSiteRelay(
+      { endpoint: '/api/social', token: 'stale-site-token' },
+      siteRequest(),
+    );
+
+    expect(uploadClipToBlob).toHaveBeenCalledTimes(1);
+    expect((uploadClipToBlob.mock.calls[0][2] as { token: string }).token).toBe('fresh-meta-token');
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer fresh-meta-token');
+    const body = JSON.parse(String(init.body)) as { accounts?: { metaToken?: string } };
+    expect(body.accounts?.metaToken).toBe('fresh-meta-token');
+    expect(results.every((row) => row.ok)).toBe(true);
+  });
+
+  it('forgets a refused Facebook login instead of blaming storage', async () => {
+    saveLogin('dead-meta-token');
+    uploadClipToBlob.mockRejectedValue(
+      new Error('That Facebook sign-in is not valid any more. Press Connect Facebook & Instagram again.'),
+    );
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => posted());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(postToSiteRelay({ endpoint: '/api/social' }, siteRequest())).rejects.toThrow(
+      /saved Facebook sign-in no longer works/,
+    );
+    expect(readMetaAccount()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('tries a saved site token after a refused Facebook login', async () => {
+    saveLogin('dead-meta-token');
+    uploadClipToBlob.mockImplementation(
+      async (_file: Blob, _name: string, options: { token?: string }) => {
+        if (options.token === 'dead-meta-token') {
+          throw new Error('That Facebook sign-in is not valid any more.');
+        }
+        return 'https://store.public.blob.vercel-storage.com/clip.mp4';
+      },
+    );
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => posted());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await postToSiteRelay(
+      { endpoint: '/api/social', token: 'good-site-token' },
+      siteRequest(),
+    );
+
+    expect(
+      uploadClipToBlob.mock.calls.map((call) => (call[2] as { token: string }).token),
+    ).toEqual(['dead-meta-token', 'good-site-token']);
+    expect(readMetaAccount()).toBeNull();
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer good-site-token');
+    expect(results.every((row) => row.ok)).toBe(true);
   });
 });
 

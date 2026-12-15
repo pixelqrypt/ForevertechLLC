@@ -42,6 +42,7 @@ import {
   clearMetaHash,
   completeMetaSignIn,
   isMetaAppId,
+  META_CHANGED_EVENT,
   metaAppId,
   metaAppIdSource,
   metaSignInReady,
@@ -98,6 +99,14 @@ export function PublishTargets({
 
   // The Facebook button sends this whole page to Facebook, so the answer comes
   // back in the address. Read it once, tidy the address bar, keep the account.
+  // A refused upload forgets a dead sign-in, so the card follows the stored
+  // account instead of keeping one that Facebook no longer accepts.
+  useEffect(() => {
+    const sync = () => setMeta(readMetaAccount());
+    window.addEventListener(META_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(META_CHANGED_EVENT, sync);
+  }, []);
+
   useEffect(() => {
     const result = readMetaRedirect();
     if (result.kind === 'none') return;

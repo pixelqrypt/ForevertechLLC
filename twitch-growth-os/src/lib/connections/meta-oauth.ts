@@ -170,12 +170,26 @@ export function readMetaAccount(): MetaAccount | null {
   };
 }
 
+/** Fired when the stored Facebook sign-in is saved or forgotten. */
+export const META_CHANGED_EVENT = 'tgos:meta-account-changed';
+
+/** Tells an open card that the stored sign-in changed. */
+function announceMetaChange(): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent(META_CHANGED_EVENT));
+  } catch {
+    // An old browser: the card reads the account again on its next render.
+  }
+}
+
 export function saveMetaAccount(account: MetaAccount): void {
   try {
     window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
   } catch {
     // Private mode or a full quota: the sign-in just will not survive a reload.
   }
+  announceMetaChange();
 }
 
 /**
@@ -222,6 +236,7 @@ export function clearMetaAccount(): void {
   } catch {
     // Storage blocked; nothing to remove.
   }
+  announceMetaChange();
 }
 
 /** Switches the sign-in on in this browser when the build has no app id. */

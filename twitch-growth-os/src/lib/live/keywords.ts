@@ -51,7 +51,11 @@ export const DEFAULT_KEYWORDS: string[] = [
   '剪辑这个',
 ];
 
-/** Languages the recogniser can be pointed at. */
+/**
+ * Languages the recogniser can be pointed at, and the same list the subtitles
+ * are labelled with. One value is stored, so the Live tab and AutoClip always
+ * burn the same language.
+ */
 export const SPEECH_LANGUAGES: { value: string; label: string }[] = [
   { value: 'en-US', label: 'English (US)' },
   { value: 'en-GB', label: 'English (UK)' },
@@ -59,12 +63,24 @@ export const SPEECH_LANGUAGES: { value: string; label: string }[] = [
   { value: 'es-419', label: 'Español (LatAm)' },
   { value: 'pt-BR', label: 'Português (Brasil)' },
   { value: 'pt-PT', label: 'Português (Portugal)' },
-  { value: 'zh-CN', label: '中文 (普通话)' },
-  { value: 'zh-TW', label: '中文 (台灣)' },
   { value: 'fr-FR', label: 'Français' },
   { value: 'de-DE', label: 'Deutsch' },
+  { value: 'it-IT', label: 'Italiano' },
+  { value: 'nl-NL', label: 'Nederlands' },
+  { value: 'pl-PL', label: 'Polski' },
+  { value: 'sv-SE', label: 'Svenska' },
+  { value: 'tr-TR', label: 'Türkçe' },
+  { value: 'ru-RU', label: 'Русский' },
+  { value: 'uk-UA', label: 'Українська' },
+  { value: 'zh-CN', label: '中文 (普通话)' },
+  { value: 'zh-TW', label: '中文 (台灣)' },
   { value: 'ja-JP', label: '日本語' },
   { value: 'ko-KR', label: '한국어' },
+  { value: 'hi-IN', label: 'हिन्दी' },
+  { value: 'ar-SA', label: 'العربية' },
+  { value: 'id-ID', label: 'Bahasa Indonesia' },
+  { value: 'vi-VN', label: 'Tiếng Việt' },
+  { value: 'th-TH', label: 'ไทย' },
 ];
 
 const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;

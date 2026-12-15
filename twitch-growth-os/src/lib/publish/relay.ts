@@ -1,4 +1,4 @@
-import { instagramIdForPost, readMetaAccount } from '@/lib/connections/meta-oauth';
+import { clearMetaAccount, instagramIdForPost, readMetaAccount } from '@/lib/connections/meta-oauth';
 import type { PublishPlatform, PublishRequest, PublishResult, RelayConfig } from './types';
 
 interface RelayRow {
@@ -154,8 +154,16 @@ export async function postToSiteRelay(
       }
     : undefined;
 
-  const bearer = config.token?.trim() || meta?.accessToken?.trim() || '';
-  if (!bearer) {
+  const metaToken = meta?.accessToken?.trim() || '';
+  const savedSiteToken = config.token?.trim() || '';
+  // The visitor's own Facebook sign-in goes first. A site token saved in this
+  // browser by an older version used to go first: one stale value there made
+  // every upload fail, even right after a fresh Facebook sign-in. The saved
+  // token is still tried after the sign-in, so a working one keeps working.
+  const candidates = [metaToken, savedSiteToken].filter(
+    (value, index, all) => Boolean(value) && all.indexOf(value) === index,
+  );
+  if (candidates.length === 0) {
     // The key comes only from a sign-in or the relay token. Without one the
     // upload cannot start, and the storage error would name the wrong thing.
     throw new Error(
@@ -165,15 +173,41 @@ export async function postToSiteRelay(
 
   const { uploadClipToBlob } = await import('./blob');
 
-  let fileUrl: string;
-  try {
-    fileUrl = await uploadClipToBlob(request.file, request.fileName, {
-      token: bearer,
-      onProgress: request.onUploadProgress,
-    });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`The clip could not be put in temporary storage. ${detail}`);
+  let bearer = candidates[0];
+  let fileUrl = '';
+  let refusal = '';
+  let metaRefused = false;
+  for (const candidate of candidates) {
+    bearer = candidate;
+    try {
+      fileUrl = await uploadClipToBlob(request.file, request.fileName, {
+        token: candidate,
+        onProgress: request.onUploadProgress,
+      });
+      break;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      // The storage route asks Facebook about the sign-in before it issues a
+      // key, so this sentence means Facebook itself refused it. Keeping a dead
+      // sign-in would make every later press fail the same way, so it is
+      // forgotten here and the card stops offering Facebook and Instagram as
+      // ready. A saved site token is still tried if this browser has one.
+      if (!detail.toLowerCase().includes('sign-in is not valid any more')) {
+        throw new Error(`The clip could not be put in temporary storage. ${detail}`);
+      }
+      refusal = detail;
+      if (candidate === metaToken) {
+        metaRefused = true;
+        clearMetaAccount();
+      }
+    }
+  }
+  if (!fileUrl) {
+    throw new Error(
+      metaRefused
+        ? `The clip was not stored, because the saved Facebook sign-in no longer works. The app forgot it. Press Connect Facebook & Instagram again, press Continue on the Facebook page, then press Post.`
+        : `The clip could not be put in temporary storage. ${refusal}`,
+    );
   }
 
   const target = endpoint;

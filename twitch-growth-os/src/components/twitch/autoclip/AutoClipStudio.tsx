@@ -1892,6 +1892,17 @@ export function AutoClipStudio({
                     : 'Encoding the clip…'}
               </p>
             ) : null}
+            {blob && (!settings.burnCaptions || cues.length === 0) ? (
+              <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                {!settings.burnCaptions
+                  ? 'Captions are off, so the clips show the title at the top only. Tick “Burn the spoken words as captions” in step 5.'
+                  : transcribing
+                    ? 'The words are still being written, so a clip cut now has no subtitles. Wait for the caption lines, then cut.'
+                    : transcript.trim()
+                      ? 'The lines in step 6 have no times this app can read, so the clips get no subtitles. Use .srt times such as 00:00:04,000 --> 00:00:08,000, or press “Hear this video”.'
+                      : 'No caption lines for this video yet, so the clips get no subtitles. Press “Hear this video” in step 5, or paste a transcript in step 6.'}
+              </p>
+            ) : null}
             <div className="mb-3 space-y-2 rounded-lg border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium">Time bar</p>
