@@ -7,14 +7,29 @@
  * server: the model file is downloaded once from the public Hugging Face CDN and
  * kept in the browser cache. After that the audio never leaves the machine.
  *
+ * The user picks Tiny, Base or Small; the clip sound can be cleaned before
+ * listening, and the user's own word fixes are applied to the lines.
+ *
  * The output is subtitle cues, the same shape the transcript box already parses,
  * so the rest of AutoClip (moments, burning, translation) works unchanged.
  */
 import type { Cue } from './types';
+import { cleanAudioSamples } from './audio-clean';
+import { recordSubtitleRun } from './subtitle-stats';
+import {
+  applyWordFixes,
+  DEFAULT_SUBTITLE_SETTINGS,
+  SUBTITLE_MODELS,
+  type WhisperModelChoice,
+  type WordFix,
+} from './subtitle-settings';
 
-/** The fast, small model. Quality is basic; it is honest and free. */
-const ENGLISH_MODEL = 'Xenova/whisper-tiny.en';
-const MULTILINGUAL_MODEL = 'Xenova/whisper-tiny';
+/** English-only models skip language detection; multilingual takes a hint. */
+const MODEL_IDS: Record<WhisperModelChoice, { en: string; multi: string }> = {
+  tiny: { en: 'Xenova/whisper-tiny.en', multi: 'Xenova/whisper-tiny' },
+  base: { en: 'onnx-community/whisper-base.en', multi: 'onnx-community/whisper-base' },
+  small: { en: 'onnx-community/whisper-small.en', multi: 'onnx-community/whisper-small' },
+};
 
 /**
  * A very long recording would need more memory than a tab can spare. The first
@@ -108,81 +123,150 @@ async function decodeToMono16k(blob: Blob): Promise<Float32Array> {
 export interface TranscribeOptions {
   /** The spoken language, e.g. `en-US`. Picks the model and the language hint. */
   language: string;
+  /** Tiny, Base or Small. Defaults to Base. */
+  model?: WhisperModelChoice;
+  /** Remove rumble and even out quiet speech before listening. Defaults to true. */
+  clean?: boolean;
+  /** The user's word fixes, applied to every line. */
+  fixes?: WordFix[];
   onNote?: (note: string) => void;
 }
 
 /**
- * Hear the file and return timed cues. Throws a plain sentence when the browser
- * or the download cannot do it — the caller shows that sentence as it is.
+ * Hear the file and return timed cues. Throws a plain sentence when the browser,
+ * the model or the download cannot do it — the caller shows that sentence as it
+ * is.
  */
 export async function transcribeFile(
   blob: Blob,
   options: TranscribeOptions,
 ): Promise<TranscribeResult> {
+  const startedAt = Date.now();
+  const modelChoice = options.model ?? DEFAULT_SUBTITLE_SETTINGS.model;
+  const fixes = options.fixes ?? [];
   const english = (options.language || 'en').toLowerCase().startsWith('en');
   const note = options.onNote ?? (() => undefined);
 
-  note('Reading the sound from the file…');
-  const audio = await decodeToMono16k(blob);
-  const heardSeconds = audio.length / 16_000;
-
-  note('Loading the speech model. The first run downloads it once (about 40 MB).');
-  const transformers = await import('@huggingface/transformers');
-  transformers.env.allowLocalModels = false;
-
-  let transcriber: unknown;
   try {
-    transcriber = await transformers.pipeline(
-      'automatic-speech-recognition',
-      english ? ENGLISH_MODEL : MULTILINGUAL_MODEL,
-      {
-        dtype: 'q8',
-        progress_callback: (info: { status?: string; progress?: number; file?: string }) => {
-          if (info.status === 'progress' && typeof info.progress === 'number') {
-            note(`Downloading the model · ${Math.min(100, Math.round(info.progress))}%`);
-          }
-        },
-      } as never,
-    );
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `The speech model could not load. It needs an internet connection the first time. ${detail}`,
-    );
-  }
+    note('Reading the sound from the file…');
+    const rawAudio = await decodeToMono16k(blob);
+    const heardSeconds = rawAudio.length / 16_000;
+    const audio =
+      options.clean === false ? rawAudio : cleanAudioSamples(rawAudio, 16_000);
+    if (options.clean !== false) note('Cleaning the sound before listening…');
 
-  note('Listening. A long file takes a few minutes.');
-  const run = transcriber as (
-    input: Float32Array,
-    settings: Record<string, unknown>,
-  ) => Promise<{ chunks?: WhisperChunk[]; text?: string }>;
+    const modelInfo = SUBTITLE_MODELS[modelChoice];
+    note(
+      `Loading the ${modelInfo.label} speech model. The first run downloads it once (${modelInfo.size}).`,
+    );
+    const transformers = await import('@huggingface/transformers');
+    transformers.env.allowLocalModels = false;
 
-  let output: { chunks?: WhisperChunk[]; text?: string };
-  try {
-    output = await run(audio, {
-      chunk_length_s: 30,
-      stride_length_s: 5,
-      return_timestamps: true,
-      // An English-only model refuses `task` and `language`; only the
-      // multilingual one takes them.
-      ...(english ? {} : { language: (options.language || 'en').split('-')[0], task: 'transcribe' }),
+    const ids = MODEL_IDS[modelChoice];
+    const candidates = english ? [ids.en, ids.multi] : [ids.multi];
+    let transcriber: unknown = null;
+    let englishOnly = false;
+    let lastError: unknown = null;
+    for (let index = 0; index < candidates.length; index += 1) {
+      const modelId = candidates[index];
+      try {
+        transcriber = await transformers.pipeline(
+          'automatic-speech-recognition',
+          modelId,
+          {
+            dtype: 'q8',
+            progress_callback: (info: {
+              status?: string;
+              progress?: number;
+              file?: string;
+            }) => {
+              if (info.status === 'progress' && typeof info.progress === 'number') {
+                note(
+                  `Downloading the ${modelInfo.label} model · ${Math.min(100, Math.round(info.progress))}%`,
+                );
+              }
+            },
+          } as never,
+        );
+        englishOnly = english && index === 0 && modelId.endsWith('.en');
+        break;
+      } catch (error) {
+        lastError = error;
+        // If the English-only file is missing, the multilingual file with the
+        // same size is the fallback.
+      }
+    }
+    if (!transcriber) {
+      const detail =
+        lastError instanceof Error ? lastError.message : String(lastError ?? 'Unknown error');
+      throw new Error(
+        `The ${modelInfo.label} speech model could not load. It needs an internet connection the first time. ${detail}`,
+      );
+    }
+
+    note('Listening. A long file takes a few minutes.');
+    const run = transcriber as (
+      input: Float32Array,
+      settings: Record<string, unknown>,
+    ) => Promise<{ chunks?: WhisperChunk[]; text?: string }>;
+
+    let output: { chunks?: WhisperChunk[]; text?: string };
+    try {
+      output = await run(audio, {
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: true,
+        // An English-only model refuses `task` and `language`; only the
+        // multilingual one takes them.
+        ...(englishOnly ? {} : { language: (options.language || 'en').split('-')[0], task: 'transcribe' }),
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`The speech model stopped: ${detail}`);
+    }
+
+    let cues = cuesFromChunks(output.chunks ?? [], heardSeconds);
+    if (cues.length === 0 && output.text?.trim()) {
+      cues = [{ startMs: 0, endMs: Math.round(heardSeconds * 1000), text: output.text.trim() }];
+    }
+    if (cues.length === 0) {
+      throw new Error('No speech was found in that file. Captions stay empty.');
+    }
+
+    if (fixes.length > 0) {
+      cues = cues
+        .map((cue) => ({ ...cue, text: applyWordFixes(cue.text, fixes) }))
+        .filter((cue) => cue.text.trim());
+      if (cues.length === 0) {
+        throw new Error('No speech was found in that file after the word fixes. Captions stay empty.');
+      }
+    }
+
+    const text = cues
+      .map((cue) => cue.text.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ');
+    recordSubtitleRun({
+      ok: true,
+      model: modelChoice,
+      seconds: (Date.now() - startedAt) / 1_000,
+      cueCount: cues.length,
+      text,
     });
+
+    return {
+      cues,
+      heardSeconds: Math.round(heardSeconds),
+      truncated: (blob.size > 0 && heardSeconds >= MAX_TRANSCRIBE_SECONDS - 1) || false,
+    };
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`The speech model stopped: ${detail}`);
+    recordSubtitleRun({
+      ok: false,
+      model: modelChoice,
+      seconds: (Date.now() - startedAt) / 1_000,
+      cueCount: 0,
+      text: '',
+    });
+    throw error;
   }
-
-  let cues = cuesFromChunks(output.chunks ?? [], heardSeconds);
-  if (cues.length === 0 && output.text?.trim()) {
-    cues = [{ startMs: 0, endMs: Math.round(heardSeconds * 1000), text: output.text.trim() }];
-  }
-  if (cues.length === 0) {
-    throw new Error('No speech was found in that file. Captions stay empty.');
-  }
-
-  return {
-    cues,
-    heardSeconds: Math.round(heardSeconds),
-    truncated: (blob.size > 0 && heardSeconds >= MAX_TRANSCRIBE_SECONDS - 1) || false,
-  };
 }

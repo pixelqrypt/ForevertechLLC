@@ -37,6 +37,8 @@ import {
 import { hookFromCaption, sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { transcribeFile } from '@/lib/autoclip/transcribe';
 import { cuesInWindow } from '@/lib/autoclip/transcript';
+import { readSubtitleSettings } from '@/lib/autoclip/subtitle-settings';
+import { SubtitleUpgradePanel } from '../shared/SubtitleUpgradePanel';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { languageLabel } from '@/lib/autoclip/language';
 import { readBrandPrefs } from '@/lib/autoclip/brand-settings';
@@ -602,8 +604,12 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
           patch({ progress: beat === 0 ? 0.001 : 0.002 });
         }, 8_000);
         try {
+          const subtitleSettings = readSubtitleSettings();
           const heard = await transcribeFile(cut.raw, {
             language: speechLangRef.current,
+            model: subtitleSettings.model,
+            clean: subtitleSettings.clean,
+            fixes: subtitleSettings.fixes,
             onNote: (message) => {
               setSubtitleNote(message);
               beat = (beat + 1) % 2;
@@ -1781,6 +1787,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                       : 'This browser has no built-in translator, so live captions stay in the spoken language. Chrome and Edge 138 or newer have one.')}
                 </p>
               </div>
+
+              <SubtitleUpgradePanel />
 
               <div className="space-y-2 rounded-lg border p-2.5">
                 <Label className="text-xs">Captions and titles · automatic</Label>

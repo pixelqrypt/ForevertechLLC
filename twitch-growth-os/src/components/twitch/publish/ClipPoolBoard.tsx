@@ -25,6 +25,7 @@ import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ff
 import { MIN_CLIP_SECONDS, type BurnedInfo, type Cue } from '@/lib/autoclip/types';
 import { readClip } from '@/lib/autoclip/session';
 import { transcribeFile } from '@/lib/autoclip/transcribe';
+import { applyWordFixes, readSubtitleSettings } from '@/lib/autoclip/subtitle-settings';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { captionFromCues, clipCues, cuesFromText } from '@/lib/live/subtitles';
 import { saveStoredClip, storedClipBlob, type StoredLiveClip } from '@/lib/live/clip-store';
@@ -219,11 +220,15 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       // text is the last fallback so the cut never silently loses subtitles.
       let sourceCues: Cue[] = entry.clip?.cues ?? [];
       const sourceMs = Math.max(0, Math.round((shape?.seconds ?? entry.seconds) * 1_000));
+      const subtitleSettings = readSubtitleSettings();
       if (sourceCues.length === 0 && sourceMs > 0) {
         setCutDetail('Listening to the clip to write subtitles…');
         try {
           const heard = await transcribeFile(source, {
             language: readSetting('tgos.live.speech-lang.v1', 'en-US'),
+            model: subtitleSettings.model,
+            clean: subtitleSettings.clean,
+            fixes: subtitleSettings.fixes,
             onNote: setCutDetail,
           });
           sourceCues = heard.cues;
@@ -231,7 +236,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
           // The plain caption text below is the fallback.
         }
         if (sourceCues.length === 0 && caption) {
-          sourceCues = cuesFromText(caption, sourceMs);
+          sourceCues = cuesFromText(applyWordFixes(caption, subtitleSettings.fixes), sourceMs);
         }
         setCutDetail('');
       }

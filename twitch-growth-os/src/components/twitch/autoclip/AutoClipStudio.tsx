@@ -32,6 +32,8 @@ import { formatBytes, formatDuration, sourceKindLabel } from '@/lib/sources/url'
 import { detectFromAudio } from '@/lib/autoclip/detect';
 import { cuesInWindow, parseSubtitles } from '@/lib/autoclip/transcript';
 import { cuesToSrt, transcribeFile } from '@/lib/autoclip/transcribe';
+import { readSubtitleSettings } from '@/lib/autoclip/subtitle-settings';
+import { SubtitleUpgradePanel } from '../shared/SubtitleUpgradePanel';
 import {
   DEFAULT_SPOKEN_LANGUAGE,
   SPOKEN_LANGUAGE_KEY,
@@ -797,8 +799,12 @@ export function AutoClipStudio({
     setTranscribing(true);
     setTranscribeNote('');
     try {
+      const subtitleSettings = readSubtitleSettings();
       const result = await transcribeFile(blob, {
         language: speechLang,
+        model: subtitleSettings.model,
+        clean: subtitleSettings.clean,
+        fixes: subtitleSettings.fixes,
         onNote: setTranscribeNote,
       });
       setTranscript(cuesToSrt(result.cues));
@@ -1723,6 +1729,8 @@ export function AutoClipStudio({
                 </p>
               </div>
 
+              <SubtitleUpgradePanel />
+
               <div className="space-y-1.5 border-t pt-3">
                 <Label htmlFor="autoclip-transcript" className="text-xs">
                   Lines for this video (.srt, .vtt or plain text)
@@ -1764,7 +1772,7 @@ export function AutoClipStudio({
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   {transcribeNote ||
-                    'Hear this video: speech to text on this device with the free Whisper model. The first run downloads about 40 MB, then it works offline. Sound never leaves your computer.'}
+                    'Hear this video: speech to text on this device with the free Whisper model. The first run downloads the chosen model, then it works offline. Sound never leaves your computer.'}
                 </p>
                 <Textarea
                   id="autoclip-transcript"
