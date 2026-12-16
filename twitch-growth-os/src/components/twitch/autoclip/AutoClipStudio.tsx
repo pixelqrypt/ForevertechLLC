@@ -1650,8 +1650,8 @@ export function AutoClipStudio({
                 <span>
                   Listen to the video and write the captions and titles for me
                   <span className="block text-[11px] text-muted-foreground">
-                    The free Whisper model runs in this browser. The first run downloads about
-                    40 MB. Sound never leaves your computer.
+                    The free Whisper model runs in this browser. The first run downloads the model
+                    chosen in step 6 (about 40 to 250 MB). Sound never leaves your computer.
                   </span>
                 </span>
               </label>
