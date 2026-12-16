@@ -103,6 +103,54 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
     };
   }, []);
 
+  // An older build made a 59 s copy for Instagram only and kept the long clip
+  // beside it. Promote that copy to every chosen platform and drop the long
+  // clip, so the first auto-send after this update uses the right file.
+  useEffect(() => {
+    if (cuttingId) return;
+    const config = readAutoPublish();
+    if (config.platforms.length === 0) return;
+    const current = readPool();
+    for (const entry of current) {
+      const instagramOnly =
+        entry.onlyPlatforms?.length === 1 && entry.onlyPlatforms[0] === 'instagram';
+      if (!instagramOnly || !entry.clip || entry.verdict !== 'ready' || entry.seconds > 60) continue;
+      if (!entry.id.endsWith('-ig59')) continue;
+      const sourceId = entry.id.slice(0, -5);
+      if (!current.some((row) => row.id === sourceId)) continue;
+      const title = entry.clip.title.replace(/ · Instagram 59 s$/, ' · 59 s');
+      const clip = { ...entry.clip, title };
+      const decision = decide(
+        {
+          seconds: entry.seconds,
+          width: 720,
+          height: 1280,
+          bytes: clip.size,
+          metadata: liveClipMetadata(clip, '', config.privacy),
+        },
+        { platforms: config.platforms, recent: readHistory() },
+      );
+      if (
+        decision.verdict !== 'send' ||
+        config.platforms.some((platform) => !decision.destinations.includes(platform))
+      ) {
+        continue;
+      }
+      const row = entryFromDecision({
+        id: entry.id,
+        title,
+        seconds: entry.seconds,
+        kind: 'live',
+        decision,
+        clip,
+      });
+      replaceInPool(sourceId, row);
+      setPool(statusOf());
+      setEntries(readPool());
+      return;
+    }
+  }, [entries, cuttingId]);
+
   const word =
     entries.length === 0
       ? 'Pool is empty.'
