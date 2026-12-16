@@ -3,7 +3,7 @@
  * accuracy scores. The same panel is shown in Live and AutoClip, and every
  * transcription path reads the saved settings.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AudioLines, Gauge } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -44,6 +44,9 @@ export function SubtitleUpgradePanel() {
   const [last, setLast] = useState(() => readLastTranscript());
   const [reference, setReference] = useState('');
   const [scoreNote, setScoreNote] = useState('');
+  const uid = useId();
+  const fixesId = `${uid}-word-fixes`;
+  const correctId = `${uid}-correct-words`;
 
   useEffect(() => {
     const refresh = () => {
@@ -136,11 +139,11 @@ export function SubtitleUpgradePanel() {
       </label>
 
       <div className="space-y-1">
-        <Label htmlFor="subtitle-word-fixes" className="text-xs">
+        <Label htmlFor={fixesId} className="text-xs">
           Word fix list
         </Label>
         <Textarea
-          id="subtitle-word-fixes"
+          id={fixesId}
           value={fixText}
           onChange={(event) => {
             const nextText = event.target.value;
@@ -174,11 +177,11 @@ export function SubtitleUpgradePanel() {
         )}
 
         <div className="space-y-1">
-          <Label htmlFor="subtitle-correct-words" className="text-xs">
+          <Label htmlFor={correctId} className="text-xs">
             Correct words from the last clip
           </Label>
           <Textarea
-            id="subtitle-correct-words"
+            id={correctId}
             value={reference}
             onChange={(event) => setReference(event.target.value)}
             rows={2}
