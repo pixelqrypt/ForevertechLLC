@@ -7,8 +7,8 @@
  *
  * The Instagram Reels pool is shown on its own because Reels has its own
  * window: 3 to 60 seconds, 9:16, at least 720 pixels wide. A long or wide clip
- * stays in the shared pool for the other platforms, and one press cuts a
- * separate 59 second vertical copy for Instagram only.
+ * is replaced in the pool by one 59 second vertical cut that every chosen
+ * platform accepts, so auto-send sends the same file to all of them.
  */
 import { useEffect, useState } from 'react';
 import { Boxes, CheckCircle2, Clock, Film, Loader2, Scissors, Send, Trash2 } from 'lucide-react';
@@ -25,10 +25,9 @@ import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ff
 import { MIN_CLIP_SECONDS } from '@/lib/autoclip/types';
 import { readClip } from '@/lib/autoclip/session';
 import { saveStoredClip, storedClipBlob, type StoredLiveClip } from '@/lib/live/clip-store';
-import { liveClipMetadata } from '@/lib/publish/auto';
+import { liveClipMetadata, readAutoPublish } from '@/lib/publish/auto';
 import { decide, probeClip, readHistory } from '@/lib/publish/brain';
 import {
-  addToPool,
   clearPool,
   entryFromDecision,
   heldMessage,
@@ -38,10 +37,12 @@ import {
   poolStatus,
   readPool,
   reelsMessage,
+  replaceInPool,
   writeThreshold,
   type PoolEntry,
   type PoolStatus,
 } from '@/lib/publish/pool';
+import { platformLabel } from '@/lib/publish/platforms';
 import {
   INSTAGRAM_CUT_MS,
   instagramCutId,
@@ -77,9 +78,9 @@ function reelsRefusal(entry: PoolEntry): string | null {
 function stageText(stage: RenderStage | null, progress: number): string {
   const percent = Math.round(progress * 100);
   if (stage === 'engine') return 'Loading the video engine (32 MB, once)…';
-  if (stage === 'preparing') return 'Preparing the Instagram cut…';
-  if (stage === 'encoding') return `Cutting the Instagram copy… ${percent}%`;
-  return 'Starting the Instagram cut…';
+  if (stage === 'preparing') return 'Preparing the 59 s clip…';
+  if (stage === 'encoding') return `Cutting the 59 s clip… ${percent}%`;
+  return 'Starting the 59 s cut…';
 }
 
 export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipPoolBoardProps) {
@@ -114,14 +115,14 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
 
   /**
    * Cuts the last 59.0 s of one refused clip into a new vertical 9:16 file and
-   * adds it to the pool for Instagram only. The original clip is not changed,
-   * so it can still go to YouTube and Facebook.
+   * replaces the long clip in the pool with it. The new file is checked for
+   * every chosen platform, so auto-send sends the same file to all of them.
    */
-  async function makeInstagramCut(entry: PoolEntry) {
+  async function makeUniversalCut(entry: PoolEntry) {
     if (cuttingId) return;
     if (!ffmpegSupported()) {
       toast.error(
-        'This browser cannot run WebAssembly workers, so it cannot cut the Instagram copy. Use Chrome, Edge, Firefox or Opera on a computer.',
+        'This browser cannot run WebAssembly workers, so it cannot cut the 59 s clip. Use Chrome, Edge, Firefox or Opera on a computer.',
       );
       return;
     }
@@ -132,7 +133,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       const source =
         entry.kind === 'live' ? await storedClipBlob(entry.id) : await readClip(entry.id);
       if (!source) {
-        toast.error('The clip file is not on this device, so the Instagram copy cannot be cut.');
+        toast.error('The clip file is not on this device, so the 59 s clip cannot be cut.');
         return;
       }
       const shape = await probeClip(source);
@@ -176,15 +177,15 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       }
 
       const id = instagramCutId(entry.id);
-      const baseTitle = entry.title.replace(/ · Instagram 59 s$/, '');
+      const baseTitle = entry.title.replace(/ · (?:Instagram )?59 s$/, '');
       const caption =
         entry.kind === 'live' ? entry.clip?.caption ?? '' : entry.job?.caption ?? '';
       const note = window.trimmedStart
-        ? `Instagram cut: last ${(window.durationMs / 1_000).toFixed(1)} s of the clip, 9:16.`
-        : `Instagram cut: ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`;
+        ? `59 s cut for every platform: last ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`
+        : `59 s cut for every platform: ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`;
       const clip: StoredLiveClip = {
         id,
-        title: `${baseTitle} · Instagram 59 s`,
+        title: `${baseTitle} · 59 s`,
         caption,
         createdAt: Date.now(),
         seconds: Math.max(MIN_CLIP_SECONDS, Math.min(60, Math.round(madeSeconds))),
@@ -195,21 +196,35 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       const saved = await saveStoredClip(clip, cut);
       if (!saved) {
         toast.error(
-          'This browser would not store the Instagram cut, so it cannot join the pool. Free some storage and try again.',
+          'This browser would not store the 59 s clip, so it cannot join the pool. Free some storage and try again.',
         );
         return;
       }
 
+      const config = readAutoPublish();
+      const targetPlatforms =
+        config.platforms.length > 0
+          ? config.platforms
+          : [...new Set([...entry.destinations, ...entry.refused.map((row) => row.platform)])];
       const decision = decide(
         {
           seconds: madeSeconds,
           width: madeWidth,
           height: madeHeight,
           bytes: cut.size,
-          metadata: liveClipMetadata(clip, '', 'public'),
+          metadata: liveClipMetadata(clip, '', config.privacy),
         },
-        { platforms: ['instagram'], recent: readHistory() },
+        { platforms: targetPlatforms, recent: readHistory() },
       );
+      const missed = targetPlatforms.filter(
+        (platform) => !decision.destinations.includes(platform),
+      );
+      if (decision.verdict !== 'send' || missed.length > 0) {
+        toast.error(
+          `The 59 s clip is not ready for ${missed.map(platformLabel).join(', ') || 'the chosen platforms'}: ${decision.reasons[0] ?? decision.headline}`,
+        );
+        return;
+      }
       const row = entryFromDecision({
         id,
         title: clip.title,
@@ -217,25 +232,20 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         kind: 'live',
         decision,
         clip,
-        onlyPlatforms: ['instagram'],
       });
-      addToPool(row);
+      // Replace the long clip in one write, so auto-send can never pick the
+      // old 81 s file or send the copy to Instagram alone.
+      replaceInPool(entry.id, row);
       setPool(statusOf());
       setEntries(readPool());
-      if (row.verdict === 'ready' && decision.destinations.includes('instagram')) {
-        toast.success(
-          `Instagram cut ready: ${madeWidth}×${madeHeight}, ${madeSeconds.toFixed(1)} s. It is in the Instagram Reels pool.`,
-        );
-      } else {
-        toast.error(
-          `The Instagram cut is not ready: ${decision.reasons[0] ?? decision.headline}`,
-        );
-      }
+      toast.success(
+        `59 s clip ready: ${madeWidth}×${madeHeight}, ${madeSeconds.toFixed(1)} s. It replaces the long clip in the pool for ${decision.destinations.map(platformLabel).join(', ')}. Auto-send sends it to them together.`,
+      );
     } catch (error) {
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : 'The Instagram cut failed. The original clip is unchanged.',
+          : 'The 59 s cut failed. The original clip is unchanged.',
       );
     } finally {
       setCuttingId(null);
@@ -281,9 +291,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         </div>
         <p className="text-muted-foreground">{reelsMessage(pool.reels)}</p>
         <p className="text-muted-foreground">
-          Instagram takes 3 to 60 s, 9:16 and at least 720 px wide. The button cuts a separate{' '}
-          {INSTAGRAM_CUT_MS / 1_000} s vertical copy for Instagram only. The original clip stays
-          for YouTube and Facebook.
+          Instagram takes 3 to 60 s, 9:16 and at least 720 px wide. The button cuts a{' '}
+          {INSTAGRAM_CUT_MS / 1_000} s vertical file for every platform you chose and replaces the
+          long clip in the pool. Auto-send then sends that one file to all of them together.
         </p>
 
         {reelsReady.length > 0 ? (
@@ -324,7 +334,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                         size="sm"
                         variant="outline"
                         className="h-7 px-2 text-[11px]"
-                        onClick={() => void makeInstagramCut(entry)}
+                        onClick={() => void makeUniversalCut(entry)}
                         disabled={cuttingId !== null}
                       >
                         {busy ? (
@@ -335,8 +345,8 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                         {busy
                           ? 'Cutting…'
                           : hasCopy
-                            ? 'Remake 59 s Instagram cut'
-                            : 'Cut 59 s for Instagram'}
+                            ? 'Remake 59 s clip for all platforms'
+                            : 'Make 59 s clip for all platforms'}
                       </Button>
                     ) : null}
                   </div>

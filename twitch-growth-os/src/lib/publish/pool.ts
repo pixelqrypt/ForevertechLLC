@@ -228,6 +228,13 @@ export function addToPool(entry: PoolEntry): PoolEntry[] {
   return readPool();
 }
 
+/** Replaces one pool clip with another in one write and one event. */
+export function replaceInPool(removeId: string, entry: PoolEntry): PoolEntry[] {
+  const list = readPool().filter((row) => row.id !== removeId && row.id !== entry.id);
+  writePool([entry, ...list]);
+  return readPool();
+}
+
 export function removeFromPool(id: string): void {
   const list = readPool();
   if (!list.some((row) => row.id === id)) return;

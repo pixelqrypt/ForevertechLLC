@@ -147,6 +147,54 @@ describe('relay posting', () => {
     expect(row.message).toContain('INSTAGRAM_BUSINESS_ID');
   });
 
+  it('starts Facebook and Instagram together for one clip', async () => {
+    vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
+    vi.stubEnv('FACEBOOK_PAGE_ID', '123');
+    vi.stubEnv('FACEBOOK_PAGE_TOKEN', 'page-token');
+    vi.stubEnv('INSTAGRAM_BUSINESS_ID', 'igbiz');
+    const events = [];
+    vi.stubGlobal('fetch', async (url) => {
+      const href = String(url);
+      if (href.includes('/videos')) {
+        events.push('facebook-start');
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        events.push('facebook-end');
+        return new Response(JSON.stringify({ id: 'fb-par' }), { status: 200 });
+      }
+      if (href.includes('/igbiz/media')) {
+        events.push('instagram-start');
+        return new Response(JSON.stringify({ id: 'c-par' }), { status: 200 });
+      }
+      if (href.includes('/c-par')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 });
+      }
+      if (href.includes('/media_publish')) {
+        return new Response(JSON.stringify({ id: 'igp' }), { status: 200 });
+      }
+      if (href.includes('fields=permalink')) {
+        return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/par/' }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ id: '123', name: 'My Page' }), { status: 200 });
+    });
+
+    const response = await call(
+      request({
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: {
+          platforms: ['facebook', 'instagram'],
+          fileUrl: 'https://example.com/clip.mp4',
+          metadata: { title: 'Clip', description: 'A cut', tags: [] },
+        },
+      }),
+    );
+
+    expect(response.json().results.every((row) => row.ok)).toBe(true);
+    expect(events.indexOf('instagram-start')).toBeLessThan(events.indexOf('facebook-end'));
+  }, 15_000);
+
   it('does not claim a platform it has not wired', async () => {
     vi.stubEnv('SOCIAL_RELAY_TOKEN', 'tok');
     vi.stubEnv('TIKTOK_CLIENT_KEY', 'k');

@@ -25,7 +25,13 @@ import {
   sendLiveClip,
   type AutoPublishConfig,
 } from '@/lib/publish/auto';
-import { finishSend, patchSend, sendDestinations, startSend } from '@/lib/publish/activity';
+import {
+  finishSend,
+  markDestinations,
+  patchSend,
+  sendDestinations,
+  startSend,
+} from '@/lib/publish/activity';
 import {
   markSending,
   POOL_EVENT,
@@ -189,6 +195,7 @@ export function Studio({
         try {
           const outcome = await pacedSend(sendConfig, async () => {
             patchSend(activityId, { stage: 'sending', progress: 0 });
+            markDestinations(activityId, sendConfig.platforms, 'sending');
             const sent = await sendLiveClip(clip, blob, sendConfig, {
               channel,
               accessToken: readYouTubeToken(),

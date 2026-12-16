@@ -240,8 +240,9 @@ export async function planLiveClip(
 }
 
 /**
- * Sends one clip to every destination that can take it, and reports the rest
- * with the number that refuses them.
+ * Sends one clip to every destination that can take it, at the same time, and
+ * reports the rest with the number that refuses them. YouTube uploads while
+ * the relay posts the same file to Facebook and Instagram.
  */
 export async function sendLiveClip(
   clip: StoredLiveClip,
@@ -278,38 +279,51 @@ export async function sendLiveClip(
   );
   const allowed = rooms.allowed;
 
+  // YouTube and the relay start together, so one clip goes to every platform
+  // in one send instead of waiting for one platform to finish first.
+  const tasks: Promise<PublishResult[]>[] = [];
+
   if (config.platforms.includes('youtube') && allowed.includes('youtube')) {
-    const token = options.accessToken ?? readYouTubeToken();
-    if (!token) {
-      results.push({
-        platform: 'youtube',
-        ok: false,
-        message:
-          'YouTube is not connected here (or the sign-in expired). Press Connect YouTube under “1 · Where clips go”, then send again.',
-      });
-    } else {
-      try {
-        const uploaded = await uploadToYouTube({
-          accessToken: token,
-          file: blob,
-          metadata,
-          onProgress: options.onProgress,
-        });
-        results.push({
-          platform: 'youtube',
-          ok: true,
-          id: uploaded.videoId,
-          url: uploaded.url,
-          message: 'Uploaded to YouTube.',
-        });
-      } catch (error) {
-        results.push({
-          platform: 'youtube',
-          ok: false,
-          message: error instanceof Error ? error.message : 'YouTube refused the upload.',
-        });
-      }
-    }
+    tasks.push(
+      (async (): Promise<PublishResult[]> => {
+        const token = options.accessToken ?? readYouTubeToken();
+        if (!token) {
+          return [
+            {
+              platform: 'youtube',
+              ok: false,
+              message:
+                'YouTube is not connected here (or the sign-in expired). Press Connect YouTube under “1 · Where clips go”, then send again.',
+            },
+          ];
+        }
+        try {
+          const uploaded = await uploadToYouTube({
+            accessToken: token,
+            file: blob,
+            metadata,
+            onProgress: options.onProgress,
+          });
+          return [
+            {
+              platform: 'youtube',
+              ok: true,
+              id: uploaded.videoId,
+              url: uploaded.url,
+              message: 'Uploaded to YouTube.',
+            },
+          ];
+        } catch (error) {
+          return [
+            {
+              platform: 'youtube',
+              ok: false,
+              message: error instanceof Error ? error.message : 'YouTube refused the upload.',
+            },
+          ];
+        }
+      })(),
+    );
   }
 
   const relayed = learnedSequence(
@@ -317,17 +331,23 @@ export async function sendLiveClip(
     learnSummary(),
   );
   if (relayed.length > 0) {
-    try {
-      const relayResults = await postClipToRelay(
-        { endpoint: SITE_RELAY_ENDPOINT, token: config.relayToken || undefined },
-        { fileName, file: blob, metadata, platforms: relayed },
-      );
-      results.push(...relayResults);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
-      results.push(...relayed.map((platform) => ({ platform, ok: false, message })));
-    }
+    tasks.push(
+      (async (): Promise<PublishResult[]> => {
+        try {
+          return await postClipToRelay(
+            { endpoint: SITE_RELAY_ENDPOINT, token: config.relayToken || undefined },
+            { fileName, file: blob, metadata, platforms: relayed },
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'The relay rejected the upload.';
+          return relayed.map((platform) => ({ platform, ok: false, message }));
+        }
+      })(),
+    );
   }
+
+  const settled = await Promise.all(tasks);
+  for (const part of settled) results.push(...part);
 
   // An accepted post fills the platform's own window, so it is counted here.
   for (const row of results) if (row.ok) notePost(row.platform);

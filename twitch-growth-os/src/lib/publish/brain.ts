@@ -128,7 +128,7 @@ export function lengthRefusal(limit: PlatformLimit, rawSeconds: number): string 
   if (limit.maxSeconds !== undefined && seconds > limit.maxSeconds) {
     const fix =
       limit.id === 'instagram'
-        ? ' Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.'
+        ? ' Open Clip pool and press “Make 59 s clip for all platforms” to make one that fits.'
         : '';
     return `This clip is ${secondsLabel(seconds)}. ${limit.label} takes ${secondsLabel(
       limit.maxSeconds,

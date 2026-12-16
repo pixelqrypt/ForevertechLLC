@@ -872,77 +872,77 @@ export default async function handler(request, response) {
   }
 
   const metadata = body.metadata && typeof body.metadata === 'object' ? body.metadata : {};
-  const results = [];
 
-  for (const platform of requested) {
-    if (!WIRED.has(platform)) {
-      const missing = missingFor(platform, config);
-      results.push({
-        platform,
-        ok: false,
-        message:
-          missing.length > 0
-            ? `${platform} needs ${missing.join(', ')}. This relay posts to Facebook and Instagram only.`
-            : `${platform} is not wired in this relay yet. It posts to Facebook and Instagram only.`,
-      });
-      continue;
-    }
-
-    const target = person
-      ? personTarget(platform, config, accounts, personToken)
-      : { config, token: '', missing: [] };
-    if (person && target.missing?.length) {
-      results.push({
-        platform,
-        ok: false,
-        message: `That login needs ${target.missing.join(', ')}. Connect Facebook & Instagram again and pick the Page, then post.`,
-      });
-      continue;
-    }
-    if (!person) {
-      const missing = missingFor(platform, config);
-      if (missing.length > 0) {
-        results.push({
+  // Every platform starts at the same time. Facebook does not wait for
+  // Instagram, and Instagram does not wait for Facebook.
+  const results = await Promise.all(
+    requested.map(async (platform) => {
+      if (!WIRED.has(platform)) {
+        const missing = missingFor(platform, config);
+        return {
           platform,
           ok: false,
-          message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
-        });
-        continue;
+          message:
+            missing.length > 0
+              ? `${platform} needs ${missing.join(', ')}. This relay posts to Facebook and Instagram only.`
+              : `${platform} is not wired in this relay yet. It posts to Facebook and Instagram only.`,
+        };
       }
-    }
-    const active = target.config;
 
-    try {
-      const resolved = await pageTokenFor(active);
-      const posted =
-        platform === 'facebook'
-          ? await postFacebook(active, { fileUrl, metadata, token: resolved.token })
-          : await postInstagram(active, {
-              fileUrl,
-              metadata,
-              token: resolved.token,
-              // Only Instagram uses this: it resumes a container the relay
-              // already made, so a slow upload is not sent twice.
-              containerId: platform === 'instagram' ? body.instagramContainer : '',
-            });
-      results.push({
-        platform,
-        ok: true,
-        id: posted.id,
-        url: posted.url || undefined,
-        message: platform === 'facebook' ? 'Posted to the Facebook Page.' : 'Posted to Instagram Reels.',
-      });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'The post failed.';
-      const pending = String(error?.pendingContainerId || '');
-      results.push({
-        platform,
-        ok: false,
-        ...(pending ? { pending: true, containerId: pending } : {}),
-        message: platform === 'facebook' ? facebookHint(detail, error?.code) : detail,
-      });
-    }
-  }
+      const target = person
+        ? personTarget(platform, config, accounts, personToken)
+        : { config, token: '', missing: [] };
+      if (person && target.missing?.length) {
+        return {
+          platform,
+          ok: false,
+          message: `That login needs ${target.missing.join(', ')}. Connect Facebook & Instagram again and pick the Page, then post.`,
+        };
+      }
+      if (!person) {
+        const missing = missingFor(platform, config);
+        if (missing.length > 0) {
+          return {
+            platform,
+            ok: false,
+            message: `Not set up: add ${missing.join(', ')} in Vercel, then redeploy.`,
+          };
+        }
+      }
+      const active = target.config;
+
+      try {
+        const resolved = await pageTokenFor(active);
+        const posted =
+          platform === 'facebook'
+            ? await postFacebook(active, { fileUrl, metadata, token: resolved.token })
+            : await postInstagram(active, {
+                fileUrl,
+                metadata,
+                token: resolved.token,
+                // Only Instagram uses this: it resumes a container the relay
+                // already made, so a slow upload is not sent twice.
+                containerId: platform === 'instagram' ? body.instagramContainer : '',
+              });
+        return {
+          platform,
+          ok: true,
+          id: posted.id,
+          url: posted.url || undefined,
+          message: platform === 'facebook' ? 'Posted to the Facebook Page.' : 'Posted to Instagram Reels.',
+        };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'The post failed.';
+        const pending = String(error?.pendingContainerId || '');
+        return {
+          platform,
+          ok: false,
+          ...(pending ? { pending: true, containerId: pending } : {}),
+          message: platform === 'facebook' ? facebookHint(detail, error?.code) : detail,
+        };
+      }
+    }),
+  );
 
   if (results.every((row) => row.ok)) await removeTemporary(fileUrl, config);
   sendJson(response, 200, { results });

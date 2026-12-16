@@ -18,6 +18,7 @@ import {
   readyCount,
   releaseList,
   removeFromPool,
+  replaceInPool,
   unmarkSending,
   writeThreshold,
 } from './pool';
@@ -108,6 +109,14 @@ describe('the pool list', () => {
     expect(readPool().map((row) => row.id)).toEqual(['b']);
     clearPool();
     expect(readPool()).toEqual([]);
+  });
+
+  it('replaces a long clip with its 59 second copy in one write', () => {
+    addToPool(entry('a'));
+    addToPool(entry('b'));
+    replaceInPool('a', entry('a-ig59'));
+    expect(readPool().map((row) => row.id)).toEqual(['a-ig59', 'b']);
+    expect(readPool()).toHaveLength(2);
   });
 
   it('ignores junk in storage', () => {
@@ -241,7 +250,7 @@ describe('the Instagram Reels pool', () => {
       {
         platform: 'instagram',
         message:
-          'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.',
+          'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Make 59 s clip for all platforms” to make one that fits.',
       },
     ]);
     expect(row.verdict).toBe('ready');
@@ -270,7 +279,7 @@ describe('the Instagram Reels pool', () => {
     const [row] = readPool();
     expect(row.verdict).toBe('hold');
     expect(row.reasons).toContain(
-      'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.',
+      'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Make 59 s clip for all platforms” to make one that fits.',
     );
   });
 
