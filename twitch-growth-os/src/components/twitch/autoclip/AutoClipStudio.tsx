@@ -88,7 +88,12 @@ import { platformLabel } from '@/lib/publish/platforms';
 import { postIssues, tidyMetadata } from '@/lib/publish/check';
 import { uploadToYouTube } from '@/lib/publish/youtube';
 import { postClipToRelay } from '@/lib/publish/relay';
-import { pacedSend, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import {
+  pacedSend,
+  readyPlatformsFromStorage,
+  youtubeTokenReady,
+  type AutoPublishConfig,
+} from '@/lib/publish/auto';
 import { learnedSequence, learnSummary, pickForToday, recordLearned } from '@/lib/publish/learn';
 import { filterByRoom, notePost } from '@/lib/publish/limits';
 import {
@@ -110,7 +115,7 @@ import {
   unmarkSending,
 } from '@/lib/publish/pool';
 import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
-import type { PublishPlatform, PublishResult } from '@/lib/publish/types';
+import type { PublishResult } from '@/lib/publish/types';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { LanguagePicker } from '../shared/LanguagePicker';
@@ -1408,55 +1413,9 @@ export function AutoClipStudio({
               {detecting ? <Progress value={detectProgress * 100} /> : null}
 
               {targets.enabled ? (
-                <div className="space-y-2 rounded-lg border p-2.5">
-                  <Label className="text-xs">
-                    Spacing (so the platforms keep accepting posts)
-                  </Label>
-                  <div className="flex flex-wrap gap-2">
-                    <div className="w-40">
-                      <Select
-                        value={String(targets.gapMinutes)}
-                        onValueChange={(value) =>
-                          onChangeTargets({ ...targets, gapMinutes: Number(value) })
-                        }
-                      >
-                        <SelectTrigger className="h-9">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="5">5 min apart</SelectItem>
-                          <SelectItem value="10">10 min apart</SelectItem>
-                          <SelectItem value="20">20 min apart</SelectItem>
-                          <SelectItem value="30">30 min apart</SelectItem>
-                          <SelectItem value="60">60 min apart</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="w-44">
-                      <Select
-                        value={String(targets.perDay)}
-                        onValueChange={(value) =>
-                          onChangeTargets({ ...targets, perDay: Number(value) })
-                        }
-                      >
-                        <SelectTrigger className="h-9">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="2">2 clips a day</SelectItem>
-                          <SelectItem value="3">3 clips a day</SelectItem>
-                          <SelectItem value="4">4 clips a day</SelectItem>
-                          <SelectItem value="6">6 clips a day</SelectItem>
-                          <SelectItem value="8">8 clips a day</SelectItem>
-                          <SelectItem value="12">12 clips a day</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {`Used today: ${spacingNow.used} of ${spacingNow.limit}. The next clip waits until ${formatSlotTime(spacingNow.nextAt)}. Each platform's own daily cap is checked before a post.`}
-                  </p>
-                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {`Auto-send is on: one post every ${targets.gapMinutes} min, up to ${targets.perDay} a day. Change this in “1 · Where clips go”. Used today: ${spacingNow.used} of ${spacingNow.limit}.`}
+                </p>
               ) : null}
             </CardContent>
           </Card>
@@ -2368,16 +2327,21 @@ export function AutoClipStudio({
             poolReady: poolStatus().ready,
             poolThreshold: poolStatus().threshold,
           }}
-          onEnableAutosend={() =>
+          onEnableAutosend={() => {
+            const ready = readyPlatformsFromStorage();
+            if (ready.length === 0) {
+              toast.error(
+                'Connect YouTube or Facebook & Instagram under “1 · Where clips go” first.',
+              );
+              return;
+            }
+            const selected = targets.platforms.filter((platform) => ready.includes(platform));
             onChangeTargets({
               ...targets,
               enabled: true,
-              platforms:
-                targets.platforms.length > 0
-                  ? targets.platforms
-                  : (['youtube'] as PublishPlatform[]),
-            })
-          }
+              platforms: selected.length > 0 ? selected : ready,
+            });
+          }}
           onClose={() => setPreview(null)}
         />
       ) : null}

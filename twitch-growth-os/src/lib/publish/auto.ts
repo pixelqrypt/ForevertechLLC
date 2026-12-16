@@ -13,6 +13,7 @@
  * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
+import { readMetaAccount, savedInstagramId } from '@/lib/connections/meta-oauth';
 import { tagsFromCaption } from '@/lib/autoclip/plan';
 import {
   finishSend,
@@ -65,7 +66,7 @@ export interface AutoPublishConfig {
 
 export const DEFAULT_AUTO_PUBLISH: AutoPublishConfig = {
   enabled: false,
-  platforms: ['youtube'],
+  platforms: [],
   privacy: 'public',
   relayEndpoint: SITE_RELAY_ENDPOINT,
   relayToken: '',
@@ -95,13 +96,16 @@ function writeObject(key: string, value: unknown): void {
   }
 }
 
-export function readAutoPublish(): AutoPublishConfig {
-  const stored = readObject(AUTO_PUBLISH_KEY);
-  const platforms = Array.isArray(stored.platforms)
-    ? (stored.platforms as unknown[]).filter(
-        (id): id is PublishPlatform => typeof id === 'string' && PLATFORM_IDS.has(id as PublishPlatform),
-      )
-    : DEFAULT_AUTO_PUBLISH.platforms;
+/** Fills every missing field, so an older saved setting can never crash the tab. */
+export function normalizeAutoPublish(value: unknown): AutoPublishConfig {
+  const stored = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const rawPlatforms = Array.isArray(stored.platforms) ? stored.platforms : [];
+  const platforms: PublishPlatform[] = [];
+  for (const id of rawPlatforms) {
+    if (typeof id !== 'string' || !PLATFORM_IDS.has(id as PublishPlatform)) continue;
+    if (platforms.includes(id as PublishPlatform)) continue;
+    platforms.push(id as PublishPlatform);
+  }
   const limits = clampLimits({
     gapMinutes:
       typeof stored.gapMinutes === 'number' ? stored.gapMinutes : DEFAULT_AUTO_PUBLISH.gapMinutes,
@@ -120,8 +124,56 @@ export function readAutoPublish(): AutoPublishConfig {
   };
 }
 
+export function readAutoPublish(): AutoPublishConfig {
+  return normalizeAutoPublish(readObject(AUTO_PUBLISH_KEY));
+}
+
 export function writeAutoPublish(config: AutoPublishConfig): void {
-  writeObject(AUTO_PUBLISH_KEY, config);
+  writeObject(AUTO_PUBLISH_KEY, normalizeAutoPublish(config));
+}
+
+export interface ReadyInput {
+  youtubeReady: boolean;
+  facebookPageId?: string;
+  instagramId?: string;
+  /** A saved site relay token lets the server's own account post. */
+  siteToken?: boolean;
+}
+
+/** The destinations this browser can post to right now, in card order. */
+export function readyDestinations(input: ReadyInput): PublishPlatform[] {
+  const out: PublishPlatform[] = [];
+  if (input.youtubeReady) out.push('youtube');
+  if (String(input.facebookPageId || '').trim() || input.siteToken) out.push('facebook');
+  if (String(input.instagramId || '').trim() || input.siteToken) out.push('instagram');
+  return out;
+}
+
+/** Reads the saved sign-ins and returns the destinations auto-send can use now. */
+export function readyPlatformsFromStorage(): PublishPlatform[] {
+  const config = readAutoPublish();
+  const meta = readMetaAccount();
+  return readyDestinations({
+    youtubeReady: Boolean(readYouTubeToken()),
+    facebookPageId: meta?.pageId,
+    instagramId: savedInstagramId() || meta?.instagramId,
+    siteToken: config.relayToken.trim().length > 0,
+  });
+}
+
+/**
+ * Keeps auto-send aimed at the destinations that can really post. An expired
+ * sign-in or a disconnected platform is dropped, and if nothing selected is
+ * ready any more the ready ones take its place.
+ */
+export function effectiveAutoConfig(config: AutoPublishConfig): AutoPublishConfig {
+  if (!config.enabled) return config;
+  const ready = readyPlatformsFromStorage();
+  if (ready.length === 0) return config;
+  const kept = config.platforms.filter((platform) => ready.includes(platform));
+  if (kept.length === config.platforms.length) return config;
+  if (kept.length > 0) return { ...config, platforms: kept };
+  return { ...config, platforms: ready };
 }
 
 /** What has already been sent, keyed by clip id. */
@@ -425,7 +477,7 @@ export async function autoPublishClip(
   blob: Blob,
   options: SendOptions = {},
 ): Promise<AutoPublishOutcome> {
-  const config = readAutoPublish();
+  const config = effectiveAutoConfig(readAutoPublish());
   if (!config.enabled || config.platforms.length === 0) return { kind: 'off' };
   // The check runs before a slot is taken: a clip that no platform can take
   // must not spend one of the day's posts.

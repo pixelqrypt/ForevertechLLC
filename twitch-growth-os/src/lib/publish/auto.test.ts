@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_AUTO_PUBLISH, sendLiveClip } from './auto';
+import {
+  AUTO_PUBLISH_KEY,
+  DEFAULT_AUTO_PUBLISH,
+  normalizeAutoPublish,
+  readAutoPublish,
+  readyDestinations,
+  sendLiveClip,
+} from './auto';
 import { uploadToYouTube } from './youtube';
 import { postClipToRelay } from './relay';
 import type { StoredLiveClip } from '@/lib/live/clip-store';
@@ -25,6 +32,34 @@ const blob = new File([new Uint8Array(12)], 'clip.mp4', { type: 'video/mp4' });
 afterEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+});
+
+describe('auto-send setup', () => {
+  it('fills missing fields in an older saved setting', () => {
+    window.localStorage.setItem(
+      AUTO_PUBLISH_KEY,
+      JSON.stringify({ enabled: true, platforms: ['youtube', 'tiktok', 'youtube', 'bad'] }),
+    );
+    const config = readAutoPublish();
+    expect(config.platforms).toEqual(['youtube', 'tiktok']);
+    expect(config.relayEndpoint).toBe('/api/social');
+    expect(config.relayToken).toBe('');
+    expect(config.gapMinutes).toBe(20);
+    expect(config.perDay).toBe(6);
+    expect(config.privacy).toBe('public');
+  });
+
+  it('lists every connected destination that can post now', () => {
+    expect(readyDestinations({ youtubeReady: false })).toEqual([]);
+    expect(readyDestinations({ youtubeReady: true, facebookPageId: 'page-1' })).toEqual([
+      'youtube',
+      'facebook',
+    ]);
+    expect(
+      readyDestinations({ youtubeReady: false, instagramId: 'ig-1', siteToken: true }),
+    ).toEqual(['facebook', 'instagram']);
+    expect(normalizeAutoPublish(null)).toEqual(DEFAULT_AUTO_PUBLISH);
+  });
 });
 
 describe('sendLiveClip', () => {

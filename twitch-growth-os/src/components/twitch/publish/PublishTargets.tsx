@@ -59,14 +59,28 @@ import {
   type MetaAccount,
 } from '@/lib/connections/meta-oauth';
 import { signInWithGoogle } from '@/lib/connections/signin';
-import { writeAutoPublish, youtubeTokenReady, type AutoPublishConfig } from '@/lib/publish/auto';
+import {
+  normalizeAutoPublish,
+  readyDestinations,
+  writeAutoPublish,
+  youtubeTokenReady,
+  type AutoPublishConfig,
+} from '@/lib/publish/auto';
 import { PLATFORMS, platformLabel } from '@/lib/publish/platforms';
 import { PLATFORM_LIMITS } from '@/lib/publish/brain';
+import { POOL_EVENT, readThreshold } from '@/lib/publish/pool';
 import type { Privacy, PublishPlatform } from '@/lib/publish/types';
 import { errorText } from '@/lib/utils';
 import type { YouTubeCredentials } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote } from '@/components/twitch/shared/shared';
+
+interface RelayStatus {
+  ok?: boolean;
+  switchedOn?: boolean;
+  platforms?: Record<string, { ready?: boolean; missing?: string[] }>;
+  upload?: { ready?: boolean };
+}
 
 interface PublishTargetsProps {
   config: AutoPublishConfig;
@@ -98,6 +112,11 @@ export function PublishTargets({
   const [appIdError, setAppIdError] = useState('');
   /** The id box is hidden once an id works, so it can be opened to fix a typo. */
   const [showAppId, setShowAppId] = useState(false);
+  /** The site relay token typed here stays in this browser only. */
+  const [siteTokenDraft, setSiteTokenDraft] = useState(() => config.relayToken || '');
+  const [poolMin, setPoolMin] = useState(() => readThreshold());
+  const [relayStatus, setRelayStatus] = useState<RelayStatus | null>(null);
+  const [relayError, setRelayError] = useState('');
 
   // The Facebook button sends this whole page to Facebook, so the answer comes
   // back in the address. Read it once, tidy the address bar, keep the account.
@@ -122,9 +141,29 @@ export function PublishTargets({
       .then((account) => {
         setMeta(account);
         const page = account.pages.find((item) => item.id === account.pageId);
+        // A connected destination joins auto-send at once, so the switch below
+        // does not stay aimed at an account that is not connected.
+        const nextPlatforms = [...config.platforms];
+        const added: PublishPlatform[] = [];
+        if (account.pageId && !nextPlatforms.includes('facebook')) {
+          nextPlatforms.push('facebook');
+          added.push('facebook');
+        }
+        const ig = account.instagramId || savedInstagramId();
+        if (ig && !nextPlatforms.includes('instagram')) {
+          nextPlatforms.push('instagram');
+          added.push('instagram');
+        }
+        if (added.length > 0) applyConfig({ ...config, platforms: nextPlatforms });
         toast.success(
           page
-            ? `Connected to ${page.name}.${account.instagramId ? ' Instagram is ready.' : ''}`
+            ? `Connected to ${page.name}.${
+                added.length > 0
+                  ? ` Added ${added.map(platformLabel).join(' and ')} to auto-send.`
+                  : account.instagramId
+                    ? ' Instagram is ready.'
+                    : ''
+              }`
             : 'Facebook connected.',
         );
       })
@@ -146,11 +185,100 @@ export function PublishTargets({
     return false;
   }
 
+  const readyNow = readyDestinations({
+    youtubeReady,
+    facebookPageId: meta?.pageId,
+    instagramId: igDraft || meta?.instagramId,
+    siteToken: savedSiteToken,
+  });
+  const readyKey = readyNow.join(',');
+
+  /** Every auto-send change goes through here, so the card and other tabs agree. */
+  function applyConfig(next: AutoPublishConfig) {
+    const clean = normalizeAutoPublish(next);
+    writeAutoPublish(clean);
+    onChange(clean);
+  }
+
+  // Keep the saved selection linked to the destinations that can post right now.
+  useEffect(() => {
+    if (!config.enabled) return;
+    const ready = readyKey ? (readyKey.split(',') as PublishPlatform[]) : [];
+    const kept = config.platforms.filter((id) => ready.includes(id));
+    let platforms = kept;
+    if (kept.length === 0 && config.platforms.length > 0 && ready.length > 0) platforms = ready;
+    if (
+      platforms.length === config.platforms.length &&
+      platforms.every((id, index) => id === config.platforms[index])
+    ) {
+      return;
+    }
+    applyConfig({ ...config, platforms });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.enabled, config.platforms, readyKey]);
+
+  useEffect(() => {
+    const refresh = () => setPoolMin(readThreshold());
+    window.addEventListener(POOL_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener(POOL_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+
+  // Shows what the site's own posting service has switched on. The route
+  // returns readiness and missing names only, never a value.
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15_000);
+    fetch('/api/social', { headers: { Accept: 'application/json' }, signal: controller.signal })
+      .then(async (response) => {
+        const text = await response.text().catch(() => '');
+        let payload: RelayStatus & { message?: string } = {};
+        try {
+          payload = text ? (JSON.parse(text) as RelayStatus & { message?: string }) : {};
+        } catch {
+          payload = {};
+        }
+        if (!response.ok) {
+          throw new Error(payload.message || `The posting service answered ${response.status}.`);
+        }
+        return payload;
+      })
+      .then((payload) => {
+        if (alive) setRelayStatus(payload);
+      })
+      .catch((error: unknown) => {
+        if (!alive) return;
+        const caught = error as { name?: string; message?: string };
+        setRelayError(
+          caught?.name === 'AbortError'
+            ? 'The posting service did not answer in 15 seconds.'
+            : caught?.message || 'Could not reach the posting service.',
+        );
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
+  const gapOptions = Array.from(
+    new Set([0, 5, 10, 20, 30, 60, config.gapMinutes]),
+  ).sort((left, right) => left - right);
+  const perDayOptions = Array.from(
+    new Set([1, 2, 3, 4, 6, 8, 12, config.perDay]),
+  ).sort((left, right) => left - right);
+
   const unreadySelected = config.platforms.filter((id) => !readyFor(id));
 
   function togglePlatform(id: PublishPlatform) {
     if (config.platforms.includes(id)) {
-      onChange({
+      applyConfig({
         ...config,
         platforms: config.platforms.filter((platform) => platform !== id),
       });
@@ -169,12 +297,33 @@ export function PublishTargets({
       );
       return;
     }
-    onChange({ ...config, platforms: [...config.platforms, id] });
+    applyConfig({ ...config, platforms: [...config.platforms, id] });
   }
 
   /** One click fixes a saved selection whose destination is not set up. */
   function stopSendingUnready() {
-    onChange({ ...config, platforms: config.platforms.filter((id) => readyFor(id)) });
+    applyConfig({ ...config, platforms: config.platforms.filter((id) => readyFor(id)) });
+  }
+
+  /**
+   * Turns auto-send on with the destinations that can really post. A switch
+   * with no connected destination would do nothing, so it says what to fix.
+   */
+  function toggleAutoSend() {
+    if (config.enabled) {
+      applyConfig({ ...config, enabled: false });
+      return;
+    }
+    if (readyNow.length === 0) {
+      toast.error('Connect YouTube or Facebook & Instagram first, then turn auto-send on.');
+      return;
+    }
+    const selected = config.platforms.filter((id) => readyNow.includes(id));
+    const platforms = selected.length > 0 ? selected : readyNow;
+    applyConfig({ ...config, enabled: true, platforms });
+    toast.success(
+      `Auto-send is on. Clips go to ${platforms.map(platformLabel).join(', ')}.`,
+    );
   }
 
   /**
@@ -222,9 +371,8 @@ export function PublishTargets({
       ...config,
       platforms: config.platforms.filter((id) => id !== 'facebook' && id !== 'instagram'),
     };
-    onChange(next);
-    // The page reloads at once, before React saves the new state, so write it here.
-    writeAutoPublish(next);
+    // The page reloads at once, so the next value is written before it goes.
+    applyConfig(next);
     resetMetaConnection();
   }
 
@@ -240,10 +388,35 @@ export function PublishTargets({
   function disconnectMeta() {
     clearMetaAccount();
     setMeta(null);
-    onChange({
+    applyConfig({
       ...config,
       platforms: config.platforms.filter((id) => id !== 'facebook' && id !== 'instagram'),
     });
+  }
+
+  /** Saves or forgets the site relay token in this browser only. */
+  function commitSiteToken(raw: string) {
+    const token = raw.trim();
+    const platforms = [...config.platforms];
+    if (token) {
+      for (const id of ['facebook', 'instagram'] as PublishPlatform[]) {
+        if (!platforms.includes(id)) platforms.push(id);
+      }
+    } else {
+      const keepFacebook = Boolean(meta?.pageId);
+      const keepInstagram = Boolean(meta?.instagramId || igDraft);
+      const kept = platforms.filter((id) =>
+        id === 'facebook' ? keepFacebook : id === 'instagram' ? keepInstagram : true,
+      );
+      platforms.splice(0, platforms.length, ...kept);
+    }
+    applyConfig({ ...config, relayToken: token, platforms });
+    setSiteTokenDraft(token);
+    toast.success(
+      token
+        ? 'Site token saved in this browser. Facebook and Instagram can post.'
+        : 'Site token cleared from this browser.',
+    );
   }
 
   async function connectYouTube() {
@@ -253,7 +426,7 @@ export function PublishTargets({
       const credentials = await signInWithGoogle();
       onSaveYouTubeCredentials(credentials);
       if (!config.platforms.includes('youtube')) {
-        onChange({ ...config, platforms: [...config.platforms, 'youtube'] });
+        applyConfig({ ...config, platforms: [...config.platforms, 'youtube'] });
       }
       toast.success(
         credentials.channelTitle ? `Connected to ${credentials.channelTitle}.` : 'YouTube connected.',
@@ -263,6 +436,14 @@ export function PublishTargets({
     } finally {
       setConnecting(false);
     }
+  }
+
+  function disconnectYouTube() {
+    onSaveYouTubeCredentials(null);
+    applyConfig({
+      ...config,
+      platforms: config.platforms.filter((id) => id !== 'youtube'),
+    });
   }
 
   return (
@@ -404,6 +585,9 @@ export function PublishTargets({
                   const next = event.target.value.replace(/\D/g, '');
                   setIgDraft(next);
                   saveInstagramId(next);
+                  if (next && !config.platforms.includes('instagram')) {
+                    applyConfig({ ...config, platforms: [...config.platforms, 'instagram'] });
+                  }
                 }}
               />
               <p className="text-muted-foreground">
@@ -518,7 +702,7 @@ export function PublishTargets({
                 size="sm"
                 variant="ghost"
                 className="h-7 px-2"
-                onClick={() => onSaveYouTubeCredentials(null)}
+                onClick={disconnectYouTube}
               >
                 Disconnect YouTube
               </Button>
@@ -539,14 +723,82 @@ export function PublishTargets({
           {connectError ? <p className="text-xs text-destructive">{connectError}</p> : null}
         </div>
 
-        <div className="space-y-2 rounded-lg border-2 border-primary/50 bg-primary/5 p-3">
+        <div className="space-y-1 rounded-lg border border-dashed p-3 text-[11px] text-muted-foreground">
+          <p className="font-medium text-foreground">Posting service on this site</p>
+          {relayError ? (
+            <p className="text-amber-700">{relayError}</p>
+          ) : !relayStatus ? (
+            <p>Checking the posting service…</p>
+          ) : (
+            <>
+              <p>
+                Service: {relayStatus.switchedOn ? 'on' : 'off'} · Clip storage:{' '}
+                {relayStatus.upload?.ready ? 'ready' : 'not ready'}.
+              </p>
+              <p>
+                Server account:{' '}
+                {(['facebook', 'instagram'] as PublishPlatform[])
+                  .map(
+                    (id) =>
+                      `${platformLabel(id)} ${relayStatus.platforms?.[id]?.ready ? 'ready' : 'not ready'}`,
+                  )
+                  .join(' · ')}
+              </p>
+              <p>
+                {savedSiteToken
+                  ? 'This browser uses the saved site token. Facebook and Instagram post with the server account.'
+                  : meta
+                    ? 'This browser posts with your own Facebook login.'
+                    : 'This browser has no posting login yet. Connect Facebook & Instagram, or save the site token below.'}
+              </p>
+            </>
+          )}
+        </div>
+
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer text-xs font-medium">
+            Use the site&apos;s own Page account (server token)
+          </summary>
+          <div className="mt-2 space-y-2 text-[11px] text-muted-foreground">
+            <p>
+              The server can post to the site&apos;s Page and Instagram with the account saved in
+              Vercel. To use it from this browser, paste the same value as SOCIAL_RELAY_TOKEN in
+              Vercel. It stays in this browser only.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                type="password"
+                value={siteTokenDraft}
+                onChange={(event) => setSiteTokenDraft(event.target.value)}
+                placeholder="SOCIAL_RELAY_TOKEN"
+                autoComplete="off"
+                className="h-8 max-w-[240px] bg-background text-xs"
+              />
+              <Button size="sm" className="h-8" onClick={() => commitSiteToken(siteTokenDraft)}>
+                Save token
+              </Button>
+              {savedSiteToken ? (
+                <Button size="sm" variant="ghost" className="h-8" onClick={() => commitSiteToken('')}>
+                  Forget token
+                </Button>
+              ) : null}
+            </div>
+            {savedSiteToken ? (
+              <p className="text-emerald-700">
+                Token saved in this browser. Facebook and Instagram show as ready.
+              </p>
+            ) : null}
+          </div>
+        </details>
+
+        <div className="space-y-3 rounded-lg border-2 border-primary/50 bg-primary/5 p-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="lg"
               variant={config.enabled ? 'default' : 'outline'}
               className="h-11 gap-2 px-4 text-sm font-semibold"
               aria-pressed={config.enabled}
-              onClick={() => onChange({ ...config, enabled: !config.enabled })}
+              onClick={toggleAutoSend}
             >
               <Send className="h-4 w-4" />
               {config.enabled ? 'Auto-send is on' : 'Auto-send finished clips'}
@@ -554,7 +806,7 @@ export function PublishTargets({
             <div className="w-40">
               <Select
                 value={config.privacy}
-                onValueChange={(value) => onChange({ ...config, privacy: value as Privacy })}
+                onValueChange={(value) => applyConfig({ ...config, privacy: value as Privacy })}
               >
                 <SelectTrigger className="h-9 bg-background">
                   <SelectValue />
@@ -567,14 +819,88 @@ export function PublishTargets({
               </Select>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {config.enabled
-              ? `On: each clip takes its own slot, ${config.gapMinutes} min apart, while this tab is open.`
-              : 'Off: nothing is sent until you press Post or Send.'}
-          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label className="text-[11px]">Space between auto posts</Label>
+              <Select
+                value={String(config.gapMinutes)}
+                onValueChange={(value) =>
+                  applyConfig({ ...config, gapMinutes: Number(value) })
+                }
+              >
+                <SelectTrigger className="h-8 bg-background text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {gapOptions.map((value) => (
+                    <SelectItem key={value} value={String(value)}>
+                      {value === 0 ? 'No wait' : `${value} min apart`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Most clips a day</Label>
+              <Select
+                value={String(config.perDay)}
+                onValueChange={(value) => applyConfig({ ...config, perDay: Number(value) })}
+              >
+                <SelectTrigger className="h-8 bg-background text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {perDayOptions.map((value) => (
+                    <SelectItem key={value} value={String(value)}>
+                      {value} clip{value === 1 ? '' : 's'} a day
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="space-y-1 text-[11px] text-muted-foreground">
+            <p>
+              {config.enabled
+                ? `On: each clip takes its own slot, ${config.gapMinutes} min apart, up to ${config.perDay} a day, while this tab is open.`
+                : 'Off: nothing is sent until you press Post or Send.'}
+            </p>
+            <p>
+              Destinations:{' '}
+              {config.platforms.length > 0
+                ? config.platforms.map(platformLabel).join(', ')
+                : 'none picked yet.'}
+            </p>
+            <p>
+              Pool wait:{' '}
+              {poolMin === 1
+                ? 'sends as soon as one clip passes the check.'
+                : `waits for ${poolMin} ready clips.`}
+            </p>
+            {config.enabled && readyNow.length === 0 ? (
+              <p className="font-medium text-amber-700">
+                Auto-send cannot send yet: connect YouTube or Facebook & Instagram above, then turn
+                auto-send on again.
+              </p>
+            ) : null}
+            {config.enabled &&
+            readyNow.length > 0 &&
+            config.platforms.some((id) => !readyNow.includes(id)) ? (
+              <p className="text-amber-700">
+                Selected but not connected:{' '}
+                {
+                  config.platforms
+                    .filter((id) => !readyNow.includes(id))
+                    .map(platformLabel)
+                    .join(', ')
+                }
+                . It is skipped until connected.
+              </p>
+            ) : null}
+          </div>
         </div>
 
-        <AutoSendBoard enabled={config.enabled} />
+        <AutoSendBoard enabled={config.enabled} config={config} />
 
         <ClipPoolBoard
           autoSendOn={config.enabled}

@@ -17,12 +17,14 @@ import { storedClipBlob, type StoredLiveClip } from '@/lib/live/clip-store';
 import { readClip } from '@/lib/autoclip/session';
 import {
   AUTO_PUBLISH_KEY,
+  normalizeAutoPublish,
   pacedSend,
   PUBLISHED_EVENT,
   readAutoPublish,
   readPublishResults,
   readYouTubeToken,
   sendLiveClip,
+  writeAutoPublish,
   type AutoPublishConfig,
 } from '@/lib/publish/auto';
 import {
@@ -62,7 +64,20 @@ export function Studio({
   onSaveYouTubeCredentials,
   channel,
 }: StudioProps) {
-  const [config, setConfig] = useLocalStorage<AutoPublishConfig>(AUTO_PUBLISH_KEY, readAutoPublish());
+  const [storedConfig, setStoredConfig] = useLocalStorage<AutoPublishConfig>(
+    AUTO_PUBLISH_KEY,
+    readAutoPublish(),
+  );
+  // Older saved settings may miss fields such as relayToken or privacy.
+  const config = normalizeAutoPublish(storedConfig);
+  const setConfig = useCallback(
+    (next: AutoPublishConfig) => {
+      const clean = normalizeAutoPublish(next);
+      writeAutoPublish(clean);
+      setStoredConfig(clean);
+    },
+    [setStoredConfig],
+  );
   const [results, setResults] = useState<Record<string, PublishResult[]>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
@@ -71,6 +86,12 @@ export function Studio({
   const releasingRef = useRef(false);
 
   const refresh = useCallback(() => setResults(readPublishResults()), []);
+
+  // Repair the saved row once on open, so every tab reads the same fields.
+  useEffect(() => {
+    writeAutoPublish(normalizeAutoPublish(storedConfig));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     refresh();

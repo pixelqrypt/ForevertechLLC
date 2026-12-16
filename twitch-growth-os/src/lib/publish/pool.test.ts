@@ -128,9 +128,10 @@ describe('the pool list', () => {
 });
 
 describe('the threshold', () => {
-  it('starts at 24 and stays between 2 and 24', () => {
-    expect(readThreshold()).toBe(DEFAULT_POOL_MIN);
-    expect(writeThreshold(1)).toBe(2);
+  it('starts at 1 and stays between 1 and 24', () => {
+    expect(DEFAULT_POOL_MIN).toBe(1);
+    expect(readThreshold()).toBe(1);
+    expect(writeThreshold(0)).toBe(1);
     expect(writeThreshold(30)).toBe(24);
     expect(writeThreshold(4)).toBe(4);
     expect(readThreshold()).toBe(4);

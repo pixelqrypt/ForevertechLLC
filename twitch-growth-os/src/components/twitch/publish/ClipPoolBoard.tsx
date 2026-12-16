@@ -565,6 +565,12 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         ) : null}
       </div>
 
+      <p className="text-[11px] text-muted-foreground">
+        {pool.threshold === 1
+          ? 'Pool wait is 1 ready clip: each clip sends as soon as it passes the check.'
+          : `Pool wait is ${pool.threshold} ready clips: nothing sends until that many pass the check.`}
+      </p>
+
       {!autoSendOn ? (
         <p className="text-[11px] text-muted-foreground">
           Auto-send is off, so the pool waits for your press. Turn it on above to let the best clips

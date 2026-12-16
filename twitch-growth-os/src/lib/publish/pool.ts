@@ -17,12 +17,13 @@ import { lengthRefusal, limitFor, type BrainDecision } from './brain';
 import type { PublishPlatform } from './types';
 
 export const POOL_KEY = 'tgos.publish.pool.v1';
-export const POOL_MIN_KEY = 'tgos.publish.pool-min.v2';
+export const POOL_MIN_KEY = 'tgos.publish.pool-min.v3';
 /** Fired after each change, so an open card redraws at once. */
 export const POOL_EVENT = 'tgos:pool-changed';
 
-export const DEFAULT_POOL_MIN = 24;
-export const MIN_POOL_MIN = 2;
+/** One ready clip is enough to send; the pool only waits when the user asks. */
+export const DEFAULT_POOL_MIN = 1;
+export const MIN_POOL_MIN = 1;
 export const MAX_POOL_MIN = 24;
 /** A clip below this score is kept, but it is not counted as ready. */
 export const READY_SCORE = 60;
@@ -371,7 +372,8 @@ export function poolStatus(entries: PoolEntry[] = readPool(), threshold = readTh
 
 /** The sentence both senders use while clips wait. */
 export function heldMessage(status: PoolStatus): string {
-  return `Held in the pool: ${status.ready} of ${status.threshold} ready clips. Nothing posts until ${status.threshold} are ready.`;
+  const many = status.threshold !== 1;
+  return `Held in the pool: ${status.ready} of ${status.threshold} ready clip${many ? 's' : ''}. Nothing posts until ${status.threshold} ${many ? 'are' : 'is'} ready.`;
 }
 
 /**

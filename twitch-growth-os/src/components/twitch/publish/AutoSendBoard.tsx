@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Progress } from '@/components/ui/progress';
 import { platformLabel } from '@/lib/publish/platforms';
-import { readAutoPublish } from '@/lib/publish/auto';
+import { readAutoPublish, type AutoPublishConfig } from '@/lib/publish/auto';
 import { learnedSequence, learnSummary, type LearnSummary } from '@/lib/publish/learn';
 import { formatSlotTime, PACE_EVENT, paceSummary, resetPace } from '@/lib/publish/spacing';
 import { capLines } from '@/lib/publish/limits';
@@ -88,7 +88,13 @@ function DestinationLine({ row }: { row: SendDestination }) {
   );
 }
 
-export function AutoSendBoard({ enabled }: { enabled: boolean }) {
+export function AutoSendBoard({
+  enabled,
+  config,
+}: {
+  enabled: boolean;
+  config?: AutoPublishConfig;
+}) {
   const [sends, setSends] = useState<SendActivity[]>(() => readSendActivity());
   const [learn, setLearn] = useState<LearnSummary>(() => learnSummary());
   const [now, setNow] = useState(() => Date.now());
@@ -120,7 +126,7 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const preview = shown ? previewOf(shown.id) : undefined;
   const elapsed = shown ? Math.max(0, Math.round((now - shown.startedAt) / 1000)) : 0;
   const showBar = shown ? shown.stage === 'processing' || shown.stage === 'sending' : false;
-  const auto = readAutoPublish();
+  const auto = config ?? readAutoPublish();
   const learnedOrder = learnedSequence(auto.platforms, learn);
   const pace = paceSummary(auto, now);
   const caps = capLines(auto.platforms);
