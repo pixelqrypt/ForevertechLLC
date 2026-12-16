@@ -709,8 +709,21 @@ export function AutoClipStudio({
           });
         }
         const pool = poolStatus();
+        const pace = paceSummary(targets, Date.now());
         if (!pool.enough) {
           const message = heldMessage(pool);
+          for (const entry of finished) {
+            patchSend(entry.job.id, { stage: 'waiting', message });
+            setRenders((previous) => {
+              const state = previous[entry.job.id];
+              return state ? { ...previous, [entry.job.id]: { ...state, note: message } } : previous;
+            });
+          }
+          toast.info(message);
+        } else if (pace.used >= pace.limit) {
+          // Today's limit is used up: keep the clips in the pool so they go
+          // after the user resets today's count instead of failing each one.
+          const message = `Auto-send has used today's ${pace.limit} clip${pace.limit === 1 ? '' : 's'}. Clips stay in the pool — press “Reset today” in Auto-send progress, then Send the best now.`;
           for (const entry of finished) {
             patchSend(entry.job.id, { stage: 'waiting', message });
             setRenders((previous) => {
@@ -722,7 +735,6 @@ export function AutoClipStudio({
         } else {
           const goNow = finished.filter((entry) => readyIds.has(entry.job.id));
           const summary = learnSummary();
-          const pace = paceSummary(targets, Date.now());
           const pick = pickForToday(
             goNow.map((entry) => ({
               id: entry.job.id,

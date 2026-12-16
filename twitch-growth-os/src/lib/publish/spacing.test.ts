@@ -6,6 +6,7 @@ import {
   PACE_KEY,
   readPace,
   reserveSlot,
+  resetPace,
   clampLimits,
 } from './spacing';
 
@@ -81,6 +82,17 @@ describe('reserveSlot', () => {
     const second = reserveSlot({ gapMinutes: 0, perDay: 1 }, NOON, store);
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(false);
+  });
+
+  it('clears today\'s count and the wait when reset', () => {
+    const store = fakeStore();
+    const tight = { gapMinutes: 20, perDay: 1 };
+    expect(reserveSlot(tight, NOON, store).ok).toBe(true);
+    expect(reserveSlot(tight, NOON, store).ok).toBe(false);
+
+    resetPace(NOON, store);
+    expect(paceSummary(tight, NOON, store)).toEqual({ used: 0, limit: 1, nextAt: NOON });
+    expect(reserveSlot(tight, NOON, store)).toEqual({ ok: true, at: NOON });
   });
 
   it('shows how much of today is used and when the next clip may go', () => {

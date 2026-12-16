@@ -7,16 +7,18 @@
  * to have one.
  */
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Film, Loader2, MonitorPlay } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Film, Loader2, MonitorPlay, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Progress } from '@/components/ui/progress';
 import { platformLabel } from '@/lib/publish/platforms';
 import { readAutoPublish } from '@/lib/publish/auto';
 import { learnedSequence, learnSummary, type LearnSummary } from '@/lib/publish/learn';
-import { formatSlotTime, paceSummary } from '@/lib/publish/spacing';
+import { formatSlotTime, PACE_EVENT, paceSummary, resetPace } from '@/lib/publish/spacing';
 import { capLines } from '@/lib/publish/limits';
 import { formatBytes } from '@/lib/sources/url';
+import { toast } from 'sonner';
 import {
   previewOf,
   readSendActivity,
@@ -97,6 +99,7 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
       setLearn(learnSummary());
     };
     window.addEventListener(SEND_ACTIVITY_EVENT, refresh);
+    window.addEventListener(PACE_EVENT, refresh);
     window.addEventListener('storage', refresh);
     // The clock keeps "sending for 34 s" true while a send runs.
     const timer = window.setInterval(() => {
@@ -105,6 +108,7 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
     }, 1000);
     return () => {
       window.removeEventListener(SEND_ACTIVITY_EVENT, refresh);
+      window.removeEventListener(PACE_EVENT, refresh);
       window.removeEventListener('storage', refresh);
       window.clearInterval(timer);
     };
@@ -120,6 +124,14 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
   const learnedOrder = learnedSequence(auto.platforms, learn);
   const pace = paceSummary(auto, now);
   const caps = capLines(auto.platforms);
+  const limitHit = pace.used >= pace.limit;
+  const waitingGap = pace.nextAt > now;
+
+  function resetToday() {
+    resetPace(Date.now());
+    setNow(Date.now());
+    toast.success("Today's count is reset. The next clip can go now.");
+  }
 
   // With auto-send off and nothing to show, the card stays out of the way.
   if (!enabled && sends.length === 0) return null;
@@ -177,10 +189,27 @@ export function AutoSendBoard({ enabled }: { enabled: boolean }) {
       </div>
 
       <div className="space-y-1 rounded-md bg-muted/40 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
-        <p className="font-medium text-foreground">Long run</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-medium text-foreground">Long run</p>
+          <Button
+            size="sm"
+            variant={limitHit ? 'default' : 'outline'}
+            className="h-7 px-2 text-[11px]"
+            onClick={resetToday}
+            disabled={pace.used === 0 && !waitingGap}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset today
+          </Button>
+        </div>
         <p>
           {`Up to ${pace.limit} clip${pace.limit === 1 ? '' : 's'} a day — ${pace.limit * 60} over 60 days. Today: ${pace.used} of ${pace.limit} used.`}
         </p>
+        {limitHit ? (
+          <p className="font-medium text-amber-700">
+            Today's limit is used. Press Reset today to send again now.
+          </p>
+        ) : null}
         {caps.map((line) => (
           <p key={line}>{line}</p>
         ))}

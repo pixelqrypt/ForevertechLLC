@@ -35,7 +35,7 @@ import {
   unmarkSending,
   type PoolEntry,
 } from '@/lib/publish/pool';
-import { paceSummary } from '@/lib/publish/spacing';
+import { paceSummary, PACE_EVENT } from '@/lib/publish/spacing';
 import type { PublishResult } from '@/lib/publish/types';
 import { useLocalStorage } from '@/lib/storage';
 import type { VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
@@ -81,9 +81,12 @@ export function Studio({
   useEffect(() => {
     const onPool = () => setPool(poolStatus());
     window.addEventListener(POOL_EVENT, onPool);
+    // A reset of today's count lets waiting pool clips go again.
+    window.addEventListener(PACE_EVENT, onPool);
     window.addEventListener('storage', onPool);
     return () => {
       window.removeEventListener(POOL_EVENT, onPool);
+      window.removeEventListener(PACE_EVENT, onPool);
       window.removeEventListener('storage', onPool);
     };
   }, []);
@@ -136,7 +139,7 @@ export function Studio({
     if (room === 0) {
       if (manual) {
         toast.error(
-          `Auto-send has used today's ${pace.limit} clips. It starts again after midnight.`,
+          `Auto-send has used today's ${pace.limit} clips. Press “Reset today” in Auto-send progress to send again now.`,
         );
       }
       return;

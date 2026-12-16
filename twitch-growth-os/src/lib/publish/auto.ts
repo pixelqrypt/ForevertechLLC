@@ -475,7 +475,9 @@ export async function autoPublishClip(
     patchSend(activityId, { stage: 'waiting', at: outcome.at, message: outcome.message });
   }
   if (outcome.kind === 'blocked') {
-    patchSend(activityId, { stage: 'failed', message: outcome.message });
+    // The clip never left, so it waits in the pool until today's count resets.
+    addToPool(row);
+    patchSend(activityId, { stage: 'waiting', message: outcome.message });
   }
   return outcome;
 }

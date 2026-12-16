@@ -9,6 +9,8 @@
  */
 
 export const PACE_KEY = 'tgos.publish.pace.v1';
+/** Fired after today's count is reset, so open cards and senders refresh. */
+export const PACE_EVENT = 'tgos:pace';
 
 /** 20 minutes apart and six a day keeps a run under YouTube's upload quota. */
 export const DEFAULT_GAP_MINUTES = 20;
@@ -133,11 +135,21 @@ export function reserveSlot(
       at,
       message: `Auto-send has used today's ${safe.perDay} clip${
         safe.perDay === 1 ? '' : 's'
-      }. It starts again after midnight. Raise “Most clips per day” in “1 · Where clips go”, or post this clip by hand.`,
+      }. Press “Reset today” in Auto-send progress to send again now, raise “Most clips per day” in “1 · Where clips go”, or post this clip by hand.`,
     };
   }
   writePace({ day: pace.day, count: pace.count + 1, lastAt: at }, store);
   return { ok: true, at };
+}
+
+/** Clears today's count and the wait, so the next clip can go now. */
+export function resetPace(now: number, store: Store | null = defaultStore()): PublishPace {
+  const pace: PublishPace = { day: dayKey(now), count: 0, lastAt: 0 };
+  writePace(pace, store);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PACE_EVENT));
+  }
+  return pace;
 }
 
 /** A clock time for a message, for example 14:05. */
