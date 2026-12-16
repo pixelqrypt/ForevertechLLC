@@ -1,0 +1,25 @@
+name: Apply live patch
+on:
+  push:
+    branches: [deploy/twitch-growth-os]
+    paths:
+      - '.live.patch'
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'apply-live-patch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: deploy/twitch-growth-os
+      - name: Apply patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --whitespace=nowarn .live.patch
+          git rm -q .live.patch
+          git add twitch-growth-os/src
+          git commit -m "Add Reset today button to Auto-send progress"
+          git push
