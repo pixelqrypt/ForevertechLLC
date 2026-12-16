@@ -4,6 +4,7 @@
  * A clip has to still be there after Stop, a reload or another tab — not only
  * in the tab's memory.
  */
+import type { Cue } from '@/lib/autoclip/types';
 import { deleteVideoFile, getVideoFile, putVideoFile } from '@/lib/sources/db';
 
 const KEY = 'tgos.live.clips.v1';
@@ -15,6 +16,8 @@ export interface StoredLiveClip {
   title: string;
   /** The words heard inside the clip; used for the post's text. */
   caption?: string;
+  /** Timed subtitle lines on the clip's own clock (0 = first frame). */
+  cues?: Cue[];
   createdAt: number;
   seconds: number;
   ext: string;

@@ -22,8 +22,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
-import { MIN_CLIP_SECONDS } from '@/lib/autoclip/types';
+import { MIN_CLIP_SECONDS, type Cue } from '@/lib/autoclip/types';
 import { readClip } from '@/lib/autoclip/session';
+import { transcribeFile } from '@/lib/autoclip/transcribe';
+import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
+import { captionFromCues, clipCues, cuesFromText } from '@/lib/live/subtitles';
 import { saveStoredClip, storedClipBlob, type StoredLiveClip } from '@/lib/live/clip-store';
 import { liveClipMetadata, readAutoPublish } from '@/lib/publish/auto';
 import { decide, probeClip, readHistory } from '@/lib/publish/brain';
@@ -63,6 +66,17 @@ function statusOf(): PoolStatus {
   return poolStatus();
 }
 
+function readSetting<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const value = JSON.parse(raw) as T;
+    return value === null || value === undefined ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
 function firstReason(entry: PoolEntry): string {
   if (entry.verdict === 'hold' && entry.reasons.length === 0) {
     return 'The check did not pass this clip.';
@@ -89,6 +103,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
   const [cuttingId, setCuttingId] = useState<string | null>(null);
   const [cutProgress, setCutProgress] = useState(0);
   const [cutStage, setCutStage] = useState<RenderStage | null>(null);
+  const [cutDetail, setCutDetail] = useState('');
 
   useEffect(() => {
     const refresh = () => {
@@ -177,6 +192,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
     setCuttingId(entry.id);
     setCutProgress(0);
     setCutStage(null);
+    setCutDetail('');
     try {
       const source =
         entry.kind === 'live' ? await storedClipBlob(entry.id) : await readClip(entry.id);
@@ -196,6 +212,36 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         return;
       }
 
+      const caption =
+        entry.kind === 'live' ? entry.clip?.caption ?? '' : entry.job?.caption ?? '';
+      // Cues stored with the clip are already on its own clock. Older clips
+      // have none, so read their sound with the speech model; plain caption
+      // text is the last fallback so the cut never silently loses subtitles.
+      let sourceCues: Cue[] = entry.clip?.cues ?? [];
+      const sourceMs = Math.max(0, Math.round((shape?.seconds ?? entry.seconds) * 1_000));
+      if (sourceCues.length === 0 && sourceMs > 0) {
+        setCutDetail('Listening to the clip to write subtitles…');
+        try {
+          const heard = await transcribeFile(source, {
+            language: readSetting('tgos.live.speech-lang.v1', 'en-US'),
+            onNote: setCutDetail,
+          });
+          sourceCues = heard.cues;
+        } catch {
+          // The plain caption text below is the fallback.
+        }
+        if (sourceCues.length === 0 && caption) {
+          sourceCues = cuesFromText(caption, sourceMs);
+        }
+        setCutDetail('');
+      }
+      const cutCues = clipCues(sourceCues, window.startMs, window.endMs);
+      const templateId = readSetting<TemplateId>(
+        'tgos.autoclip.template.v1',
+        DEFAULT_TEMPLATE_ID,
+      );
+      const accent = readSetting('tgos.autoclip.accent.v1', '#7c3aed');
+
       const cut = await renderClip({
         file: source,
         startMs: window.startMs,
@@ -208,6 +254,19 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         maxDimension: 1280,
         fps: 30,
         preset: 'ultrafast',
+        cues: cutCues,
+        buildCaptions:
+          cutCues.length > 0
+            ? (width, height) =>
+                assFromTemplate(cutCues, {
+                  width,
+                  height,
+                  clipStartMs: 0,
+                  templateId,
+                  accent,
+                  reservedBottom: 0,
+                })
+            : undefined,
         onProgress: setCutProgress,
         onStage: setCutStage,
       });
@@ -226,20 +285,19 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
 
       const id = instagramCutId(entry.id);
       const baseTitle = entry.title.replace(/ · (?:Instagram )?59 s$/, '');
-      const caption =
-        entry.kind === 'live' ? entry.clip?.caption ?? '' : entry.job?.caption ?? '';
       const note = window.trimmedStart
         ? `59 s cut for every platform: last ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`
         : `59 s cut for every platform: ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`;
       const clip: StoredLiveClip = {
         id,
         title: `${baseTitle} · 59 s`,
-        caption,
+        caption: caption || captionFromCues(cutCues),
         createdAt: Date.now(),
         seconds: Math.max(MIN_CLIP_SECONDS, Math.min(60, Math.round(madeSeconds))),
         ext: 'mp4',
         note,
         size: cut.size,
+        ...(cutCues.length > 0 ? { cues: cutCues } : {}),
       };
       const saved = await saveStoredClip(clip, cut);
       if (!saved) {
@@ -286,8 +344,12 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       replaceInPool(entry.id, row);
       setPool(statusOf());
       setEntries(readPool());
+      const subtitleMessage =
+        cutCues.length > 0
+          ? `Subtitles burned: ${cutCues.length} line${cutCues.length === 1 ? '' : 's'}.`
+          : 'No speech was found, so this cut has no subtitles.';
       toast.success(
-        `59 s clip ready: ${madeWidth}×${madeHeight}, ${madeSeconds.toFixed(1)} s. It replaces the long clip in the pool for ${decision.destinations.map(platformLabel).join(', ')}. Auto-send sends it to them together.`,
+        `59 s clip ready: ${madeWidth}×${madeHeight}, ${madeSeconds.toFixed(1)} s. ${subtitleMessage} It replaces the long clip in the pool for ${decision.destinations.map(platformLabel).join(', ')}. Auto-send sends it to them together.`,
       );
     } catch (error) {
       toast.error(
@@ -299,6 +361,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       setCuttingId(null);
       setCutProgress(0);
       setCutStage(null);
+      setCutDetail('');
     }
   }
 
@@ -404,6 +467,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                       <p className="tabular-nums text-muted-foreground">
                         {stageText(cutStage, cutProgress)}
                       </p>
+                      {cutDetail ? (
+                        <p className="text-muted-foreground">{cutDetail}</p>
+                      ) : null}
                     </div>
                   ) : null}
                 </li>

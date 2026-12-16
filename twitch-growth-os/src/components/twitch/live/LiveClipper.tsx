@@ -35,6 +35,8 @@ import {
   type RenderStage,
 } from '@/lib/autoclip/ffmpeg';
 import { hookFromCaption, sceneTitleFromCaption } from '@/lib/autoclip/plan';
+import { transcribeFile } from '@/lib/autoclip/transcribe';
+import { cuesInWindow } from '@/lib/autoclip/transcript';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
 import { languageLabel } from '@/lib/autoclip/language';
 import { readBrandPrefs } from '@/lib/autoclip/brand-settings';
@@ -48,6 +50,7 @@ import {
   type Cue,
 } from '@/lib/autoclip/types';
 import { clipOffsets, elapsedLabel, segmentBytes, shouldRotate } from '@/lib/live/segment';
+import { captionFromCues, clipCues as clipRelativeCues } from '@/lib/live/subtitles';
 import { SpikeDetector, type ClipWindow, type LiveMoment } from '@/lib/live/detect';
 import {
   DEFAULT_KEYWORDS,
@@ -183,6 +186,8 @@ interface LiveClip {
   title: string;
   /** The words heard inside the clip, used for its title and description. */
   caption?: string;
+  /** Timed subtitle lines on the clip's own clock, for later cuts. */
+  cues?: Cue[];
   /** Null for a clip restored from storage that has not been opened yet. */
   blob: Blob | null;
   /** Object URL for playback; null until a restored clip is opened. */
@@ -241,6 +246,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [liveTranslateNote, setLiveTranslateNote] = useState('');
   const [spokenOn, setSpokenOn] = useState(true);
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
+  const [subtitleNote, setSubtitleNote] = useState('');
   const [heard, setHeard] = useState('');
   const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
   // Subtitles are burned from the words the microphone heard, not from a guess.
@@ -474,12 +480,20 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
 
   /** Turns a finished — or a given-up — cut into a clip in the list and on disk. */
   const finishCut = useCallback(
-    async (cut: QueuedCut, blob: Blob, ext: string, seconds: number, note: string) => {
+    async (
+      cut: QueuedCut,
+      blob: Blob,
+      ext: string,
+      seconds: number,
+      note: string,
+      cues: Cue[] = [],
+    ) => {
       if (cut.done) return;
       cut.done = true;
       const url = URL.createObjectURL(blob);
       const createdAt = Date.now();
-      const words = spokenLines(cut.startMs, Math.min(cut.endMs, cut.capturedAtMs)).join(' ').trim();
+      const spokenWords = spokenLines(cut.startMs, Math.min(cut.endMs, cut.capturedAtMs)).join(' ').trim();
+      const words = (captionFromCues(cues) || spokenWords).trim();
       const caption = words.slice(0, 400);
       // The title names the scene from what was said; the clock is the fallback.
       const spokenTitle = caption ? sceneTitleFromCaption(caption, cut.startMs) : '';
@@ -495,6 +509,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         ext,
         size: blob.size,
         stored: false,
+        ...(cues.length > 0 ? { cues } : {}),
       };
       setClips((previous) => [clip, ...previous].slice(0, 12));
       const meta = {
@@ -506,6 +521,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         ext,
         note,
         size: clip.size,
+        ...(cues.length > 0 ? { cues } : {}),
       };
       // Keep it on the device straight away: the clip has to still be there
       // after Stop, a reload or a visit to another tab.
@@ -556,6 +572,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         Object.assign(cut, values);
         syncPending();
       };
+      setSubtitleNote('');
       const windowEnd = Math.min(cut.endMs, cut.capturedAtMs);
       const offsets = clipOffsets(
         cut.segmentStartMs,
@@ -564,7 +581,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       );
       const wanted = Math.max(1, Math.round((offsets.endMs - offsets.startMs) / 1000));
       // Cues are in the recording's own time, like every other render input.
-      const spokenForCut =
+      let baseCues: Cue[] =
         captionsOnRef.current
           ? spokenCues(cut.startMs, windowEnd).map((cue) => ({
               ...cue,
@@ -572,13 +589,52 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               endMs: cue.endMs - cut.segmentStartMs,
             }))
           : [];
+
+      // Opera and Firefox often have no live word hearing. When live captions
+      // are empty, read the clip's own sound with the speech model, so clips
+      // still get real subtitles.
+      if (captionsOnRef.current && baseCues.length === 0) {
+        setSubtitleNote('Writing subtitles from the sound…');
+        patch({ stage: 'preparing', progress: 0.001 });
+        let beat = 0;
+        const heartbeat = window.setInterval(() => {
+          beat = (beat + 1) % 2;
+          patch({ progress: beat === 0 ? 0.001 : 0.002 });
+        }, 8_000);
+        try {
+          const heard = await transcribeFile(cut.raw, {
+            language: speechLangRef.current,
+            onNote: (message) => {
+              setSubtitleNote(message);
+              beat = (beat + 1) % 2;
+              patch({ progress: beat === 0 ? 0.001 : 0.002 });
+            },
+          });
+          baseCues = cuesInWindow(heard.cues, offsets.startMs, offsets.endMs);
+          setSubtitleNote(
+            baseCues.length > 0
+              ? `Subtitles ready: ${baseCues.length} line${baseCues.length === 1 ? '' : 's'}.`
+              : 'No words were found in this clip, so it has no subtitles.',
+          );
+        } catch (error) {
+          setSubtitleNote(
+            error instanceof Error && error.message
+              ? error.message
+              : 'Subtitles could not be made for this clip.',
+          );
+        } finally {
+          window.clearInterval(heartbeat);
+          patch({ progress: 0 });
+        }
+      }
+
       // The same words, with the user's second language under them.
-      let liveCues = spokenForCut;
+      let liveCues = baseCues;
       const translation = liveTranslateRef.current;
-      if (translation.on && spokenForCut.length > 0) {
+      if (translation.on && baseCues.length > 0) {
         try {
           liveCues = await translateCues(
-            spokenForCut,
+            baseCues,
             translation.from,
             translation.to,
             { onNote: setLiveTranslateNote },
@@ -642,7 +698,11 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         });
         // The deadline may already have handed over the uncut file.
         if (cut.done) return;
-        await finishCut(cut, blob, 'mp4', wanted, '');
+        const savedCues = clipRelativeCues(liveCues, offsets.startMs, offsets.endMs);
+        await finishCut(cut, blob, 'mp4', wanted, '', savedCues);
+        if (captionsOnRef.current && savedCues.length === 0) {
+          toast.info('This clip has no subtitles: no words were found in its sound.');
+        }
       } catch (caught) {
         if (cut.done) return;
         const reason = caught instanceof Error && caught.message ? ` (${caught.message})` : '';
@@ -1488,8 +1548,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                   </Badge>
                 ) : null}
                 <span className="text-xs text-muted-foreground">
-                  Captions and the title come from the words this tab hears. The look comes from
-                  AutoClip.
+                  Captions and the title come from the words heard live, or from the clip’s own
+                  sound. The look comes from AutoClip.
                 </span>
               </div>
 
@@ -1560,6 +1620,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                     {pending.length > 1 ? ` · ${pending.length - 1} more waiting` : ''}
                   </p>
                   <Progress value={activeCut.progress * 100} />
+                  {subtitleNote ? (
+                    <p className="text-[11px] text-muted-foreground">{subtitleNote}</p>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1714,8 +1777,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                 </p>
                 {captionsOn && live && speechState !== 'listening' ? (
                   <p className="text-[11px] text-amber-700">
-                    Words are not being heard right now, so a clip cut now has no subtitles. Press
-                    “Listening for words” above and play the stream out loud.
+                    Words are not being heard live right now. A clip cut now gets subtitles from its
+                    own sound with the speech model, which takes longer. Press “Listening for
+                    words” above and play the stream out loud to hear words live.
                   </p>
                 ) : null}
               </div>
@@ -1723,9 +1787,10 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               {speechState === 'unsupported' ? (
                 <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  This browser does not expose speech recognition, so words cannot be heard here.
-                  Loud moments and the manual button still work. Chrome and Edge have it; Opera only
-                  in some builds.
+                  This browser does not expose microphone speech recognition, so trigger words
+                  cannot be heard live here. Subtitles are still made from each clip’s own sound
+                  after the cut. Loud moments and the manual button still work. Chrome and Edge
+                  have live hearing; Opera only in some builds.
                 </p>
               ) : null}
 

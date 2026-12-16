@@ -166,6 +166,9 @@ export function LiveClipsPanel({
                       <p className="text-xs text-muted-foreground">
                         {new Date(clip.createdAt).toLocaleString()} · {clip.seconds}s ·{' '}
                         {formatClipSize(clip.size)} · {clip.ext.toUpperCase()}
+                        {clip.cues?.length
+                          ? ` · ${clip.cues.length} subtitle line${clip.cues.length === 1 ? '' : 's'}`
+                          : ''}
                       </p>
                       {clip.note ? (
                         <p className="mt-1 text-[11px] text-amber-700">{clip.note}</p>
