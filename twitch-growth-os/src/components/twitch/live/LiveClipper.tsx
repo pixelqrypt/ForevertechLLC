@@ -220,7 +220,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [clipSeconds, setClipSeconds] = useState(30);
   const [aspect, setAspect] = useLocalStorage<AspectChoice>('tgos.live.aspect.v1', 'vertical');
   const [surface, setSurface] = useState<CaptureSurface | null>(null);
-  const [audioSource, setAudioSource] = useState<'screen' | 'mic' | null>(null);
+  const [audioSource, setAudioSource] = useState<'screen' | 'mic' | 'both' | null>(null);
   const [micBusy, setMicBusy] = useState(false);
   const [level, setLevel] = useState(0);
   const [peakDb, setPeakDb] = useState(-100);
@@ -264,6 +264,10 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const tickerRef = useRef<LiveTicker | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  /** Mixes shared audio with the microphone when both are recorded. */
+  const mixContextRef = useRef<AudioContext | null>(null);
+  /** Source tracks held only by the mix; stopped with the capture. */
+  const extraAudioTracksRef = useRef<MediaStreamTrack[]>([]);
   const detectorRef = useRef(new SpikeDetector());
   const queueRef = useRef<QueuedCut[]>([]);
   const drainingRef = useRef(false);
@@ -866,6 +870,11 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    extraAudioTracksRef.current.forEach((track) => track.stop());
+    extraAudioTracksRef.current = [];
+    const mix = mixContextRef.current;
+    mixContextRef.current = null;
+    if (mix) void mix.close().catch(() => undefined);
     const context = audioContextRef.current;
     audioContextRef.current = null;
     analyserRef.current = null;
@@ -925,7 +934,11 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       const constraints = {
         video: { frameRate: 30, displaySurface: DISPLAY_SURFACE[surfaceChoice] },
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        // Ask every Chromium browser, Opera included, to offer the audio of
+        // the shared screen or window when its picker can do that.
         systemAudio: 'include',
+        windowAudio: 'system',
+        monitorTypeSurfaces: 'include',
         surfaceSwitching: 'include',
         selfBrowserSurface: 'include',
       } as unknown as DisplayMediaStreamOptions;
@@ -1036,9 +1049,11 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   }
 
   /**
-   * Opera (and some Linux setups) will not hand over system audio with a
-   * screen share. The microphone keeps loud-moment detection working, and it is
-   * mixed into the recording so the clip is not silent.
+   * Adds the microphone. When the share already carries video audio, the two
+   * are mixed into one track so the clip keeps the video sound and adds the
+   * voice; with no shared audio the microphone is the only track. Opera (and
+   * some Linux setups) may give no audio with a share, so this fallback keeps
+   * loud-moment detection and the clip's sound working.
    */
   async function useMicrophone() {
     const current = streamRef.current;
@@ -1049,16 +1064,38 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
-      current.getAudioTracks().forEach((track) => track.stop());
-      const combined = new MediaStream([...current.getVideoTracks(), ...mic.getAudioTracks()]);
+      const videoTracks = current.getVideoTracks();
+      const sharedTracks = current.getAudioTracks();
+      let combined: MediaStream;
+      if (sharedTracks.length > 0) {
+        // MediaRecorder keeps one audio track, so mix the shared audio and
+        // the microphone into a single track with the Web Audio graph.
+        extraAudioTracksRef.current.forEach((track) => track.stop());
+        const previousMix = mixContextRef.current;
+        if (previousMix) void previousMix.close().catch(() => undefined);
+        const mix = new AudioContext();
+        mixContextRef.current = mix;
+        void mix.resume().catch(() => undefined);
+        const destination = mix.createMediaStreamDestination();
+        mix.createMediaStreamSource(new MediaStream(sharedTracks)).connect(destination);
+        mix.createMediaStreamSource(mic).connect(destination);
+        extraAudioTracksRef.current = [...sharedTracks, ...mic.getAudioTracks()];
+        combined = new MediaStream([...videoTracks, ...destination.stream.getAudioTracks()]);
+      } else {
+        combined = new MediaStream([...videoTracks, ...mic.getAudioTracks()]);
+      }
       streamRef.current = combined;
       const wired = wireAnalyser(combined);
-      setAudioSource(wired ? 'mic' : null);
+      const mixing = sharedTracks.length > 0;
+      setAudioSource(wired ? (mixing ? 'both' : 'mic') : null);
+      setAudioWarning('');
       // A new segment keeps the running buffer readable with the new audio.
       rotateSegment();
       toast.success(
         wired
-          ? 'Microphone added — clips now include it and loud moments use it.'
+          ? mixing
+            ? 'Microphone added — clips now mix the shared audio and your microphone.'
+            : 'Microphone added — clips now include it and loud moments use it.'
           : 'The microphone returned no audio the browser can analyse.',
       );
       if (!wired) {
@@ -1196,7 +1233,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                   <Badge variant={audioSource ? 'secondary' : 'outline'} className="gap-1.5">
                     {audioSource === 'mic' ? (
                       <Mic className="h-3 w-3" />
-                    ) : audioSource === 'screen' ? (
+                    ) : audioSource === 'screen' || audioSource === 'both' ? (
                       <Volume2 className="h-3 w-3" />
                     ) : (
                       <AlertTriangle className="h-3 w-3" />
@@ -1205,7 +1242,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                       ? 'microphone'
                       : audioSource === 'screen'
                         ? 'shared audio'
-                        : 'no audio'}
+                        : audioSource === 'both'
+                          ? 'shared audio + microphone'
+                          : 'no audio'}
                   </Badge>
                   <Badge variant="outline" className="gap-1.5 tabular-nums">
                     {elapsedLabel(elapsed)}
@@ -1264,8 +1303,10 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
                 <li>Pick a source and confirm it in the browser’s picker.</li>
                 <li>
-                  Turn on <strong>Share audio</strong> when the picker offers it. Opera may only offer
-                  it for a tab — if no audio arrives, use the microphone button below.
+                  Turn on <strong>Share audio</strong> or <strong>Share system audio</strong> when
+                  the picker offers it. In Opera, a shared tab offers the video audio; a window or
+                  whole screen only has audio when Opera shows that tick box. If no audio arrives,
+                  start over and pick the tab that plays the video, or add your microphone below.
                 </li>
                 <li>
                   Switch to your game, or to another tab here in PixelClip — the capture keeps
@@ -1279,8 +1320,10 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                   <p className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      No audio came with the share, so loud moments cannot be found yet. Share a tab
-                      with “Share audio”, or use your microphone here.
+                      No audio came with this share, so loud moments cannot be found yet. Press
+                      Start over, pick the tab or screen that plays the video, and tick “Share
+                      audio” or “Share system audio” in Opera’s picker. If Opera gives no audio for
+                      that window, use your microphone here.
                     </span>
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -1302,10 +1345,39 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                     </Button>
                   </div>
                   <p className="text-[11px]">
-                    With a microphone the clip’s sound is your microphone — the game audio is not
-                    captured in that case.
+                    With a microphone alone the clip’s sound is only your microphone — the video’s
+                    own audio is not captured in that case.
                   </p>
                 </div>
+              ) : null}
+
+              {live && audioSource === 'screen' ? (
+                <div className="space-y-1.5 rounded-md border px-3 py-2 text-xs">
+                  <p>
+                    Shared audio is being recorded. Add your microphone to mix your voice into the
+                    same clip as the video audio.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void useMicrophone()}
+                    disabled={micBusy}
+                  >
+                    {micBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5" />
+                    )}
+                    Add my microphone too
+                  </Button>
+                </div>
+              ) : null}
+
+              {live && audioSource === 'mic' ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Clips use only your microphone. Stop and start over to share the video’s own audio
+                  when your browser offers it.
+                </p>
               ) : null}
 
               {live ? (

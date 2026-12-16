@@ -20,6 +20,7 @@ import {
   Plug,
   RefreshCw,
   Send,
+  Settings2,
   Youtube,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -90,7 +91,7 @@ export function PublishTargets({
   const [metaBusy, setMetaBusy] = useState(false);
   /** The visitor's own Facebook login: their Page and its Instagram account. */
   const [meta, setMeta] = useState<MetaAccount | null>(() => readMetaAccount());
-  const [appIdDraft, setAppIdDraft] = useState(() => savedMetaAppId());
+  const [appIdDraft, setAppIdDraft] = useState(() => savedMetaAppId() || metaAppId);
   /** The Instagram account id, typed when Facebook reports none for the Page. */
   const [igDraft, setIgDraft] = useState(() => savedInstagramId());
   const [appIdError, setAppIdError] = useState('');
@@ -182,6 +183,7 @@ export function PublishTargets({
   function startMetaSignIn() {
     setConnectError('');
     if (!isMetaAppId(metaAppId)) {
+      setShowAppId(true);
       setConnectError(
         'Facebook sign-in is not switched on yet. Paste the Meta app id — a long number — in the box, press Turn on, then press this button.',
       );
@@ -190,11 +192,11 @@ export function PublishTargets({
     window.location.assign(metaSignInUrl());
   }
 
-  /** Opens the box with the saved id in it, so a wrong one can be replaced. */
-  function changeAppId() {
-    setAppIdDraft(savedMetaAppId());
+  /** Opens or closes the id box with the id in use, so a wrong one can be replaced. */
+  function toggleAppIdPanel() {
+    setAppIdDraft(savedMetaAppId() || metaAppId);
     setAppIdError('');
-    setShowAppId(true);
+    setShowAppId((open) => !open);
   }
 
   /** Signs out and forgets the saved app id, so a new one can be typed. */
@@ -317,6 +319,18 @@ export function PublishTargets({
                 Connect Facebook & Instagram
               </Button>
             )}
+            {!meta ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={toggleAppIdPanel}
+                aria-expanded={showAppId}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                Manage Meta app id
+              </Button>
+            ) : null}
             {metaBusy ? (
               <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
                 Finishing the Facebook sign-in…
@@ -350,6 +364,18 @@ export function PublishTargets({
             pop-up — and brings you back here, then a clip goes to a Page you manage. TikTok, X
             and LinkedIn need their own developer app, so they are not wired yet.
           </p>
+          {!meta ? (
+            <p className="text-[11px] text-muted-foreground">
+              Meta app id in use: <span className="font-mono">{metaAppId || 'none'}</span> (
+              {metaAppIdSource() === 'browser'
+                ? 'saved in this browser'
+                : metaAppIdSource() === 'build'
+                  ? 'the site default'
+                  : 'not set'}
+              ). If Facebook says “Invalid App ID”, press Manage Meta app id and paste the right
+              number.
+            </p>
+          ) : null}
           {meta ? (
             <div className="space-y-1.5 rounded-md border px-2 py-2 text-[11px]">
               <Label htmlFor="instagram-account" className="text-[11px] font-medium">
@@ -385,21 +411,11 @@ export function PublishTargets({
               Sign out of Facebook
             </Button>
           ) : null}
-          {!meta && metaAppIdSource() !== 'none' ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2"
-              onClick={changeAppId}
-            >
-              Change Meta app id
-            </Button>
-          ) : null}
           {!meta && (!metaSignInReady || showAppId) ? (
             <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-2 text-[11px] text-amber-800">
               <p className="font-medium">
                 {metaSignInReady
-                  ? 'This browser holds a Meta app id. If Facebook refused it, replace the number below with the right one.'
+                  ? 'Facebook is using the Meta app id shown above. If Facebook says “Invalid App ID”, replace it below with the app id from your Meta app, then press Turn on.'
                   : "Facebook sign-in needs the site's Meta app id first. It is a long number, not a secret, and it is free."}
               </p>
               <ol className="list-decimal space-y-0.5 pl-4">
@@ -447,17 +463,15 @@ export function PublishTargets({
                 </Button>
               </div>
               {appIdError ? <p className="font-medium">{appIdError}</p> : null}
-              {savedMetaAppId() ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2"
-                  onClick={signOutAndClearAppId}
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Sign out &amp; clear this app id
-                </Button>
-              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2"
+                onClick={signOutAndClearAppId}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Reset Facebook &amp; Instagram in this browser
+              </Button>
               <p>
                 For every visitor, add VITE_FACEBOOK_APP_ID in Vercel as well, then redeploy.
               </p>

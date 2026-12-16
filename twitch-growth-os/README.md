@@ -102,9 +102,13 @@ is still going.
    (`displaySurface: monitor`), **Browser window** (`browser`) and **App window** (`window`).
    They are hints — the picker always shows the full list. To clip an OBS scene, pick the OBS
    preview or a projector window under **App window**. A phone browser has no screen capture.
-   Turn on **Share audio** when it is offered. Opera and some Linux setups only hand over audio
-   for a tab; when no audio arrives the panel offers **Use my microphone**, which both detects
-   loud moments and is mixed into the recording, so the clip is not silent.
+   Turn on **Share audio** or **Share system audio** when it is offered. The page asks Chromium
+   browsers, Opera included, for screen and window audio (`systemAudio: "include"` and
+   `windowAudio: "system"`), but the browser still decides what it offers: Opera gives audio for a
+   shared tab, and for a window or whole screen only when its picker shows the tick box. When no
+   audio arrives the panel offers **Use my microphone**, which both detects loud moments and is
+   mixed into the recording, so the clip is not silent. **Add my microphone too** mixes your
+   microphone with shared video audio in one clip instead of replacing it.
 2. **Cut.** **Auto** opens a moment when the level rises 9 dB above the median of the last 30 s
    and closes it after 1.5 s back near that baseline, keeping 8 s of lead-in and 2 s of tail.
    **Manual** cuts only when you press **Clip the last 30 s**. Length is 15/30/45/60 s.
@@ -526,7 +530,9 @@ Facebook sign-in is a full-page redirect, not a pop-up: the button sends the who
 `facebook.com/v21.0/dialog/oauth` with `response_type=token`, Facebook returns to this page with
 the token after the `#`, and the card reads it, tidies the address bar and asks `/api/social`
 which Pages that login can post to. Browsers that block script-opened windows (Opera, Firefox)
-therefore cannot stop it.
+therefore cannot stop it. The card shows which Meta app id it is using (the site default or one
+saved in this browser); **Manage Meta app id** opens the box to paste a different id, and
+**Reset Facebook & Instagram in this browser** signs out, forgets the saved id and reloads.
 
 **The posting relay.** Facebook and Instagram fetch the video by URL themselves, so the browser
 puts the clip in Vercel Blob first (`/api/blob-upload` issues the key), then `/api/social` gets a
