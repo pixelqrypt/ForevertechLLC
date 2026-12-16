@@ -590,6 +590,7 @@ export function AutoClipStudio({
     persist(pendingRef.current);
     try {
       let clipsWithoutCaptions = 0;
+      let clipsWithSkippedCaptions = 0;
       /** Rendered clips of this batch, sent once the whole batch is cut. */
       const finished: { job: AutoClipJob; clip: Blob }[] = [];
       for (const job of list) {
@@ -614,6 +615,7 @@ export function AutoClipStudio({
           });
         }
         try {
+          let burnedCaptions = false;
           const clip = await renderClip({
             file: blob,
             startMs: job.startMs,
@@ -640,11 +642,13 @@ export function AutoClipStudio({
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
-            onBurned: (info) =>
+            onBurned: (info) => {
+              burnedCaptions = info.captions;
               setRenders((previous) => {
                 const state = previous[job.id];
                 return state ? { ...previous, [job.id]: { ...state, burned: info } } : previous;
-              }),
+              });
+            },
             onStage: (next) => setRenderStage(next),
             onProgress: (ratio) => {
               setRenders((previous) => ({
@@ -667,6 +671,7 @@ export function AutoClipStudio({
             [job.id]: { ...previous[job.id], status: 'done', progress: 1, size: clip.size },
           }));
           if (settings.burnCaptions && windowCues.length === 0) clipsWithoutCaptions += 1;
+          else if (settings.burnCaptions && !burnedCaptions) clipsWithSkippedCaptions += 1;
 
           // Auto-send runs after the whole batch is cut, so the learned pick can
           // give today's free slots to the clips that look most like accepted ones.
@@ -766,6 +771,13 @@ export function AutoClipStudio({
           clipsWithoutCaptions === 1
             ? 'One clip had no transcript lines inside its range, so it rendered without captions. Check the transcript timings in step 5.'
             : `${clipsWithoutCaptions} clips had no transcript lines inside their range, so they rendered without captions. Check the transcript timings in step 5.`,
+        );
+      }
+      if (settings.burnCaptions && clipsWithSkippedCaptions > 0) {
+        toast.warning(
+          clipsWithSkippedCaptions === 1
+            ? 'One clip had subtitle words, but the caption layer was skipped, so it has no subtitles.'
+            : `${clipsWithSkippedCaptions} clips had subtitle words, but the caption layer was skipped, so they have no subtitles.`,
         );
       }
     } finally {

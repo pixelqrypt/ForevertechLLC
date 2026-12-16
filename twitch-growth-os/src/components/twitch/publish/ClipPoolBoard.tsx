@@ -22,7 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
-import { MIN_CLIP_SECONDS, type Cue } from '@/lib/autoclip/types';
+import { MIN_CLIP_SECONDS, type BurnedInfo, type Cue } from '@/lib/autoclip/types';
 import { readClip } from '@/lib/autoclip/session';
 import { transcribeFile } from '@/lib/autoclip/transcribe';
 import { assFromTemplate, DEFAULT_TEMPLATE_ID, type TemplateId } from '@/lib/autoclip/templates';
@@ -241,6 +241,8 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         DEFAULT_TEMPLATE_ID,
       );
       const accent = readSetting('tgos.autoclip.accent.v1', '#7c3aed');
+      let burnedCaptions = false;
+      let captionNotice = '';
 
       const cut = await renderClip({
         file: source,
@@ -267,6 +269,12 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                   reservedBottom: 0,
                 })
             : undefined,
+        onBurned: (info: BurnedInfo) => {
+          burnedCaptions = info.captions;
+        },
+        onNotice: (message) => {
+          captionNotice = message;
+        },
         onProgress: setCutProgress,
         onStage: setCutStage,
       });
@@ -285,9 +293,13 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
 
       const id = instagramCutId(entry.id);
       const baseTitle = entry.title.replace(/ · (?:Instagram )?59 s$/, '');
-      const note = window.trimmedStart
+      const baseNote = window.trimmedStart
         ? `59 s cut for every platform: last ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`
         : `59 s cut for every platform: ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`;
+      const captionsSkipped = cutCues.length > 0 && !burnedCaptions;
+      const note = captionsSkipped
+        ? `${baseNote} Captions were skipped, so this cut has no subtitles.`
+        : baseNote;
       const clip: StoredLiveClip = {
         id,
         title: `${baseTitle} · 59 s`,
@@ -297,7 +309,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         ext: 'mp4',
         note,
         size: cut.size,
-        ...(cutCues.length > 0 ? { cues: cutCues } : {}),
+        ...(burnedCaptions && cutCues.length > 0 ? { cues: cutCues } : {}),
       };
       const saved = await saveStoredClip(clip, cut);
       if (!saved) {
@@ -345,9 +357,11 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       setPool(statusOf());
       setEntries(readPool());
       const subtitleMessage =
-        cutCues.length > 0
-          ? `Subtitles burned: ${cutCues.length} line${cutCues.length === 1 ? '' : 's'}.`
-          : 'No speech was found, so this cut has no subtitles.';
+        cutCues.length === 0
+          ? 'No speech was found, so this cut has no subtitles.'
+          : burnedCaptions
+            ? `Subtitles burned: ${cutCues.length} line${cutCues.length === 1 ? '' : 's'}.`
+            : `Subtitles were skipped: the words were found, but the caption layer did not draw, so this cut has no subtitles.${captionNotice ? ` ${captionNotice}` : ''}`;
       toast.success(
         `59 s clip ready: ${madeWidth}×${madeHeight}, ${madeSeconds.toFixed(1)} s. ${subtitleMessage} It replaces the long clip in the pool for ${decision.destinations.map(platformLabel).join(', ')}. Auto-send sends it to them together.`,
       );

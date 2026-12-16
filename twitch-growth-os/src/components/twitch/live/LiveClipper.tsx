@@ -666,6 +666,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         const hook = hookFromCaption(liveCues.map((cue) => cue.text).join(' '));
         // A live clip carries the owner's own address and logo too.
         const brand = await readBrandPrefs();
+        let burnedCaptions = false;
+        let captionNotice = '';
         const blob = await renderClip({
           file: cut.raw,
           startMs: offsets.startMs,
@@ -691,6 +693,13 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                     reservedBottom: 0,
                   })
               : undefined,
+          onBurned: (info) => {
+            burnedCaptions = info.captions;
+          },
+          onNotice: (message) => {
+            captionNotice = message;
+            setSubtitleNote(message);
+          },
           onProgress: (ratio) => patch({ progress: ratio }),
           onStage: (next) => patch({ stage: next }),
           // A live cut has to land while the moment is still fresh.
@@ -698,10 +707,20 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         });
         // The deadline may already have handed over the uncut file.
         if (cut.done) return;
-        const savedCues = clipRelativeCues(liveCues, offsets.startMs, offsets.endMs);
+        // Store subtitle lines only when the render says they are in the file.
+        const savedCues = burnedCaptions
+          ? clipRelativeCues(liveCues, offsets.startMs, offsets.endMs)
+          : [];
         await finishCut(cut, blob, 'mp4', wanted, '', savedCues);
-        if (captionsOnRef.current && savedCues.length === 0) {
-          toast.info('This clip has no subtitles: no words were found in its sound.');
+        if (captionsOnRef.current) {
+          if (liveCues.length > 0 && !burnedCaptions) {
+            setSubtitleNote('Captions were skipped, so this clip has no subtitles.');
+            toast.error(
+              `Subtitles were skipped: the caption layer did not draw, so this clip has no subtitles.${captionNotice ? ` ${captionNotice}` : ''}`,
+            );
+          } else if (savedCues.length === 0) {
+            toast.info('This clip has no subtitles: no words were found in its sound.');
+          }
         }
       } catch (caught) {
         if (cut.done) return;
