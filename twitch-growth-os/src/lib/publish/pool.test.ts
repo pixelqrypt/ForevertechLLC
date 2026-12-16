@@ -191,6 +191,30 @@ describe('the Instagram Reels pool', () => {
     expect(reelsMessage(reels)).toBe(
       'Instagram Reels pool: 0 ready, 1 refused. A Reel is 3 to 60 seconds.',
     );
+    expect(reels.refusedIds).toHaveLength(1);
+  });
+
+  it('returns the ids that are ready and refused for Instagram', () => {
+    addToPool(instagramEntry(60));
+    addToPool(instagramEntry(63));
+    const reels = platformPool('instagram');
+    expect(reels.readyIds).toEqual(['reel-60']);
+    expect(reels.refusedIds).toEqual(['reel-63']);
+  });
+
+  it('keeps an Instagram-only copy restricted to Instagram after a reload', () => {
+    addToPool(
+      entryFromDecision({
+        id: 'clip-7-ig59',
+        title: 'clip 59',
+        seconds: 59,
+        kind: 'live',
+        decision: decision({ destinations: ['instagram'] }),
+        addedAt: 3,
+        onlyPlatforms: ['instagram'],
+      }),
+    );
+    expect(readPool()[0].onlyPlatforms).toEqual(['instagram']);
   });
 
   it('turns a saved 63 second row that still says ready into a refusal', () => {
@@ -214,7 +238,11 @@ describe('the Instagram Reels pool', () => {
     const [row] = readPool();
     expect(row.destinations).toEqual(['facebook']);
     expect(row.refused).toEqual([
-      { platform: 'instagram', message: 'This clip is 63 seconds. Instagram Reels takes 1 minute at most.' },
+      {
+        platform: 'instagram',
+        message:
+          'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.',
+      },
     ]);
     expect(row.verdict).toBe('ready');
     expect(platformPool('instagram').ready).toBe(0);
@@ -241,7 +269,9 @@ describe('the Instagram Reels pool', () => {
     );
     const [row] = readPool();
     expect(row.verdict).toBe('hold');
-    expect(row.reasons).toContain('This clip is 63 seconds. Instagram Reels takes 1 minute at most.');
+    expect(row.reasons).toContain(
+      'This clip is 63 seconds. Instagram Reels takes 1 minute at most. Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.',
+    );
   });
 
   it('counts a clip held for another reason as refused for Reels too', () => {

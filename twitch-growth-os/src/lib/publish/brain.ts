@@ -126,9 +126,13 @@ export function lengthRefusal(limit: PlatformLimit, rawSeconds: number): string 
     return `This clip is ${secondsLabel(seconds)}. ${limit.label} needs at least ${limit.minSeconds} seconds.`;
   }
   if (limit.maxSeconds !== undefined && seconds > limit.maxSeconds) {
+    const fix =
+      limit.id === 'instagram'
+        ? ' Open Clip pool and press “Cut 59 s for Instagram” to make one that fits.'
+        : '';
     return `This clip is ${secondsLabel(seconds)}. ${limit.label} takes ${secondsLabel(
       limit.maxSeconds,
-    )} at most.`;
+    )} at most.${fix}`;
   }
   return null;
 }

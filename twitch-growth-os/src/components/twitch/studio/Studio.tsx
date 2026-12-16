@@ -146,7 +146,11 @@ export function Studio({
     }
     // A press may send every clip the day still allows; the automatic release
     // takes one, so the next one waits for its own gap.
-    const list = releaseList(manual ? room : Math.min(1, room));
+    const list = releaseList(manual ? room : Math.min(1, room)).filter(
+      (entry) =>
+        !entry.onlyPlatforms ||
+        entry.onlyPlatforms.some((platform) => config.platforms.includes(platform)),
+    );
     if (list.length === 0) return;
     releasingRef.current = true;
     setReleasing(true);
@@ -166,19 +170,26 @@ export function Studio({
           removeFromPool(entry.id);
           continue;
         }
+        // An Instagram-only copy posts only to Instagram, even when the user
+        // picked other destinations for ordinary clips.
+        const only = entry.onlyPlatforms?.filter((platform) => config.platforms.includes(platform));
+        const sendConfig =
+          only && only.length > 0 && only.length < config.platforms.length
+            ? { ...config, platforms: only }
+            : config;
         const activityId = startSend({
           id: entry.id,
           title: entry.title,
           fileName: `clip-${entry.id}.${clip.ext}`,
           size: blob.size,
           seconds: entry.seconds,
-          destinations: sendDestinations(config.platforms, entry.refused),
+          destinations: sendDestinations(sendConfig.platforms, entry.refused),
         });
         markSending([entry.id]);
         try {
-          const outcome = await pacedSend(config, async () => {
+          const outcome = await pacedSend(sendConfig, async () => {
             patchSend(activityId, { stage: 'sending', progress: 0 });
-            const sent = await sendLiveClip(clip, blob, config, {
+            const sent = await sendLiveClip(clip, blob, sendConfig, {
               channel,
               accessToken: readYouTubeToken(),
             });

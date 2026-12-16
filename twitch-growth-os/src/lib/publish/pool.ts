@@ -54,6 +54,11 @@ export interface PoolEntry {
   job?: AutoClipJob;
   /** kind `live`: the stored live clip, which points at its own file. */
   clip?: StoredLiveClip;
+  /**
+   * When set, this clip belongs to one destination only. An Instagram cut made
+   * for Reels sends to Instagram and never posts the same file to the rest.
+   */
+  onlyPlatforms?: PublishPlatform[];
 }
 
 function storage(): Storage | null {
@@ -123,6 +128,10 @@ function toEntry(value: unknown): PoolEntry | null {
     if (item.message && !reasons.includes(item.message)) reasons.push(item.message);
   }
 
+  const onlyPlatforms = Array.isArray(row.onlyPlatforms)
+    ? row.onlyPlatforms.filter(isPlatform)
+    : [];
+
   return {
     id: row.id,
     title: typeof row.title === 'string' && row.title ? row.title : 'Clip',
@@ -143,6 +152,7 @@ function toEntry(value: unknown): PoolEntry | null {
     addedAt: number(row.addedAt, Date.now()),
     ...(row.job && typeof row.job === 'object' ? { job: row.job } : {}),
     ...(row.clip && typeof row.clip === 'object' ? { clip: row.clip } : {}),
+    ...(onlyPlatforms.length > 0 ? { onlyPlatforms } : {}),
   };
 }
 
@@ -189,6 +199,7 @@ export function entryFromDecision(input: {
   job?: AutoClipJob;
   clip?: StoredLiveClip;
   addedAt?: number;
+  onlyPlatforms?: PublishPlatform[];
 }): PoolEntry {
   const ready = input.decision.verdict === 'send' && input.decision.score >= READY_SCORE;
   return {
@@ -204,6 +215,9 @@ export function entryFromDecision(input: {
     addedAt: input.addedAt ?? Date.now(),
     ...(input.job ? { job: input.job } : {}),
     ...(input.clip ? { clip: input.clip } : {}),
+    ...(input.onlyPlatforms && input.onlyPlatforms.length > 0
+      ? { onlyPlatforms: [...input.onlyPlatforms] }
+      : {}),
   };
 }
 
@@ -245,6 +259,10 @@ export interface PlatformPool {
   /** Pool clips this destination refuses, with the sentence that says why. */
   refused: number;
   refusals: PoolRefusal[];
+  /** Pool ids that count as ready for this destination. */
+  readyIds: string[];
+  /** Pool ids that this destination refuses. */
+  refusedIds: string[];
 }
 
 /**
@@ -258,6 +276,8 @@ export function platformPool(
 ): PlatformPool {
   let ready = 0;
   const refusals: PoolRefusal[] = [];
+  const readyIds: string[] = [];
+  const refusedIds: string[] = [];
   for (const entry of entries) {
     if (
       entry.verdict === 'ready' &&
@@ -265,12 +285,16 @@ export function platformPool(
       fitsPlatform(platform, entry.seconds)
     ) {
       ready += 1;
+      readyIds.push(entry.id);
       continue;
     }
     const row = entry.refused.find((item) => item.platform === platform);
-    if (row) refusals.push({ ...row });
+    if (row) {
+      refusals.push({ ...row });
+      refusedIds.push(entry.id);
+    }
   }
-  return { platform, ready, refused: refusals.length, refusals };
+  return { platform, ready, refused: refusals.length, refusals, readyIds, refusedIds };
 }
 
 /** The sentence the pool card shows for Instagram Reels. */
