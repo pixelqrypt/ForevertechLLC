@@ -13,6 +13,7 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Copy,
   ExternalLink,
   Facebook,
   Loader2,
@@ -199,6 +200,20 @@ export function PublishTargets({
     setShowAppId((open) => !open);
   }
 
+  /** Copies the app id in use, so it can be pasted into another browser. */
+  function copyAppId() {
+    const id = savedMetaAppId() || metaAppId;
+    if (!id) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      toast.error('Copy is not available here. Select the number in the box and copy it.');
+      return;
+    }
+    void navigator.clipboard.writeText(id).then(
+      () => toast.success('Meta app id copied.'),
+      () => toast.error('Copy was blocked. Select the number in the box and copy it.'),
+    );
+  }
+
   /** Signs out and forgets the saved app id, so a new one can be typed. */
   function signOutAndClearAppId() {
     setMeta(null);
@@ -319,18 +334,16 @@ export function PublishTargets({
                 Connect Facebook & Instagram
               </Button>
             )}
-            {!meta ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={toggleAppIdPanel}
-                aria-expanded={showAppId}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                Manage Meta app id
-              </Button>
-            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={toggleAppIdPanel}
+              aria-expanded={showAppId}
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Manage Meta app id
+            </Button>
             {metaBusy ? (
               <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
                 Finishing the Facebook sign-in…
@@ -364,7 +377,7 @@ export function PublishTargets({
             pop-up — and brings you back here, then a clip goes to a Page you manage. TikTok, X
             and LinkedIn need their own developer app, so they are not wired yet.
           </p>
-          {!meta ? (
+          {!meta || showAppId ? (
             <p className="text-[11px] text-muted-foreground">
               Meta app id in use: <span className="font-mono">{metaAppId || 'none'}</span> (
               {metaAppIdSource() === 'browser'
@@ -411,7 +424,7 @@ export function PublishTargets({
               Sign out of Facebook
             </Button>
           ) : null}
-          {!meta && (!metaSignInReady || showAppId) ? (
+          {showAppId || (!meta && !metaSignInReady) ? (
             <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-2 text-[11px] text-amber-800">
               <p className="font-medium">
                 {metaSignInReady
@@ -432,6 +445,10 @@ export function PublishTargets({
                 <span className="font-medium">https://www.pixelclip.tech/</span> in “Valid OAuth
                 redirect URIs”, and set Client OAuth Login and Web OAuth Login to Yes. That is
                 what lets Facebook send you back to this page.
+              </p>
+              <p>
+                To copy the id from another browser, open this card there, press Manage Meta app id,
+                then Copy id. Paste the number here and press Turn on.
               </p>
               <div className="flex flex-wrap gap-1.5">
                 <Input
@@ -461,6 +478,12 @@ export function PublishTargets({
                     Get an app id
                   </a>
                 </Button>
+                {metaAppId ? (
+                  <Button size="sm" variant="outline" className="h-8" onClick={copyAppId}>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy id
+                  </Button>
+                ) : null}
               </div>
               {appIdError ? <p className="font-medium">{appIdError}</p> : null}
               <Button
