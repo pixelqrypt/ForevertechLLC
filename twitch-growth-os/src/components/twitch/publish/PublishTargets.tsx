@@ -458,7 +458,8 @@ export function PublishTargets({
 
   /**
    * Absolute sign-off, like the Facebook & Instagram reset: revokes the Google
-   * token, forgets YouTube and the YouTube destination, then reloads clean.
+   * token, forgets YouTube, the saved Google Client ID (the old client) and the
+   * YouTube destination, then reloads clean.
    */
   function resetGoogle() {
     setConnectError('');
@@ -748,7 +749,7 @@ export function PublishTargets({
                 variant="ghost"
                 className="h-7 px-2"
                 onClick={resetGoogle}
-                title="Revoke the Google token, forget YouTube and this destination in this browser, then reload"
+                title="Revoke the Google token, forget YouTube, the saved Google Client ID and this destination in this browser, then reload"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Reset Google &amp; YouTube
@@ -775,9 +776,9 @@ export function PublishTargets({
           {youtubeConnected && googleSignInReady ? (
             <p className="text-[11px] text-muted-foreground">
               Switch Google account opens Google’s account list. Pick another account, or choose
-              “Use another account”. Reset Google &amp; YouTube removes this login and reloads;
-              “Sign out of Google” signs out the Google account in this browser so the next
-              sign-in can be a different one.
+              “Use another account”. Reset Google &amp; YouTube removes this login and the saved
+              Google Client ID and reloads; “Sign out of Google” signs out the Google account in
+              this browser so the next sign-in can be a different one.
             </p>
           ) : null}
           {youtubeConnected && !youtubeReady ? (

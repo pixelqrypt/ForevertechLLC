@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
+  LogOut,
   Plug,
   Twitch,
   Youtube,
@@ -74,8 +75,11 @@ export function SignInBar({
     }
   }
 
-  /** Absolute sign-off: revokes the token, forgets YouTube here and reloads. */
-  function signOutGoogle() {
+  /**
+   * Full Google reset: revokes the token, forgets YouTube, the saved Client ID
+   * (the old client) and the YouTube destination in this browser, then reloads.
+   */
+  function resetGoogle() {
     void resetGoogleConnection(youtube);
   }
 
@@ -142,8 +146,8 @@ export function SignInBar({
                 size="sm"
                 variant="ghost"
                 className="h-7 px-2 text-xs"
-                onClick={signOutGoogle}
-                title="Revoke the Google token, forget YouTube in this browser and reload"
+                onClick={resetGoogle}
+                title="Revoke the Google token, forget YouTube and the saved Google Client ID in this browser, then reload"
               >
                 Sign out Google
               </Button>
@@ -217,6 +221,17 @@ export function SignInBar({
             </Button>
           )}
 
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 text-xs"
+            onClick={resetGoogle}
+            title="Reset Google: revoke the token, forget YouTube, the saved Google Client ID and the YouTube destination in this browser, then reload"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Reset Google
+          </Button>
+
           <Button size="sm" variant="ghost" className="h-8" onClick={() => onOpenTab('studio')}>
             Where clips go
             <ArrowRight className="h-3.5 w-3.5" />
@@ -286,7 +301,11 @@ export function SignInBar({
             </Button>
           </div>
           {googleClientIdIsStored ? (
-            <p>Sign-in is switched on from this browser. Add it in Vercel so every visitor gets it.</p>
+            <p>
+              Sign-in is switched on from this browser. Add it in Vercel so every visitor gets it.
+              To use a different Google client, press Reset Google above (it forgets this saved
+              Client ID), then paste the new Client ID.
+            </p>
           ) : null}
         </div>
       ) : null}

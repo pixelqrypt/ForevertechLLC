@@ -1,3 +1,5 @@
+import { AUTO_PUBLISH_KEY } from '../publish/auto';
+
 /**
  * "Connect with Google" for every visitor, with no server.
  *
@@ -9,12 +11,15 @@
 const BUILD_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
 
 /** Where the owner's one-time value is kept when the build has none. */
-const STORED_KEY = 'tgos.google-client-id.v1';
+export const GOOGLE_CLIENT_ID_KEY = 'tgos.google-client-id.v1';
+
+/** Where the YouTube sign-in is kept in this browser. */
+export const YOUTUBE_CREDENTIALS_KEY = 'tgos.youtube.v1';
 
 function readStoredClientId(): string {
   if (typeof window === 'undefined') return '';
   try {
-    return (window.localStorage.getItem(STORED_KEY) ?? '').trim();
+    return (window.localStorage.getItem(GOOGLE_CLIENT_ID_KEY) ?? '').trim();
   } catch {
     return '';
   }
@@ -41,7 +46,9 @@ export function saveGoogleClientId(id: string): void {
   const clean = id.trim();
   if (!clean) return;
   try {
-    window.localStorage.setItem(STORED_KEY, clean);
+    window.localStorage.setItem(GOOGLE_CLIENT_ID_KEY, clean);
+    // A new client means any old Google login belongs to the old client.
+    window.localStorage.removeItem(YOUTUBE_CREDENTIALS_KEY);
   } catch {
     return;
   }
@@ -51,7 +58,7 @@ export function saveGoogleClientId(id: string): void {
 /** Forgets the value saved in this browser. */
 export function forgetGoogleClientId(): void {
   try {
-    window.localStorage.removeItem(STORED_KEY);
+    window.localStorage.removeItem(GOOGLE_CLIENT_ID_KEY);
   } catch {
     // Storage blocked; nothing to forget.
   }
@@ -190,9 +197,6 @@ export async function connectGoogle(options: ConnectGoogleOptions = {}): Promise
   });
 }
 
-/** Where the YouTube sign-in is kept in this browser. */
-export const YOUTUBE_CREDENTIALS_KEY = 'tgos.youtube.v1';
-
 /** The token saved in this browser, or '' when there is none. */
 function storedToken(): string {
   if (typeof window === 'undefined') return '';
@@ -223,10 +227,26 @@ export async function revokeGoogleToken(token: string): Promise<void> {
   }
 }
 
+/** Unticks YouTube from the auto-send destinations, so a reset leaves no stale target. */
+function forgetYouTubeDestination(): void {
+  try {
+    const raw = window.localStorage.getItem(AUTO_PUBLISH_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { platforms?: unknown };
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.platforms)) return;
+    parsed.platforms = parsed.platforms.filter((id) => id !== 'youtube');
+    window.localStorage.setItem(AUTO_PUBLISH_KEY, JSON.stringify(parsed));
+  } catch {
+    // Nothing to clean.
+  }
+}
+
 /**
  * Absolute sign-off in this browser, like the Facebook & Instagram reset:
- * revokes the token with Google, forgets the saved YouTube login and reloads
- * with an empty state. The next sign-in opens Google's account picker.
+ * revokes the token with Google, forgets the saved YouTube login, the saved
+ * Google Client ID (the old client) and the YouTube destination, then reloads
+ * with an empty state. The next sign-in opens Google's account picker and the
+ * owner can enter a new Client ID.
  *
  * Google's own sign-in cookie lives on accounts.google.com and cannot be
  * deleted by this site. The link to Google's sign-out page drops that session.
@@ -238,9 +258,11 @@ export async function resetGoogleConnection(
   const token = credentials?.accessToken?.trim() || storedToken();
   try {
     window.localStorage.removeItem(YOUTUBE_CREDENTIALS_KEY);
+    window.localStorage.removeItem(GOOGLE_CLIENT_ID_KEY);
   } catch {
     // Storage blocked; the token is still revoked below.
   }
+  forgetYouTubeDestination();
   if (token && typeof window !== 'undefined') {
     // Give Google a moment to take the revoke before the page reloads.
     await Promise.race([
