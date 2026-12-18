@@ -38,7 +38,11 @@ import {
 } from '@/components/ui/select';
 import { AutoSendBoard } from '@/components/twitch/publish/AutoSendBoard';
 import { ClipPoolBoard } from '@/components/twitch/publish/ClipPoolBoard';
-import { googleSignInReady } from '@/lib/connections/google-oauth';
+import {
+  googleSignInReady,
+  resetGoogleConnection,
+  revokeGoogleToken,
+} from '@/lib/connections/google-oauth';
 import {
   clearMetaAccount,
   clearMetaHash,
@@ -419,11 +423,15 @@ export function PublishTargets({
     );
   }
 
-  async function connectYouTube() {
+  /**
+   * Signs in with Google. By default it opens Google's account picker, so the
+   * user can choose a different account. Pass `false` to renew the same one.
+   */
+  async function connectYouTube(selectAccount = true) {
     setConnecting(true);
     setConnectError('');
     try {
-      const credentials = await signInWithGoogle();
+      const credentials = await signInWithGoogle({ selectAccount });
       onSaveYouTubeCredentials(credentials);
       if (!config.platforms.includes('youtube')) {
         applyConfig({ ...config, platforms: [...config.platforms, 'youtube'] });
@@ -439,11 +447,23 @@ export function PublishTargets({
   }
 
   function disconnectYouTube() {
+    void revokeGoogleToken(youtubeCredentials?.accessToken ?? '');
     onSaveYouTubeCredentials(null);
     applyConfig({
       ...config,
       platforms: config.platforms.filter((id) => id !== 'youtube'),
     });
+    toast.success('Disconnected YouTube. Press “Connect YouTube” to pick another Google account.');
+  }
+
+  /**
+   * Absolute sign-off, like the Facebook & Instagram reset: revokes the Google
+   * token, forgets YouTube and the YouTube destination, then reloads clean.
+   */
+  function resetGoogle() {
+    setConnectError('');
+    applyConfig({ ...config, platforms: config.platforms.filter((id) => id !== 'youtube') });
+    void resetGoogleConnection(youtubeCredentials);
   }
 
   return (
@@ -687,16 +707,33 @@ export function PublishTargets({
           {youtubeConnected ? (
             <div className="flex flex-wrap gap-1.5">
               {googleSignInReady ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2"
-                  onClick={() => void connectYouTube()}
-                  disabled={connecting}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Refresh sign-in
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2"
+                    onClick={() => void connectYouTube(true)}
+                    disabled={connecting}
+                    title="Open Google's account picker and choose another account"
+                  >
+                    {connecting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Youtube className="h-3.5 w-3.5" />
+                    )}
+                    Switch Google account
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2"
+                    onClick={() => void connectYouTube(false)}
+                    disabled={connecting}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Refresh sign-in
+                  </Button>
+                </>
               ) : null}
               <Button
                 size="sm"
@@ -706,12 +743,41 @@ export function PublishTargets({
               >
                 Disconnect YouTube
               </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2"
+                onClick={resetGoogle}
+                title="Revoke the Google token, forget YouTube and this destination in this browser, then reload"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Reset Google &amp; YouTube
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 px-2" asChild>
+                <a
+                  href="https://accounts.google.com/Logout"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title="Sign out of the Google account in this browser, then come back and connect the account you want"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Sign out of Google
+                </a>
+              </Button>
             </div>
           ) : null}
           {!googleSignInReady && !youtubeReady ? (
             <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
               Google sign-in is not switched on for this site yet — the owner adds
               VITE_GOOGLE_CLIENT_ID and redeploys.
+            </p>
+          ) : null}
+          {youtubeConnected && googleSignInReady ? (
+            <p className="text-[11px] text-muted-foreground">
+              Switch Google account opens Google’s account list. Pick another account, or choose
+              “Use another account”. Reset Google &amp; YouTube removes this login and reloads;
+              “Sign out of Google” signs out the Google account in this browser so the next
+              sign-in can be a different one.
             </p>
           ) : null}
           {youtubeConnected && !youtubeReady ? (

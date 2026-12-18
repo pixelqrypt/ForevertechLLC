@@ -42,6 +42,8 @@ export interface PoolEntry {
   /** The clip id: one entry per clip, so adding again updates its own row. */
   id: string;
   title: string;
+  /** The post text the check would send under the clip, kept for the pool card. */
+  description?: string;
   seconds: number;
   /** 0 to 100, from the same check the card shows. */
   score: number;
@@ -136,6 +138,9 @@ function toEntry(value: unknown): PoolEntry | null {
   return {
     id: row.id,
     title: typeof row.title === 'string' && row.title ? row.title : 'Clip',
+    ...(typeof row.description === 'string' && row.description.trim()
+      ? { description: row.description.trim() }
+      : {}),
     seconds,
     score: Math.max(0, Math.min(100, number(row.score, 0))),
     // A clip shorter than a platform takes, or one no destination can take, is
@@ -203,9 +208,11 @@ export function entryFromDecision(input: {
   onlyPlatforms?: PublishPlatform[];
 }): PoolEntry {
   const ready = input.decision.verdict === 'send' && input.decision.score >= READY_SCORE;
+  const description = input.decision.metadata.description.trim();
   return {
     id: input.id,
     title: input.decision.metadata.title.trim() || input.title || 'Clip',
+    ...(description ? { description } : {}),
     seconds: Math.max(0, Math.round(input.seconds)),
     score: Math.round(input.decision.score),
     verdict: ready ? 'ready' : 'hold',

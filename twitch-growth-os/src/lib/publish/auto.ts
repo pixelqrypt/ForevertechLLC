@@ -13,6 +13,7 @@
  * stream makes more clips than they accept at once.
  */
 import type { StoredLiveClip } from '@/lib/live/clip-store';
+import { readManualCaption, readManualTitle } from '@/lib/publish/manual-caption';
 import { readMetaAccount, savedInstagramId } from '@/lib/connections/meta-oauth';
 import { tagsFromCaption } from '@/lib/autoclip/plan';
 import {
@@ -231,19 +232,28 @@ export function liveClipMetadata(
   clip: StoredLiveClip,
   channel: string,
   privacy: Privacy,
+  /** Pass `manual: false` to read only the automatic title and post text. */
+  options: { manual?: boolean } = {},
 ): ClipMetadata {
   const when = new Date(clip.createdAt).toLocaleString();
   const handle = channel.trim();
   const said = String(clip.caption || '').trim();
-  const description = [
-    // What was said in the clip: the scene in the speaker's own words.
-    said ? `In this clip: ${said}` : '',
-    handle ? `Live clip from ${handle}'s stream.` : 'Live clip cut in PixelClip.',
-    `Cut at ${when} · ${clip.seconds}s.`,
-    clip.note,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // A title or caption the user typed replaces the automatic text everywhere:
+  // the card, Copy and every send.
+  const userText = options.manual !== false;
+  const manualTitle = userText ? readManualTitle(clip.id) : '';
+  const manual = userText ? readManualCaption(clip.id) : '';
+  const description =
+    manual ||
+    [
+      // What was said in the clip: the scene in the speaker's own words.
+      said ? `In this clip: ${said}` : '',
+      handle ? `Live clip from ${handle}'s stream.` : 'Live clip cut in PixelClip.',
+      `Cut at ${when} · ${clip.seconds}s.`,
+      clip.note,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
   // Tags come from the words in the clip, so a viewer can find it by its scene.
   const tags = new Set<string>(['live clip', 'stream highlight', 'shorts', 'clips']);
@@ -251,7 +261,7 @@ export function liveClipMetadata(
   if (handle) tags.add(handle);
 
   return {
-    title: `${clip.title}${handle ? ` — ${handle}` : ''}`,
+    title: manualTitle || `${clip.title}${handle ? ` — ${handle}` : ''}`,
     description,
     tags: [...tags].slice(0, 15),
     privacy,

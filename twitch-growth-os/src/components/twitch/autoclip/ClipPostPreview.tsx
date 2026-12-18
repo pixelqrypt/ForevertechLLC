@@ -50,6 +50,8 @@ export interface ClipPostPreviewProps {
   text: string;
   /** The words burned at the top of the picture. */
   titleLine: string;
+  /** Words the user typed for the bottom of the picture, when any. */
+  bottomLine?: string;
   /** The transcript lines inside the clip, timed from its start. */
   captions: PreviewCue[];
   /** What the render actually put in the file. */
@@ -72,6 +74,7 @@ export function ClipPostPreview({
   title,
   text,
   titleLine,
+  bottomLine = '',
   captions,
   burned,
   brandText,
@@ -198,6 +201,21 @@ export function ClipPostPreview({
                   }}
                 >
                   {titleLine}
+                </p>
+              ) : null}
+              {bottomLine ? (
+                <p
+                  className="pointer-events-none absolute left-0 right-0 px-2 text-center leading-tight"
+                  style={{
+                    bottom: `${Math.round(height * 0.055)}px`,
+                    color: '#ffffff',
+                    fontWeight: 900,
+                    textTransform: 'uppercase',
+                    textShadow: '0 2px 0 #000, 0 0 10px rgba(0,0,0,.85)',
+                    fontSize: `${titlePx}px`,
+                  }}
+                >
+                  {bottomLine}
                 </p>
               ) : null}
               {active ? (

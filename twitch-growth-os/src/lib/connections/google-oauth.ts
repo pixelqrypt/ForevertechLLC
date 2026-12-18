@@ -142,8 +142,16 @@ function messageOf(error?: { type?: string; message?: string }): string {
   return 'Google sign-in was blocked.';
 }
 
+export interface ConnectGoogleOptions {
+  /**
+   * Show Google's account picker, so the user can choose another account.
+   * Without it Google silently reuses the account that signed in last.
+   */
+  selectAccount?: boolean;
+}
+
 /** Opens Google's consent window and resolves with the visitor's token. */
-export async function connectGoogle(): Promise<GoogleToken> {
+export async function connectGoogle(options: ConnectGoogleOptions = {}): Promise<GoogleToken> {
   if (!googleSignInReady) {
     throw new Error(
       'This site has no Google Client ID yet. The site owner sets VITE_GOOGLE_CLIENT_ID and redeploys.',
@@ -176,8 +184,69 @@ export async function connectGoogle(): Promise<GoogleToken> {
       error_callback: (error) => reject(new Error(messageOf(error))),
     });
 
-    // Empty prompt: reuse a previous grant silently, and only show the consent
-    // screen the first time or when a new scope is needed.
-    client.requestAccessToken({ prompt: '' });
+    // `select_account` lists the Google accounts in this browser and offers
+    // "Use another account", so the user can switch. Empty prompt is silent.
+    client.requestAccessToken({ prompt: options.selectAccount ? 'select_account' : '' });
   });
+}
+
+/** Where the YouTube sign-in is kept in this browser. */
+export const YOUTUBE_CREDENTIALS_KEY = 'tgos.youtube.v1';
+
+/** The token saved in this browser, or '' when there is none. */
+function storedToken(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem(YOUTUBE_CREDENTIALS_KEY);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { accessToken?: unknown };
+    return typeof parsed?.accessToken === 'string' ? parsed.accessToken.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Asks Google to drop this token, so a signed-out account cannot post again.
+ * Best effort: a blocked or offline request still clears the token here.
+ */
+export async function revokeGoogleToken(token: string): Promise<void> {
+  const value = token.trim();
+  if (!value) return;
+  try {
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(value)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+  } catch {
+    // The token is still removed from this browser.
+  }
+}
+
+/**
+ * Absolute sign-off in this browser, like the Facebook & Instagram reset:
+ * revokes the token with Google, forgets the saved YouTube login and reloads
+ * with an empty state. The next sign-in opens Google's account picker.
+ *
+ * Google's own sign-in cookie lives on accounts.google.com and cannot be
+ * deleted by this site. The link to Google's sign-out page drops that session.
+ */
+export async function resetGoogleConnection(
+  credentials?: { accessToken?: string | null } | null,
+  reload = true,
+): Promise<void> {
+  const token = credentials?.accessToken?.trim() || storedToken();
+  try {
+    window.localStorage.removeItem(YOUTUBE_CREDENTIALS_KEY);
+  } catch {
+    // Storage blocked; the token is still revoked below.
+  }
+  if (token && typeof window !== 'undefined') {
+    // Give Google a moment to take the revoke before the page reloads.
+    await Promise.race([
+      revokeGoogleToken(token),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+    ]);
+  }
+  if (reload && typeof window !== 'undefined') window.location.reload();
 }

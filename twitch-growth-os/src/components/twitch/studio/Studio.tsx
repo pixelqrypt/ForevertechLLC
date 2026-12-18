@@ -317,6 +317,7 @@ export function Studio({
         title="Finished live clips"
         description="Every clip the Live panel cut, newest first. Send one that is already done, with the destinations above."
         emptyHint="Start a capture in the Live tab. Each clip appears here the moment its cut finishes."
+        channel={channel}
         onSend={(clip) => void sendLive(clip)}
         sendingId={sendingId}
         sendProgress={progress}

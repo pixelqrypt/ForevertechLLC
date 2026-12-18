@@ -1,5 +1,6 @@
 import { MIN_CLIP_SECONDS, type AutoClipCandidate, type AutoClipJob, type Cue } from './types';
 import { captionTextFor } from './transcript';
+import { readManualCaption, readManualTitle } from '@/lib/publish/manual-caption';
 import type { ClipMetadata } from '@/lib/publish/types';
 
 /** 00:01:02 — timestamps in the UI and in captions. */
@@ -174,7 +175,13 @@ export function buildJobs(
 /** Post metadata for a job; the description always says where the clip came from. */
 export function buildMetadata(
   job: AutoClipJob,
-  options: { sourceTitle: string; channel?: string; tags?: string[] },
+  options: {
+    sourceTitle: string;
+    channel?: string;
+    tags?: string[];
+    /** Pass `manual: false` to read only the automatic title and post text. */
+    manual?: boolean;
+  },
 ): ClipMetadata {
   const parts: string[] = [];
   if (job.caption) parts.push(job.caption);
@@ -189,9 +196,15 @@ export function buildMetadata(
   tags.add('clips');
   if (options.channel) tags.add(options.channel.replace(/^#/, ''));
 
+  // A title or caption the user typed replaces the automatic text everywhere:
+  // the card, Copy and every send.
+  const userText = options.manual !== false;
+  const manualTitle = userText ? readManualTitle(job.id) : '';
+  const manual = userText ? readManualCaption(job.id) : '';
+
   return {
-    title: job.title,
-    description: parts.join('\n\n'),
+    title: manualTitle || job.title,
+    description: manual || parts.join('\n\n'),
     tags: [...tags].filter(Boolean).slice(0, 15),
     privacy: 'public',
     categoryId: '20',

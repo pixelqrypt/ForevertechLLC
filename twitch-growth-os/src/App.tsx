@@ -327,6 +327,7 @@ function App() {
               title="Live clips you finished"
               description="Every clip the Live panel cut, kept in this browser. Play it, download it, or send it from AutoClip & Publish."
               emptyHint="Start a capture in the Live tab. Clips appear here the moment their cut finishes."
+              channel={engine.channel || growth.credentials?.login || ''}
             />
             <ClipStudio
               report={engine.report}

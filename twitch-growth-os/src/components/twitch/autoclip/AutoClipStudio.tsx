@@ -59,6 +59,8 @@ import {
   hookFromCaption,
   timestampLabel,
 } from '@/lib/autoclip/plan';
+import { memeBottomReserve } from '@/lib/autoclip/meme';
+import { useManualLines } from '@/lib/autoclip/manual-lines';
 import { inWindow, pickInWindow } from '@/lib/autoclip/window';
 import {
   ALL_PLATFORM_MAX_SECONDS,
@@ -122,6 +124,7 @@ import { LanguagePicker } from '../shared/LanguagePicker';
 import { downloadBlob } from '@/lib/download';
 import { readClip, readSession, saveClip, saveSession } from '@/lib/autoclip/session';
 import { Panel } from '../shared/shared';
+import { TitleAndPostCard } from '../shared/TitleAndPostCard';
 import { ClipPostPreview } from './ClipPostPreview';
 
 interface AutoClipStudioProps {
@@ -239,8 +242,20 @@ export function AutoClipStudio({
     setBrandLogoUrl(made);
     return () => URL.revokeObjectURL(made);
   }, [brandLogo]);
-  // Captions and titles come from the sound. No manual funny line, no sound effect.
+  // Captions and titles come from the sound. The two boxes below are optional
+  // and shared with the Live tab; empty boxes leave the automatic text alone.
   const [autoCaptions, setAutoCaptions] = useLocalStorage('tgos.autoclip.auto-captions.v1', true);
+  const {
+    top: memeTop,
+    bottom: memeBottom,
+    setTop: setMemeTop,
+    setBottom: setMemeBottom,
+    clear: clearMeme,
+  } = useManualLines();
+  const manualMeme = useMemo(
+    () => ({ top: memeTop.trim(), bottom: memeBottom.trim() }),
+    [memeTop, memeBottom],
+  );
   const activePreset = matchExportPreset(settings);
   const frame = ASPECTS[settings.aspect];
   const [matching, setMatching] = useState(false);
@@ -357,6 +372,7 @@ export function AutoClipStudio({
     title: string;
     text: string;
     titleLine: string;
+    bottomLine?: string;
     captions: { at: number; until: number; text: string; translation?: string }[];
     burned: BurnedInfo | null;
     brandText: string;
@@ -631,8 +647,9 @@ export function AutoClipStudio({
             cues: windowCues,
             // The clip's own first words become its title line. With no
             // transcript the post's own title goes there instead, so a clip is
-            // never nameless: it says the same words the post does.
-            meme: { top: titleLineFor(job), bottom: '' },
+            // never nameless: it says the same words the post does. A line the
+            // user typed in step 5 takes the top, and their bottom line is added.
+            meme: { top: manualMeme.top || titleLineFor(job), bottom: manualMeme.bottom },
             sound: null,
             // The owner's own address and logo; both are settings, not ours.
             brand: { text: brandLink, logo: brandLogo },
@@ -645,7 +662,7 @@ export function AutoClipStudio({
                       clipStartMs: job.startMs,
                       templateId,
                       accent,
-                      reservedBottom: 0,
+                      reservedBottom: memeBottomReserve(manualMeme, width, height),
                     })
                 : undefined,
             onNotice: (message) => toast.warning(message),
@@ -1582,12 +1599,12 @@ export function AutoClipStudio({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <Captions className="h-4 w-4" />
-                5 · Captions and titles — automatic
+                5 · Captions and titles
               </CardTitle>
               <CardDescription>
-                The page hears the video on this device and writes the captions. Each clip takes a
-                short title from the words said in it — burned at the top and used as the post
-                title. Nothing to type.
+                Automatic by default: the page hears the video on this device, writes the captions,
+                and takes each clip’s title from the words said in it. You can also type your own
+                top line and bottom line below. Empty boxes keep the automatic text.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1639,12 +1656,64 @@ export function AutoClipStudio({
 
               {jobs[0]?.caption ? (
                 <p className="text-xs text-muted-foreground">
-                  First title it will use:{' '}
+                  Automatic first title:{' '}
                   <span className="font-medium text-foreground">
                     {hookFromCaption(jobs[0].caption)}
                   </span>
                 </p>
               ) : null}
+
+              <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label className="text-xs">Your own title and caption lines (optional)</Label>
+                  {manualMeme.top || manualMeme.bottom ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={clearMeme}
+                    >
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="meme-top" className="text-[11px] text-muted-foreground">
+                    Top line — your title
+                  </Label>
+                  <Input
+                    id="meme-top"
+                    value={memeTop}
+                    onChange={(event) => setMemeTop(event.target.value)}
+                    placeholder="WHEN THE CLIP FINALLY LANDS"
+                    maxLength={120}
+                    className="h-8 text-xs"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    Leave empty to keep the automatic title at the top.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="meme-bottom" className="text-[11px] text-muted-foreground">
+                    Bottom line — your caption
+                  </Label>
+                  <Input
+                    id="meme-bottom"
+                    value={memeBottom}
+                    onChange={(event) => setMemeBottom(event.target.value)}
+                    placeholder="GG"
+                    maxLength={120}
+                    className="h-8 text-xs"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    Sits at the bottom of the clip. Automatic captions move up so they stay
+                    readable.
+                  </p>
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Text is uppercased in the clip. The Live tab uses these same two boxes.
+                </p>
+              </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -2084,6 +2153,14 @@ export function AutoClipStudio({
                     ...buildMetadata(job, { sourceTitle: source?.title ?? 'this recording' }),
                     privacy: targets.privacy,
                   });
+                  // The card reads a manual title and caption by itself; this stays automatic text.
+                  const autoText = tidyMetadata({
+                    ...buildMetadata(job, {
+                      sourceTitle: source?.title ?? 'this recording',
+                      manual: false,
+                    }),
+                    privacy: targets.privacy,
+                  });
                   const issues = postIssues(postText);
                   // The same check that runs before a post, here from what the
                   // list already knows: length, export shape and the words.
@@ -2147,6 +2224,18 @@ export function AutoClipStudio({
                         </div>
                       </div>
 
+                      <TitleAndPostCard
+                        title={autoText.title}
+                        text={autoText.description}
+                        burned={
+                          state?.status === 'done' && settings.burnCaptions
+                            ? state.burned ?? null
+                            : null
+                        }
+                        captionLines={settings.burnCaptions ? captionLines : 0}
+                        captionId={job.id}
+                      />
+
                       {state?.status === 'rendering' ? <Progress className="mt-2" value={state.progress * 100} /> : null}
                       {state?.status === 'error' ? (
                         <p className="mt-2 text-xs text-destructive">{state.error}</p>
@@ -2187,7 +2276,8 @@ export function AutoClipStudio({
                                   clip,
                                   title: postText.title,
                                   text: postText.description,
-                                  titleLine: titleLineFor(job),
+                                  titleLine: manualMeme.top || titleLineFor(job),
+                                  bottomLine: manualMeme.bottom,
                                   captions: previewCues(job),
                                   burned: state?.burned ?? null,
                                   brandText: brandLink || DEFAULT_BRAND_LINK,
@@ -2215,7 +2305,6 @@ export function AutoClipStudio({
 
                           <div className="rounded-md border bg-muted/40 px-2 py-1.5 text-[11px]">
                             <p className="font-medium">Post check</p>
-                            <p className="truncate text-muted-foreground">Title: {postText.title}</p>
                             {issues.length === 0 ? (
                               <p className="text-emerald-700">No words to fix.</p>
                             ) : (
@@ -2310,6 +2399,7 @@ export function AutoClipStudio({
           title={preview.title}
           text={preview.text}
           titleLine={preview.titleLine}
+          bottomLine={preview.bottomLine}
           captions={preview.captions}
           burned={preview.burned}
           brandText={preview.brandText}

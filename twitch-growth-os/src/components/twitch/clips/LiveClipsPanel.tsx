@@ -18,7 +18,9 @@ import {
   storedClipBlob,
   type StoredLiveClip,
 } from '@/lib/live/clip-store';
+import { liveClipMetadata } from '@/lib/publish/auto';
 import type { PublishResult } from '@/lib/publish/types';
+import { TitleAndPostCard } from '../shared/TitleAndPostCard';
 import { toast } from 'sonner';
 
 export function formatClipSize(bytes: number): string {
@@ -30,6 +32,8 @@ export function formatClipSize(bytes: number): string {
 interface LiveClipsPanelProps {
   title: string;
   description: string;
+  /** Channel handle, used in the post title and text. */
+  channel?: string;
   /** Omit to hide the Send button (the Clips tab keeps sending in Publish). */
   onSend?: (clip: StoredLiveClip) => void;
   sendingId?: string | null;
@@ -41,6 +45,7 @@ interface LiveClipsPanelProps {
 export function LiveClipsPanel({
   title,
   description,
+  channel,
   onSend,
   sendingId,
   sendProgress,
@@ -149,6 +154,10 @@ export function LiveClipsPanel({
             {clips.map((clip) => {
               const sent = results?.[clip.id];
               const url = urlsRef.current.get(clip.id) ?? null;
+              // The card reads the manual title and caption by itself; this stays automatic text.
+              const meta = liveClipMetadata(clip, channel ?? '', 'public', { manual: false });
+              // A caption warning belongs in the card, not in a second yellow box.
+              const captionNote = /captions were skipped|has no subtitles/i.test(clip.note);
               // The same reason usually applies to every relayed platform, so
               // group it instead of repeating one sentence three times.
               const failures: { message: string; platforms: string[] }[] = [];
@@ -166,11 +175,16 @@ export function LiveClipsPanel({
                       <p className="text-xs text-muted-foreground">
                         {new Date(clip.createdAt).toLocaleString()} · {clip.seconds}s ·{' '}
                         {formatClipSize(clip.size)} · {clip.ext.toUpperCase()}
-                        {clip.cues?.length
-                          ? ` · ${clip.cues.length} subtitle line${clip.cues.length === 1 ? '' : 's'}`
-                          : ''}
                       </p>
-                      {clip.note ? (
+                      <TitleAndPostCard
+                        title={meta.title}
+                        text={meta.description}
+                        burned={clip.cues?.length ? { captions: true } : null}
+                        captionLines={clip.cues?.length ?? 0}
+                        captionNote={captionNote ? clip.note : undefined}
+                        captionId={clip.id}
+                      />
+                      {clip.note && !captionNote ? (
                         <p className="mt-1 text-[11px] text-amber-700">{clip.note}</p>
                       ) : null}
                       {sent ? (

@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
@@ -35,6 +36,8 @@ import {
   type RenderStage,
 } from '@/lib/autoclip/ffmpeg';
 import { hookFromCaption, sceneTitleFromCaption } from '@/lib/autoclip/plan';
+import { memeBottomReserve } from '@/lib/autoclip/meme';
+import { useManualLines } from '@/lib/autoclip/manual-lines';
 import { transcribeFile } from '@/lib/autoclip/transcribe';
 import { cuesInWindow } from '@/lib/autoclip/transcript';
 import { readSubtitleSettings } from '@/lib/autoclip/subtitle-settings';
@@ -69,7 +72,7 @@ import {
   saveStoredClip,
   storedClipBlob,
 } from '@/lib/live/clip-store';
-import { autoPublishClip } from '@/lib/publish/auto';
+import { autoPublishClip, liveClipMetadata } from '@/lib/publish/auto';
 import { putVideoFile } from '@/lib/sources/db';
 import { rememberSessionFile } from '@/lib/sources/blob';
 import { probeBlob } from '@/lib/sources/probe';
@@ -79,6 +82,7 @@ import { formatClipSize } from '../clips/LiveClipsPanel';
 import type { VideoSource } from '@/types/twitch-growth';
 import { toast } from 'sonner';
 import { RealityNote, SectionHeading } from '../shared/shared';
+import { TitleAndPostCard } from '../shared/TitleAndPostCard';
 
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
@@ -253,6 +257,15 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
   // Subtitles are burned from the words the microphone heard, not from a guess.
   const [captionsOn, setCaptionsOn] = useLocalStorage('tgos.live.captions.v1', true);
+  // The same two optional text boxes as AutoClip step 5. Empty boxes keep the
+  // automatic title and add no bottom line.
+  const {
+    top: memeTop,
+    bottom: memeBottom,
+    setTop: setMemeTop,
+    setBottom: setMemeBottom,
+    clear: clearMeme,
+  } = useManualLines();
   const [templateId] = useLocalStorage<TemplateId>('tgos.autoclip.template.v1', DEFAULT_TEMPLATE_ID);
   const [accent] = useLocalStorage('tgos.autoclip.accent.v1', '#7c3aed');
   // The 32 MB engine is fetched while the stream is watched, not inside the cut.
@@ -291,6 +304,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   /** Every line the microphone recognised, with the time it arrived. */
   const speechLogRef = useRef<{ atMs: number; text: string }[]>([]);
   const captionsOnRef = useRef(captionsOn);
+  const manualMemeRef = useRef({ top: memeTop.trim(), bottom: memeBottom.trim() });
   const templateIdRef = useRef(templateId);
   const accentRef = useRef(accent);
   // Read inside a cut, where the newest values arrive through a ref.
@@ -321,6 +335,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   useEffect(() => {
     captionsOnRef.current = captionsOn;
   }, [captionsOn]);
+  useEffect(() => {
+    manualMemeRef.current = { top: memeTop.trim(), bottom: memeBottom.trim() };
+  }, [memeTop, memeBottom]);
   useEffect(() => {
     templateIdRef.current = templateId;
   }, [templateId]);
@@ -670,6 +687,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
 
       try {
         const hook = hookFromCaption(liveCues.map((cue) => cue.text).join(' '));
+        const manualMeme = manualMemeRef.current;
         // A live clip carries the owner's own address and logo too.
         const brand = await readBrandPrefs();
         let burnedCaptions = false;
@@ -682,8 +700,12 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
           // 720p at 30 fps keeps a live cut inside a wasm encode's budget.
           maxDimension: LIVE_CUT_MAX_DIMENSION,
           fps: LIVE_CUT_FPS,
-          // The first words heard become the clip's title at the top.
-          meme: hook ? { top: hook, bottom: '' } : null,
+          // The first words heard become the clip's title at the top. A line
+          // the user typed takes the top instead, and their bottom line is added.
+          meme:
+            manualMeme.top || hook || manualMeme.bottom
+              ? { top: manualMeme.top || hook, bottom: manualMeme.bottom }
+              : null,
           brand,
           sound: null,
           cues: liveCues,
@@ -696,7 +718,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                     clipStartMs: offsets.startMs,
                     templateId: templateIdRef.current,
                     accent: accentRef.current,
-                    reservedBottom: 0,
+                    reservedBottom: memeBottomReserve(manualMeme, width, height),
                   })
               : undefined,
           onBurned: (info) => {
@@ -1791,17 +1813,72 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               <SubtitleUpgradePanel />
 
               <div className="space-y-2 rounded-lg border p-2.5">
-                <Label className="text-xs">Captions and titles · automatic</Label>
+                <Label className="text-xs">Captions and titles · automatic + your own</Label>
                 <p className="text-[11px] text-muted-foreground">
                   This tab hears the words through the microphone, so play the stream out loud. It
                   writes each cut’s captions from what it hears. The cut takes its title from the
-                  words inside it. No line to type.
+                  words inside it. You can also type your own top line and bottom line below.
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {captionsOn
                     ? 'Captions are on for live cuts.'
                     : 'Captions are off. Turn on “Burn subtitles” above.'}
                 </p>
+                <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium">Your own title and caption lines</span>
+                    {memeTop.trim() || memeBottom.trim() ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={clearMeme}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="live-meme-top" className="text-[11px] text-muted-foreground">
+                      Top line — your title
+                    </Label>
+                    <Input
+                      id="live-meme-top"
+                      value={memeTop}
+                      onChange={(event) => setMemeTop(event.target.value)}
+                      placeholder="WHEN THE CLIP FINALLY LANDS"
+                      maxLength={120}
+                      className="h-8 text-xs"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Leave empty to keep the automatic title at the top.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="live-meme-bottom"
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      Bottom line — your caption
+                    </Label>
+                    <Input
+                      id="live-meme-bottom"
+                      value={memeBottom}
+                      onChange={(event) => setMemeBottom(event.target.value)}
+                      placeholder="GG"
+                      maxLength={120}
+                      className="h-8 text-xs"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Sits at the bottom of the cut. Automatic captions move up so they stay
+                      readable.
+                    </p>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Text is uppercased in the clip. AutoClip step 5 uses these same two boxes. Both
+                    boxes work while a clip is cut; a clip already cut keeps its own words.
+                  </p>
+                </div>
                 {captionsOn && live && speechState !== 'listening' ? (
                   <p className="text-[11px] text-amber-700">
                     Words are not being heard live right now. A clip cut now gets subtitles from its
@@ -1927,28 +2004,24 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                 />
               ) : (
                 <ul className="space-y-3">
-                  {clips.map((clip) => (
+                  {clips.map((clip) => {
+                    // The card reads the manual title and caption by itself; this stays automatic text.
+                    const meta = liveClipMetadata(clip, '', 'public', { manual: false });
+                    // A caption warning belongs in the card, not in a second yellow box.
+                    const captionNote = /captions were skipped|has no subtitles/i.test(clip.note);
+                    return (
                     <li key={clip.id} className="rounded-lg border p-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium">{clip.title}</p>
-                          {clip.caption ? (
-                            <details className="mt-1">
-                              <summary className="cursor-pointer text-[11px] text-muted-foreground">
-                                Title and post text made from the subtitles
-                              </summary>
-                              <div className="mt-1 space-y-1 rounded-md bg-muted/40 p-2 text-[11px]">
-                                <p>
-                                  <span className="text-muted-foreground">Title: </span>
-                                  {clip.title}
-                                </p>
-                                <p className="line-clamp-4 whitespace-pre-wrap">
-                                  <span className="text-muted-foreground">Post text: </span>
-                                  In this clip: {clip.caption}
-                                </p>
-                              </div>
-                            </details>
-                          ) : null}
+                          <TitleAndPostCard
+                            title={meta.title}
+                            text={meta.description}
+                            burned={clip.cues?.length ? { captions: true } : null}
+                            captionLines={clip.cues?.length ?? 0}
+                            captionNote={captionNote ? clip.note : undefined}
+                            captionId={clip.id}
+                          />
                           <p className="text-xs text-muted-foreground">
                             {clip.seconds}s · {formatClipSize(clip.size)} ·{' '}
                             {new Date(clip.createdAt).toLocaleTimeString()} ·{' '}
@@ -1974,7 +2047,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                           </Button>
                         </div>
                       </div>
-                      {clip.note ? (
+                      {clip.note && !captionNote ? (
                         <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
                           {clip.note}
                         </p>
@@ -1998,7 +2071,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                         </Button>
                       )}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </CardContent>

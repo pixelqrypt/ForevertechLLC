@@ -24,6 +24,7 @@ import { Label } from '@/components/ui/label';
 import {
   googleClientIdIsStored,
   googleSignInReady,
+  resetGoogleConnection,
   saveGoogleClientId,
 } from '@/lib/connections/google-oauth';
 import { signInWithGoogle, signInWithTwitch } from '@/lib/connections/signin';
@@ -53,11 +54,15 @@ export function SignInBar({
   const youtubeIn = Boolean(youtube?.accessToken);
   const twitchIn = Boolean(twitch);
 
+  /**
+   * Signs in with Google. Always opens Google's account picker, so the user can
+   * choose a different account instead of reusing the one from last time.
+   */
   async function signInGoogle() {
     setBusy('google');
     setError('');
     try {
-      const credentials = await signInWithGoogle();
+      const credentials = await signInWithGoogle({ selectAccount: true });
       onSaveYouTube(credentials);
       toast.success(
         credentials.channelTitle ? `Connected to ${credentials.channelTitle}.` : 'YouTube connected.',
@@ -67,6 +72,11 @@ export function SignInBar({
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Absolute sign-off: revokes the token, forgets YouTube here and reloads. */
+  function signOutGoogle() {
+    void resetGoogleConnection(youtube);
   }
 
   async function signInTwitch() {
@@ -115,11 +125,27 @@ export function SignInBar({
               </Badge>
               <Button
                 size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs"
+                onClick={() => void signInGoogle()}
+                disabled={busy !== null}
+                title="Open Google's account picker and choose another account"
+              >
+                {busy === 'google' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Youtube className="h-3.5 w-3.5" />
+                )}
+                Switch Google account
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 className="h-7 px-2 text-xs"
-                onClick={() => onSaveYouTube(null)}
+                onClick={signOutGoogle}
+                title="Revoke the Google token, forget YouTube in this browser and reload"
               >
-                Sign out
+                Sign out Google
               </Button>
             </span>
           ) : googleSignInReady ? (

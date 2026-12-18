@@ -7,8 +7,10 @@ import { connectTwitch } from './twitch-oauth';
  * One Google sign-in, used by the top strip and by the destinations card.
  * It keeps the OAuth token, then fills in the channel name when Google answers.
  */
-export async function signInWithGoogle(): Promise<YouTubeCredentials> {
-  const token = await connectGoogle();
+export async function signInWithGoogle(
+  options: { selectAccount?: boolean } = {},
+): Promise<YouTubeCredentials> {
+  const token = await connectGoogle(options);
   const draft: YouTubeCredentials = {
     apiKey: '',
     accessToken: token.accessToken,

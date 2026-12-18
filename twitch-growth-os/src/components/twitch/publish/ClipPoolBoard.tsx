@@ -22,7 +22,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
+import { memeBottomReserve } from '@/lib/autoclip/meme';
 import { MIN_CLIP_SECONDS, type BurnedInfo, type Cue } from '@/lib/autoclip/types';
+import { buildMetadata } from '@/lib/autoclip/plan';
 import { readClip } from '@/lib/autoclip/session';
 import { transcribeFile } from '@/lib/autoclip/transcribe';
 import { applyWordFixes, readSubtitleSettings } from '@/lib/autoclip/subtitle-settings';
@@ -52,6 +54,13 @@ import {
   instagramCutId,
   instagramWindow,
 } from '@/lib/publish/instagram';
+import {
+  MANUAL_CAPTION_EVENT,
+  readManualCaption,
+  readManualTitle,
+  saveManualCaption,
+  saveManualTitle,
+} from '@/lib/publish/manual-caption';
 import { toast } from 'sonner';
 
 interface ClipPoolBoardProps {
@@ -85,6 +94,18 @@ function firstReason(entry: PoolEntry): string {
   return entry.reasons[0] ?? 'The check passed this clip.';
 }
 
+/** The words that go under the post, for a clip waiting in the pool. */
+function postTextFor(entry: PoolEntry): string {
+  // A caption the user typed wins over the text saved when the clip joined.
+  const manual = readManualCaption(entry.id);
+  if (manual) return manual;
+  if (entry.kind === 'live' && entry.clip) {
+    return liveClipMetadata(entry.clip, '', 'public').description;
+  }
+  if (entry.job) return buildMetadata(entry.job, { sourceTitle: 'this recording' }).description;
+  return entry.description?.trim() ?? '';
+}
+
 /** Why Instagram Reels refuses this clip, or null when it takes it. */
 function reelsRefusal(entry: PoolEntry): string | null {
   return entry.refused.find((row) => row.platform === 'instagram')?.message ?? null;
@@ -112,9 +133,11 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       setEntries(readPool());
     };
     window.addEventListener(POOL_EVENT, refresh);
+    window.addEventListener(MANUAL_CAPTION_EVENT, refresh);
     window.addEventListener('storage', refresh);
     return () => {
       window.removeEventListener(POOL_EVENT, refresh);
+      window.removeEventListener(MANUAL_CAPTION_EVENT, refresh);
       window.removeEventListener('storage', refresh);
     };
   }, []);
@@ -160,6 +183,10 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         decision,
         clip,
       });
+      const manualTitle = readManualTitle(sourceId);
+      const manualCaption = readManualCaption(sourceId);
+      if (manualTitle) saveManualTitle(entry.id, manualTitle);
+      if (manualCaption) saveManualCaption(entry.id, manualCaption);
       replaceInPool(sourceId, row);
       setPool(statusOf());
       setEntries(readPool());
@@ -246,6 +273,11 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         DEFAULT_TEMPLATE_ID,
       );
       const accent = readSetting('tgos.autoclip.accent.v1', '#7c3aed');
+      // The same optional top and bottom lines the user typed in step 5.
+      const manualMeme = {
+        top: String(readSetting('tgos.autoclip.meme-top.v1', '')).trim(),
+        bottom: String(readSetting('tgos.autoclip.meme-bottom.v1', '')).trim(),
+      };
       let burnedCaptions = false;
       let captionNotice = '';
 
@@ -262,6 +294,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         fps: 30,
         preset: 'ultrafast',
         cues: cutCues,
+        meme: manualMeme.top || manualMeme.bottom ? manualMeme : null,
         buildCaptions:
           cutCues.length > 0
             ? (width, height) =>
@@ -271,7 +304,7 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                   clipStartMs: 0,
                   templateId,
                   accent,
-                  reservedBottom: 0,
+                  reservedBottom: memeBottomReserve(manualMeme, width, height),
                 })
             : undefined,
         onBurned: (info: BurnedInfo) => {
@@ -297,7 +330,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
       }
 
       const id = instagramCutId(entry.id);
-      const baseTitle = entry.title.replace(/ · (?:Instagram )?59 s$/, '');
+      const manualTitle = readManualTitle(entry.id);
+      const manualCaption = readManualCaption(entry.id);
+      const baseTitle = (manualTitle || entry.title).replace(/ · (?:Instagram )?59 s$/, '');
       const baseNote = window.trimmedStart
         ? `59 s cut for every platform: last ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`
         : `59 s cut for every platform: ${(window.durationMs / 1_000).toFixed(1)} s, 9:16.`;
@@ -323,6 +358,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
         );
         return;
       }
+      // The user's own title and caption follow the clip into its 59 s copy.
+      if (manualTitle) saveManualTitle(id, manualTitle);
+      if (manualCaption) saveManualCaption(id, manualCaption);
 
       const config = readAutoPublish();
       const targetPlatforms =
@@ -598,7 +636,9 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                 )}
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2">
-                    <span className="truncate font-medium text-foreground">{entry.title}</span>
+                    <span className="truncate font-medium text-foreground">
+                      {readManualTitle(entry.id) || entry.title}
+                    </span>
                     <span className={ready ? 'text-emerald-700' : 'text-amber-700'}>
                       {ready ? 'ready' : 'held'}
                     </span>
@@ -607,6 +647,12 @@ export function ClipPoolBoard({ autoSendOn, onSendBest, sending = false }: ClipP
                       {entry.onlyPlatforms?.length ? ' · Instagram only' : ''}
                     </span>
                   </p>
+                  {postTextFor(entry) ? (
+                    <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-muted-foreground">
+                      <span className="font-medium text-foreground">Caption: </span>
+                      {postTextFor(entry)}
+                    </p>
+                  ) : null}
                   <p className="text-muted-foreground">{firstReason(entry)}</p>
                   {reelsRefusal(entry) && reelsRefusal(entry) !== firstReason(entry) ? (
                     <p className="text-amber-700">Instagram Reels: {reelsRefusal(entry)}</p>
