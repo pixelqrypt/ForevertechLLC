@@ -1,5 +1,6 @@
 import type {
   ClipPlan,
+  ClipQuantumStamp,
   ClipSegment,
   Moment,
   QuantumSelection,
@@ -8,6 +9,7 @@ import type {
 } from '@/types/twitch-growth';
 import { formatOffset, twitchTimeParam } from '@/lib/signals/analyze';
 import { timestampUrl } from '@/lib/sources/url';
+import { quantumFingerprint } from '@/lib/quantum/dimension';
 import { buildCaption, type CaptionContext } from './caption';
 
 export interface PlanOptions extends CaptionContext {
@@ -60,12 +62,45 @@ export function planClips(
     groups.push([moment]);
   }
 
+  const momentOrder = new Map(report.moments.map((moment, index) => [moment.id, index]));
+
   return groups.map((group, index) => {
     const first = group[0];
     const segments = group.map(segmentFrom);
     const durationS = Math.round(
       segments.reduce((total, segment) => total + (segment.endMs - segment.startMs), 0) / 1000,
     );
+
+    // Quantum stamp: mean inclusion probability of this clip's moments, plus
+    // the solver details and a checksum of the QUBO + bitstring it came from.
+    const segmentScores = group.map((moment) =>
+      Math.min(1, Math.max(0, moment.quantumScore ?? 0)),
+    );
+    const quantumScore =
+      segmentScores.reduce((total, value) => total + value, 0) / Math.max(1, segmentScores.length);
+    const quantum: ClipQuantumStamp = {
+      score: Math.min(1, Math.max(0, quantumScore)),
+      segmentScores,
+      method: selection.method,
+      variables: selection.variables,
+      qubits: selection.qubits,
+      layers: selection.layers,
+      gamma: selection.gamma,
+      beta: selection.beta,
+      energy: selection.energy,
+      exactEnergy: selection.exactEnergy,
+      bitstring: selection.bitstring,
+      fingerprint: quantumFingerprint(
+        [
+          report.moments.map((moment) => moment.id).join('|'),
+          selection.selected.map((value) => momentsKey(report, value, momentOrder)).join('|'),
+          selection.energy.toFixed(6),
+          selection.bitstring ?? '',
+          selection.method,
+        ].join('#'),
+      ),
+      stampedAt: Date.now(),
+    };
     const merged: Moment = {
       ...first,
       id: group.map((moment) => moment.id).join('+'),
@@ -95,8 +130,19 @@ export function planClips(
       trendScore: merged.trendScore,
       momentIds: group.map((moment) => moment.id),
       published: null,
+      quantum,
     } satisfies ClipPlan;
   });
+}
+
+function momentsKey(
+  report: SignalReport,
+  index: number,
+  order: Map<string, number>,
+): string {
+  const moment = report.moments[index];
+  if (!moment) return String(index);
+  return `${order.get(moment.id) ?? index}:${moment.id}`;
 }
 
 /** Deep link to the exact second of a VOD, for trimming the real clip. */
@@ -121,6 +167,17 @@ export function plansToMarkdown(
     lines.push('');
     lines.push(`- Length: ${plan.durationS}s across ${plan.segments.length} segment(s)`);
     lines.push(`- Signal: ${(plan.score * 100).toFixed(0)}% · momentum ${plan.trendScore}/100`);
+    if (plan.quantum) {
+      const solver =
+        plan.quantum.method === 'qaoa'
+          ? `QAOA · ${plan.quantum.qubits} qubits · p=${plan.quantum.layers}`
+          : plan.quantum.method === 'exact'
+            ? 'exact search'
+            : 'classical fallback';
+      lines.push(
+        `- Quantum stamp: ${Math.round(plan.quantum.score * 100)}% inclusion · ${solver} · energy ${plan.quantum.energy.toFixed(2)} · fp ${plan.quantum.fingerprint}`,
+      );
+    }
     lines.push(
       `- Segments: ${plan.segments
         .map((segment) => `${formatOffset(segment.startMs)}–${formatOffset(segment.endMs)}`)
