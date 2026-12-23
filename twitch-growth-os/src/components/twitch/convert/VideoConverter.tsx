@@ -205,7 +205,7 @@ export function VideoConverter({ onAddSource, onNavigate }: VideoConverterProps)
     <div className="space-y-6">
       <SectionHeading
         title="Convert a video to MP4"
-        description="Paste a YouTube link or a direct video link, then turn a video file you own into an MP4 this site can cut into clips."
+        description="Paste a YouTube link or a direct video link, or pick a video file you own, then turn it into an MP4 in this browser so AutoClip, Clips and Live clips can cut it."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <FileVideo className="h-3 w-3" />

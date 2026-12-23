@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Activity, Atom, FileVideo, Film, Radio, Scissors, Youtube } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -13,6 +13,11 @@ import { OpsBoard } from '@/components/twitch/ops/OpsBoard';
 import { SignalLab } from '@/components/twitch/signals/SignalLab';
 import { Studio } from '@/components/twitch/studio/Studio';
 import { SignInBar } from '@/components/twitch/shared/SignInBar';
+import {
+  SiteInfoPage,
+  infoPageFromHash,
+  type InfoPageId,
+} from '@/components/twitch/shared/SiteInfoPage';
 import {
   SourceLibrary,
   type SeekRequest,
@@ -33,6 +38,18 @@ import { toast } from 'sonner';
 function App() {
   const growth = useGrowthState();
   const engine = useSignalEngine();
+  // Terms, Privacy, Legal Help and AI Help are real pages behind hash links.
+  const [infoPage, setInfoPage] = useState<InfoPageId | null>(() =>
+    typeof window === 'undefined' ? null : infoPageFromHash(window.location.hash),
+  );
+  useEffect(() => {
+    const sync = () => setInfoPage(infoPageFromHash(window.location.hash));
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  useEffect(() => {
+    if (infoPage) window.scrollTo(0, 0);
+  }, [infoPage]);
   // A Facebook sign-in comes back to this page with its answer after the #.
   // Open the tab that reads it, so the person sees the finished sign-in.
   const [tab, setTab] = useState(() =>
@@ -188,6 +205,18 @@ function App() {
   const capturingLabel =
     engine.platform === 'youtube' ? engine.channel || 'YouTube chat' : `#${engine.channel}`;
 
+  /** Back to the app: drop the hash without adding a browser history entry. */
+  function closeInfo() {
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+    setInfoPage(null);
+  }
+
+  if (infoPage) {
+    return <SiteInfoPage page={infoPage} onBack={closeInfo} />;
+  }
+
   return (
     <div className="min-h-screen bg-background pb-16 font-sans text-foreground">
       <div className="container mx-auto space-y-6 px-4 py-6 md:px-6 md:py-8">
@@ -204,13 +233,13 @@ function App() {
               </Badge>
               <Badge variant="outline" className="gap-1.5">
                 <Youtube className="h-3 w-3" />
-                YouTube chat
+                Twitch · Kick · YouTube
               </Badge>
             </div>
             <p className="mt-2 max-w-2xl text-muted-foreground">
-              Chat-powered moment detection for live streams on Twitch and YouTube: find the spikes, plan the clips,
-              caption them from what the room actually said, and put any video — a link or a local file — behind the
-              timestamps.
+              Find the moments your chat reacted to, clip loud moments and trigger words as you
+              stream, cut and caption clips in your browser, and send them to YouTube, Facebook
+              and Instagram. Sign in with Twitch, Kick or Google to link your channel and post.
             </p>
           </div>
 
@@ -234,7 +263,25 @@ function App() {
               ) : null}
             </div>
             <p className="max-w-xs text-xs text-muted-foreground md:text-right">
-              Sessions, ideas, sources and captions live in this browser. No account, no tracking.
+              Sessions, clips, sources and sign-ins live in this browser. Sign-in is only for your
+              channels and posting. No PixelClip account, no tracking.
+            </p>
+            <p className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground md:justify-end">
+              <a className="underline underline-offset-2 hover:text-foreground" href="#ai-help">
+                AI Help
+              </a>
+              <span aria-hidden="true">·</span>
+              <a className="underline underline-offset-2 hover:text-foreground" href="#terms">
+                Terms
+              </a>
+              <span aria-hidden="true">·</span>
+              <a className="underline underline-offset-2 hover:text-foreground" href="#privacy">
+                Privacy
+              </a>
+              <span aria-hidden="true">·</span>
+              <a className="underline underline-offset-2 hover:text-foreground" href="#legal">
+                Legal Help
+              </a>
             </p>
           </div>
         </header>
@@ -381,24 +428,40 @@ function App() {
           </TabsContent>
         </Tabs>
 
-        <footer className="border-t pt-4 text-xs text-muted-foreground">
+        <footer className="space-y-2 border-t pt-4 text-xs text-muted-foreground">
           <p>
-            Moment detection reads your chat text. Clip selection is a QUBO solved with QAOA on a browser
-            statevector simulator, with the same circuit exported as OpenQASM 3 for IBM Quantum. Captions
-            come from the quoted chat, your own transcript, or speech heard on this device by the free Whisper
-            model; no hosted service writes them. AutoClip cuts
-            clips on this device with FFmpeg; its moment detection measures loudness only and never claims to
-            understand the video. Nothing is posted on your behalf without pressing Post.
+            PixelClip runs in your browser. Signals reads Twitch IRC and YouTube live chat to find
+            the moments where the room reacted. Live clipping hears loud moments and trigger words
+            in a screen capture, cuts clips on this device with FFmpeg, and burns the captions and
+            top and bottom lines you choose. AutoClip &amp; Publish hears a recording on this device
+            with the free Whisper speech model, writes captions and automatic titles from the words
+            said, and lets you type your own title and caption lines and your own post title and
+            caption for every clip. Clip choice is a QUBO solved with QAOA on a browser statevector
+            simulator, with the same circuit exported as OpenQASM 3. With your own sign-in, clips go
+            to YouTube, Facebook and Instagram; nothing is posted unless you press Post or turn
+            auto-send on. Sessions, clips, sources and sign-ins stay in this browser.
           </p>
-          <p className="mt-1">
-            Design:{' '}
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <a className="underline underline-offset-2 hover:text-foreground" href="#terms">
+              Terms of Service
+            </a>
+            <a className="underline underline-offset-2 hover:text-foreground" href="#privacy">
+              Privacy Policy
+            </a>
+            <a className="underline underline-offset-2 hover:text-foreground" href="#legal">
+              Legal Help
+            </a>
+            <a className="underline underline-offset-2 hover:text-foreground" href="#ai-help">
+              AI Help
+            </a>
+            <span>© 2026 PixelClip · pixelclip.tech</span>
             <a
               className="underline underline-offset-2 hover:text-foreground"
               href="https://github.com/pixelqrypt/social-command-center/blob/master/docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md"
               target="_blank"
               rel="noreferrer noopener"
             >
-              PixelClip design spec
+              Design notes
             </a>
           </p>
         </footer>

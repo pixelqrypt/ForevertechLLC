@@ -1,7 +1,7 @@
 {
   "name": "PixelClip",
   "short_name": "PixelClip",
-  "description": "Find and clip your best stream moments.",
+  "description": "Find, caption and post your best stream moments from Twitch, Kick and YouTube.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

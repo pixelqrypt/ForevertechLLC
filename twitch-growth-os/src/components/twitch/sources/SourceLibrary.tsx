@@ -313,7 +313,7 @@ export function SourceLibrary({
     <div className="space-y-6">
       <SectionHeading
         title="Video sources"
-        description="Bring a link from any site or a video file from this device, then use it as the clip source with exact timestamps."
+        description="Bring a YouTube, Twitch or Vimeo link, a direct video URL, or a video file from this device. Links give exact timestamps; files let AutoClip hear, caption and cut clips in this browser."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Film className="h-3 w-3" />
@@ -360,8 +360,9 @@ export function SourceLibrary({
               </Button>
             </div>
             <RealityNote>
-              A link makes the clip timestamps and playback work. It does not let the app watch the video: moment
-              detection still reads chat, never pixels or audio.
+              A link gives exact timestamps and playback. Chat-based moments come from chat; to find
+              loud moments from sound, add the video file or a direct .mp4/.webm link and use
+              AutoClip. The browser cannot pull a Twitch, Kick or YouTube stream by link.
             </RealityNote>
           </CardContent>
         </Card>
@@ -373,7 +374,7 @@ export function SourceLibrary({
               Add a video file
             </CardTitle>
             <CardDescription>
-              Any local video file — mp4, webm, mov, mkv. Stay on this device in IndexedDB.
+              Any local video file — mp4, webm, mov, mkv. It stays on this device in IndexedDB.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -432,7 +433,7 @@ export function SourceLibrary({
           {sources.length === 0 ? (
             <EmptyState
               title="No sources yet"
-              description="Add a YouTube link and the clip plans will deep-link to the exact second. Add a file and the player seeks for you."
+              description="Add a YouTube or Twitch link and clip plans deep-link to the exact second. Add a file so AutoClip can hear it, caption it and cut clips on this device."
               icon={<Film className="h-8 w-8" />}
             />
           ) : (

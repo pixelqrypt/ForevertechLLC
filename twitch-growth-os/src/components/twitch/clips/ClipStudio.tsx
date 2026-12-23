@@ -201,7 +201,7 @@ export function ClipStudio({
       <div className="space-y-6">
         <SectionHeading
           title="Clip studio"
-          description="Turn detected moments into clip plans — including compound clips that weave several moments together."
+          description="Turn chat moments into clip plans — including compound clips that weave several moments together."
         />
         <EmptyState
           title="No moments to clip yet"
@@ -221,7 +221,7 @@ export function ClipStudio({
     <div className="space-y-6">
       <SectionHeading
         title="Clip studio"
-        description="Select the best non-overlapping set of moments with a QUBO, solve it with QAOA, then caption and export."
+        description="Select the best non-overlapping moments with a QUBO solved by QAOA, caption them from what chat said, and export finished clips."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Atom className="h-3 w-3" />

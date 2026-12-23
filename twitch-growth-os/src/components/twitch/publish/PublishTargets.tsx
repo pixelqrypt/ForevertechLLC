@@ -577,7 +577,9 @@ export function PublishTargets({
           <p className="text-[11px] text-muted-foreground">
             YouTube connects with your Google login. Facebook opens in this same window — no
             pop-up — and brings you back here, then a clip goes to a Page you manage. TikTok, X
-            and LinkedIn need their own developer app, so they are not wired yet.
+            and LinkedIn need their own developer app, so they are not wired yet. Kick links your
+            Kick channel for names and labels only: Kick has no upload endpoint for clips yet, so
+            Kick is not a posting destination.
           </p>
           {!meta || showAppId ? (
             <p className="text-[11px] text-muted-foreground">

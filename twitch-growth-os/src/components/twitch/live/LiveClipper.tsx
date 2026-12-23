@@ -1305,7 +1305,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     <div className="space-y-6">
       <SectionHeading
         title="Live clipping"
-        description="Clip as you play: share the game window once, and the loud moments are cut into clips while the stream is still running."
+        description="Clip as you play: share the game window once. Loud moments and trigger words become clips with captions and your own title lines while the stream is still running."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Radio className="h-3 w-3" />
@@ -2095,8 +2095,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               </p>
               <p className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 w-3.5 shrink-0 text-emerald-600" />
-                Finds loud moments from the captured audio and cuts them with the same FFmpeg engine
-                as AutoClip, including meme text and the caption style you picked.
+                Finds loud moments and trigger words from the capture and cuts them with the same
+                FFmpeg engine as AutoClip, including meme text, captions, your top and bottom lines,
+                and the caption style you picked.
               </p>
               <p className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />

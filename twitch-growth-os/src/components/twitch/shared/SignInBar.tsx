@@ -187,8 +187,8 @@ export function SignInBar({
           Sign in
         </h2>
         <p className="text-xs text-muted-foreground">
-          Google turns on YouTube posting. Twitch turns on broadcasts and clipping. Kick shows your
-          Kick channel.
+          Google turns on YouTube posting and live chat. Twitch turns on broadcasts, clips and
+          clipping. Kick links your Kick channel.
         </p>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">

@@ -572,7 +572,7 @@ export function AutoClipStudio({
   /** Spoken triggers come from the pasted transcript, so no audio decode is needed. */
   function detectKeywords() {
     if (cues.length === 0) {
-      toast.error('Paste a transcript with timestamps first — the browser cannot transcribe the video itself.');
+      toast.error('Paste a transcript with timestamps first, or press Listen now in step 5 to hear the video on this device.');
       return;
     }
     if (keywords.length === 0) {
@@ -1209,15 +1209,15 @@ export function AutoClipStudio({
               </CardTitle>
               <CardDescription>
                 A local video file or a direct .mp4/.webm URL — the same media as the Sources tab.
-                “Find moments and cut” then finds the loud moments and renders them with the
-                settings below.
+                “Find moments and cut” finds loud moments and trigger words, hears captions and
+                titles on this device when you ask, and renders the clips with the settings below.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               {clippable.length === 0 ? (
                 <EmptyState
                   title="No clippable source yet"
-                  description="Add a video file (or a direct video URL) in Sources. YouTube and Twitch pages are not downloadable by the browser — add the file instead."
+                  description="Add a video file (or a direct video URL) in Sources. YouTube, Twitch and Kick pages are not downloadable by the browser — add the file instead."
                   icon={<Film className="h-8 w-8" />}
                 />
               ) : (
@@ -1604,7 +1604,8 @@ export function AutoClipStudio({
               <CardDescription>
                 Automatic by default: the page hears the video on this device, writes the captions,
                 and takes each clip’s title from the words said in it. You can also type your own
-                top line and bottom line below. Empty boxes keep the automatic text.
+                top line and bottom line below. Empty boxes keep the automatic text. Each clip card
+                then has its own title and caption boxes for the post itself.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1927,7 +1928,9 @@ export function AutoClipStudio({
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                                    Detection reads loudness only. Section 5 writes the captions and titles from the sound, so the words above are for your own edits.
+                  Loudness detection reads volume only. The words above mark transcript moments
+                  where you say them. Step 5 writes captions and titles from the words heard on
+                  this device, and you can type your own lines there too.
                 </p>
               </div>
             </CardContent>

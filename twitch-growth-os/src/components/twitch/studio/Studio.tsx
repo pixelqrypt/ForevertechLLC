@@ -287,7 +287,7 @@ export function Studio({
     <div className="space-y-6">
       <SectionHeading
         title="AutoClip & Publish"
-        description="Cut a recording into clips, let the page write the captions and each clip's title from the sound, then send them to every account you connected — one press, or automatically as each clip finishes."
+        description="Cut a recording into clips, hear the captions and automatic titles on this device, type your own title and caption lines where you want them, then send clips to YouTube, Facebook and Instagram — one press, or automatically as each clip finishes."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Scissors className="h-3 w-3" />
@@ -315,7 +315,7 @@ export function Studio({
 
       <LiveClipsPanel
         title="Finished live clips"
-        description="Every clip the Live panel cut, newest first. Send one that is already done, with the destinations above."
+        description="Every clip the Live panel cut, newest first. Add your own title or caption on the card, then send one that is already done with the destinations above."
         emptyHint="Start a capture in the Live tab. Each clip appears here the moment its cut finishes."
         channel={channel}
         onSend={(clip) => void sendLive(clip)}

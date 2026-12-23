@@ -218,7 +218,7 @@ export function SignalLab({
     <div className="space-y-6">
       <SectionHeading
         title="Signals"
-        description="Capture chat, then find the moments where the room actually reacted — with the numbers that made them stand out."
+        description="Capture Twitch or YouTube live chat, import a chat log, and find the moments where the room reacted — with the numbers that made them stand out."
         actions={
           <Badge variant={engine.source === 'live' ? 'default' : 'outline'} className="gap-1.5">
             <Activity className="h-3 w-3" />
@@ -232,7 +232,7 @@ export function SignalLab({
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Chat source</CardTitle>
             <CardDescription>
-              Live capture connects straight to Twitch IRC over WebSocket — no token needed to read chat.
+              Twitch capture connects straight to Twitch IRC over WebSocket — no token needed. YouTube live chat uses your Google sign-in. You can also paste a chat log.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
