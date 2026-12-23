@@ -554,7 +554,8 @@ function AiHelp() {
       <Note>
         The short answer: PixelClip has no chatbot and no AI server. It uses one small
         speech-to-text model that runs on your own device. Your sound never goes to us or to an
-        AI service.
+        AI service. Chat analytics, viewer-state labels and clip selection are rules, word lists
+        and math — not AI models.
       </Note>
 
       <Section title="What runs on your device">
@@ -611,8 +612,9 @@ function AiHelp() {
           items={[
             'Live loud-moment detection measures volume only. It finds loud stretches; it does not understand the video.',
             'Word listening in the Live tab checks for your trigger words. It does not write text for you.',
-            'Chat analysis uses simple counting and a word list for mood. It does not invent chat and is a shortlist, not a prediction.',
-            'Clip selection with QAOA is a math method for choosing a good set of moments. It is not an AI model.',
+            'Chat analysis scores five text signals — hype, positive mood, negative mood, curiosity and community spread — with simple counting and a fixed word list. Viewer-state labels come from those numbers. It does not invent chat and is a shortlist, not a prediction of trends.',
+            'Clip selection with QAOA is a math method for choosing a good set of moments. It is not an AI model. The same problem exports as OpenQASM 3 and a Qiskit Python script for your own local or IBM Quantum run; this site holds no IBM credentials and does not submit hardware jobs itself.',
+            'Signals reads public chat text from Twitch, Kick and YouTube (YouTube needs your own sign-in). Kick capture polls recent public messages and keeps only messages that arrive after you start.',
             'Auto-send pacing and “learning” count your past sends from this browser. There is no model behind them.',
           ]}
         />

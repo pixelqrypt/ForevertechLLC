@@ -7,6 +7,7 @@ import type {
   YouTubeCredentials,
 } from '@/types/twitch-growth';
 import { TwitchChatClient, type RawChatMessage } from '@/lib/twitch/chat';
+import { KickChatClient } from '@/lib/kick/chat';
 import { parseChatLog } from '@/lib/signals/chatLog';
 import { analyzeChat } from '@/lib/signals/analyze';
 import { fetchLiveChatPage, YouTubeError } from '@/lib/youtube/api';
@@ -27,11 +28,12 @@ export interface SignalEngine {
   statusDetail: string;
   report: SignalReport | null;
   source: 'live' | 'import' | null;
-  platform: 'twitch' | 'youtube' | null;
+  platform: 'twitch' | 'youtube' | 'kick' | null;
   estimatedTiming: boolean;
   channel: string;
   startedAt: number | null;
   startLive: (channel: string, accessToken?: string) => void;
+  startKick: (channel: string) => void;
   startYouTube: (options: YouTubeCaptureOptions) => void;
   stopLive: () => void;
   loadLog: (raw: string) => { messageCount: number; userCount: number; message: string };
@@ -45,6 +47,7 @@ export interface SignalEngine {
  * It lives once in <App> so switching tabs never drops the live connection or
  * the captured buffer. Two capture paths feed the same buffer:
  *  - Twitch: IRC over WebSocket (no token needed).
+ *  - Kick: polling of kick.com's public recent-chat endpoint (no sign-in needed).
  *  - YouTube: Data API long-polling of liveChatMessages (OAuth token needed).
  */
 export function useSignalEngine(): SignalEngine {
@@ -53,13 +56,16 @@ export function useSignalEngine(): SignalEngine {
   const [statusDetail, setStatusDetail] = useState('');
   const [report, setReport] = useState<SignalReport | null>(null);
   const [source, setSource] = useState<'live' | 'import' | null>(null);
-  const [platform, setPlatform] = useState<'twitch' | 'youtube' | null>(null);
+  const [platform, setPlatform] = useState<'twitch' | 'youtube' | 'kick' | null>(null);
   const [estimatedTiming, setEstimatedTiming] = useState(false);
   const [channel, setChannel] = useState('');
   const [startedAt, setStartedAt] = useState<number | null>(null);
 
   const clientRef = useRef<TwitchChatClient | null>(null);
+  const kickClientRef = useRef<KickChatClient | null>(null);
   const originRef = useRef(0);
+  /** Wall-clock start used to turn Kick message timestamps into offsets. */
+  const captureStartRef = useRef(0);
   // Mirrors `messages` so analysis can run immediately after an import, before
   // React has re-rendered with the new buffer.
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -73,6 +79,8 @@ export function useSignalEngine(): SignalEngine {
   const cancelCapture = useCallback(() => {
     clientRef.current?.disconnect();
     clientRef.current = null;
+    kickClientRef.current?.disconnect();
+    kickClientRef.current = null;
     if (youtubeTimerRef.current !== null) {
       window.clearTimeout(youtubeTimerRef.current);
       youtubeTimerRef.current = null;
@@ -82,8 +90,11 @@ export function useSignalEngine(): SignalEngine {
     youtubePageTokenRef.current = undefined;
   }, []);
 
-  const pushMessage = useCallback((raw: RawChatMessage) => {
-    const offsetMs = Math.max(0, performance.now() - originRef.current);
+  const pushMessage = useCallback((raw: RawChatMessage, offsetOverride?: number) => {
+    const offsetMs =
+      offsetOverride !== undefined
+        ? Math.max(0, offsetOverride)
+        : Math.max(0, performance.now() - originRef.current);
     const message: ChatMessage = {
       id: uid(),
       at: raw.at,
@@ -102,6 +113,7 @@ export function useSignalEngine(): SignalEngine {
 
   const resetBuffer = useCallback(() => {
     originRef.current = performance.now();
+    captureStartRef.current = Date.now();
     messagesRef.current = [];
     setMessages([]);
     setReport(null);
@@ -138,6 +150,37 @@ export function useSignalEngine(): SignalEngine {
       });
 
       clientRef.current = client;
+      client.connect();
+    },
+    [cancelCapture, pushMessage, resetBuffer],
+  );
+
+  const startKick = useCallback(
+    (nextChannel: string) => {
+      const clean = nextChannel
+        .trim()
+        .replace(/^#/, '')
+        .replace(/^https?:\/\/(www\.)?kick\.com\//i, '')
+        .replace(/\/+$/, '')
+        .toLowerCase();
+      if (!clean) return;
+
+      cancelCapture();
+      resetBuffer();
+      setChannel(clean);
+      setPlatform('kick');
+      setSource('live');
+      setStatusDetail('');
+
+      const client = new KickChatClient({
+        channel: clean,
+        onStatus: (next, detail) => {
+          setStatus(next);
+          setStatusDetail(detail ?? '');
+        },
+        onMessage: (raw) => pushMessage(raw, raw.at - captureStartRef.current),
+      });
+      kickClientRef.current = client;
       client.connect();
     },
     [cancelCapture, pushMessage, resetBuffer],
@@ -268,6 +311,7 @@ export function useSignalEngine(): SignalEngine {
     channel,
     startedAt,
     startLive,
+    startKick,
     startYouTube,
     stopLive,
     loadLog,

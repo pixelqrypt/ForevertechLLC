@@ -57,6 +57,11 @@ describe('analyzeChat', () => {
     expect(moment.score).toBeGreaterThan(0);
     expect(moment.score).toBeLessThanOrEqual(1);
     expect(moment.reasons[0]).toMatch(/chat rate/);
+    expect(moment.dimensions.hype).toBeGreaterThan(0);
+    expect(Object.values(moment.dimensions).every((value) => value >= 0 && value <= 1)).toBe(true);
+    expect(Object.values(report.dimensions).every((value) => value >= 0 && value <= 1)).toBe(true);
+    expect(report.stateCounts).toHaveProperty('hyped');
+    expect(report.dominantState).toBeTruthy();
   });
 
   it('scores each moment within the session window', () => {

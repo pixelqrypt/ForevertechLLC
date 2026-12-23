@@ -1,9 +1,10 @@
 # PixelClip
 
-Chat-driven clip intelligence, in-browser auto-clipping and stream operations for Twitch and
-YouTube. Live chat becomes a signal timeline, the biggest spikes become clip candidates, a QUBO
-picks the best non-overlapping set (QAOA-solved in the browser), and each pick is captioned from
-what the room actually said. **AutoClip** then cuts, reframes and renders those moments to real
+Chat-driven clip intelligence, in-browser auto-clipping and stream operations for Twitch, Kick
+and YouTube. Live chat becomes a signal timeline scored across five text dimensions (hype, mood,
+curiosity and community spread), the biggest spikes become clip candidates, a QUBO picks the best
+non-overlapping set (QAOA-solved in the browser), and each pick is captioned from what the room
+actually said. Clip studio rebuilds plans and captions automatically from each Signals analysis. **AutoClip** then cuts, reframes and renders those moments to real
 MP4s on your machine, and can post them — YouTube directly, everything else through a relay you
 control.
 
@@ -19,10 +20,10 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | Surface        | Real behaviour                                                                                                                    |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | **Live**       | Session lifecycle, run-of-show agenda, prompt deck, CTA quick-launch with tracked links, notes, event timeline.                     |
-| **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), YouTube live-chat polling (OAuth), chat-log import, z-score detection.    |
+| **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), Kick public recent-chat polling, YouTube live-chat polling (OAuth), chat-log import, z-score detection, five chat dimensions and heuristic viewer-state labels. |
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
-| **Clips**      | QUBO build, QAOA statevector solve + exact cross-check, single and compound clip plans, captions, timestamp deep links, export.     |
+| **Clips**      | Auto-built single and compound clip plans with captions, QUBO build, QAOA statevector solve + exact cross-check, one-click Twitch publish for live channels, timestamp deep links, OpenQASM 3 / QUBO JSON / Qiskit Python export. |
 | **AutoClip & Publish** | One press finds loud moments and cuts them, with platform presets, burned-in captions, one-click meme lines, generated sound effects and real FFmpeg renders — then posts to the connected accounts. |
 | **Live**       | Screen-capture clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect.      |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
@@ -259,25 +260,36 @@ Clip selection is a real optimisation problem, not a decorative badge:
 3. **Exact cross-check.** For `n ≤ 16` the optimiser also brute-forces every subset, and the
    app reports the better of the two. You never get a worse plan than a laptop could find.
 4. **Qiskit hand-off.** The same problem exports as **OpenQASM 3** (with the chosen angles
-   baked in) and as **QUBO JSON** for `qiskit-optimization` / Sampler on IBM hardware.
+   baked in), as **QUBO JSON** for `qiskit-optimization`, and as a standalone **Qiskit Python
+   script** (`pixelclip-qaoa.py`). The script runs the exact circuit locally with `qiskit-aer`, or
+   on IBM Quantum when the operator supplies their own `QISKIT_IBM_TOKEN` and instance CRN.
 
-No quantum hardware is called from the browser — that is not possible from a static site,
-and the UI says so where the numbers are shown.
+No quantum hardware and no IBM account are called by the site itself — that is not possible from
+a static site without credentials, and the UI says so where the numbers are shown. Viewer-state
+labels ("hyped", "curious", "supportive", "critical", "steady") are heuristics from the five chat
+dimensions, not an AI model.
 
 ## What it deliberately does not do
 
 - **It does not understand the audio.** AutoClip detection is loudness, not speech recognition,
   and the chat analysis reads text only. No audio transcription is bundled: bring an `.srt`.
 - **It does not download YouTube or Twitch pages.** The browser cannot; add the file.
-- **It does not predict Twitch's algorithm.** The "momentum" score is a heuristic over chat
-  velocity, audience breadth, emote variety and sentiment intensity.
+- **It does not predict Twitch's, Kick's or YouTube's algorithm.** The "momentum" score is a
+  heuristic over chat velocity, audience breadth, emote variety, sentiment intensity and the five
+  text dimensions. It is a shortlist, not a forecast.
+- **It does not use an AI model for chat or clip choice.** Chat dimensions use a fixed word list
+  and counters; clip choice is QUBO/QAOA math. The only on-device model is Whisper speech-to-text
+  in AutoClip & Publish.
+- **It does not capture old Kick chat as live.** Kick capture polls kick.com's public
+  recent-messages endpoint and keeps only messages that arrive after Start; no sign-in is needed.
 - **It does not invent chat or captions.** Every moment, quote and caption traces back to real
   captured messages or your transcript. Empty states stay empty.
 - **It does not post without a button press**, and it cannot post to a platform whose API
   rejects browser uploads unless a relay is configured.
 - **Twitch clip creation is live-only.** Twitch's API clips the broadcast at the moment it is
-  called; YouTube has no public clip/trim API, so YouTube plans link to the exact second and to
-  Studio instead.
+  called, so "Publish all to Twitch" makes clips of the live moment, not timestamps from an hour
+  ago. YouTube has no public clip/trim API, so YouTube plans link to the exact second and to Studio
+  instead. A compound plan is a cut list with timestamps and caption for your editor.
 
 ## Quick start
 
@@ -427,16 +439,19 @@ src/lib/publish/blob.ts           Clip -> Vercel Blob upload, so the relay gets 
 api/social.js                     The relay: Facebook Page video, Instagram Reels, status
 api/blob-upload.js                Issues the Blob upload key to a caller holding the relay token
 src/lib/signals/analyze.ts        Bucketing, median/MAD z-score, peak + moment detection
+src/lib/signals/dimensions.ts     Five chat dimensions and viewer-state labels (heuristics)
 src/lib/signals/sentiment.ts      Explicit lexicon scorer (words + Twitch emotes)
+src/lib/kick/chat.ts              Kick public chat reader (polling, emote parsing, fallback helper)
 src/lib/signals/chatLog.ts        Chat-log import (timestamped, plain, JSON)
 src/lib/quantum/qubo.ts           QUBO construction, energy, Ising transform, Qiskit JSON
 src/lib/quantum/qaoa.ts           Statevector QAOA, exact solver, classical fallback
 src/lib/quantum/qasm.ts           OpenQASM 3 export
+src/lib/quantum/qiskit.ts         Standalone Qiskit / IBM Quantum Python script export
 src/lib/clips/caption.ts          Deterministic caption/title/hashtag synthesis
 src/lib/clips/compose.ts          Selection -> single/compound clip plans, Markdown/JSON
 src/lib/growth/state.ts           Local-first sessions, CTAs, ideas, polls, backlog
 src/lib/growth/funnel.ts          UTM link builder and launch summaries
-src/hooks/use-signal-engine.ts    Capture session (Twitch IRC or YouTube polling) that survives tab switches
+src/hooks/use-signal-engine.ts    Capture session (Twitch IRC, Kick or YouTube polling) that survives tab switches
 ```
 
 ### Storage keys

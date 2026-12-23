@@ -135,6 +135,23 @@ export type ChatStatus =
 /* Signal analysis                                                     */
 /* ------------------------------------------------------------------ */
 
+/** Text signals scored from captured chat with a fixed lexicon and counters. */
+export interface ChatDimensions {
+  /** Emotes, caps, exclamation marks and stretched words, 0..1. */
+  hype: number;
+  /** Positive word-list sentiment strength, 0..1. */
+  positivity: number;
+  /** Negative word-list sentiment strength, 0..1. */
+  negativity: number;
+  /** Questions and question words, 0..1. */
+  curiosity: number;
+  /** Share of distinct chatters and @mentions, 0..1. */
+  community: number;
+}
+
+/** Heuristic label for what the chat looks like it is doing in a window. */
+export type ViewerState = 'hyped' | 'curious' | 'supportive' | 'critical' | 'steady';
+
 export interface SignalBucket {
   index: number;
   startMs: number;
@@ -150,6 +167,10 @@ export interface SignalBucket {
   velocityZ: number;
   /** Combined 0..1 breakthrough score for the bucket. */
   score: number;
+  /** Multi-dimensional chat signals for this bucket. */
+  dimensions: ChatDimensions;
+  /** Dominant viewer state for this bucket. */
+  state: ViewerState;
 }
 
 export interface EmoteTally {
@@ -180,6 +201,10 @@ export interface Moment {
   trendScore: number;
   /** Plain-language reasons the detector fired. */
   reasons: string[];
+  /** Dominant viewer state in the clip window. */
+  state: ViewerState;
+  /** Multi-dimensional chat signals in the clip window. */
+  dimensions: ChatDimensions;
   bucketIndex: number;
 }
 
@@ -195,6 +220,12 @@ export interface SignalReport {
   /** Median absolute deviation used for the robust z-score. */
   mad: number;
   overallSentiment: number;
+  /** Multi-dimensional chat signals across the captured session. */
+  dimensions: ChatDimensions;
+  /** Heuristic dominant viewer state across the session. */
+  dominantState: ViewerState;
+  /** Number of buckets in each viewer state. */
+  stateCounts: Record<ViewerState, number>;
   topEmotes: EmoteTally[];
   peakMessagesPerMinute: number;
 }

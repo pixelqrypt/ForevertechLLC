@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Flame,
   Loader2,
+  MessageSquare,
   Pin,
   PinOff,
   Radio,
@@ -44,7 +45,18 @@ import { EmptyState } from '@/components/ui/empty-state';
 import type { SignalEngine } from '@/hooks/use-signal-engine';
 import { compressBuckets, formatOffset } from '@/lib/signals/analyze';
 import { timestampUrl } from '@/lib/sources/url';
-import type { TwitchCredentials, TwitchVideo, VideoSource, YouTubeCredentials } from '@/types/twitch-growth';
+import type {
+  TwitchCredentials,
+  TwitchVideo,
+  VideoSource,
+  ViewerState,
+  YouTubeCredentials,
+} from '@/types/twitch-growth';
+import {
+  DIMENSION_KEYS,
+  DIMENSION_LABEL,
+  VIEWER_STATE_LABEL,
+} from '@/lib/signals/dimensions';
 import { findLiveBroadcast, YouTubeError } from '@/lib/youtube/api';
 import { toast } from 'sonner';
 import { Panel, RealityNote, SectionHeading, Stat } from '../shared/shared';
@@ -84,8 +96,10 @@ export function SignalLab({
   loadingVideos,
 }: SignalLabProps) {
   const [channel, setChannel] = useState(engine.channel || credentials?.login || '');
-  const [platformChoice, setPlatformChoice] = useState<'twitch' | 'youtube' | null>(null);
-  const platform = platformChoice ?? (engine.platform === 'youtube' ? 'youtube' : 'twitch');
+  const [platformChoice, setPlatformChoice] = useState<'twitch' | 'kick' | 'youtube' | null>(null);
+  const platform =
+    platformChoice ??
+    (engine.platform === 'youtube' ? 'youtube' : engine.platform === 'kick' ? 'kick' : 'twitch');
   const [findingLive, setFindingLive] = useState(false);
   const [log, setLog] = useState('');
   const [bucketSeconds, setBucketSeconds] = useState(5);
@@ -218,7 +232,7 @@ export function SignalLab({
     <div className="space-y-6">
       <SectionHeading
         title="Signals"
-        description="Capture Twitch or YouTube live chat, import a chat log, and find the moments where the room reacted — with the numbers that made them stand out."
+        description="Capture Twitch, Kick or YouTube live chat, import a chat log, and find the moments where the room reacted — with multi-dimensional chat signals and the numbers behind them."
         actions={
           <Badge variant={engine.source === 'live' ? 'default' : 'outline'} className="gap-1.5">
             <Activity className="h-3 w-3" />
@@ -232,12 +246,12 @@ export function SignalLab({
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Chat source</CardTitle>
             <CardDescription>
-              Twitch capture connects straight to Twitch IRC over WebSocket — no token needed. YouTube live chat uses your Google sign-in. You can also paste a chat log.
+              Twitch connects straight to Twitch IRC over WebSocket — no token needed. Kick reads its public recent-chat API. YouTube live chat uses your Google sign-in. You can also paste a chat log.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="flex flex-wrap gap-1 rounded-md bg-muted p-1">
-              {(['twitch', 'youtube'] as const).map((option) => (
+              {(['twitch', 'kick', 'youtube'] as const).map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -248,8 +262,14 @@ export function SignalLab({
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  {option === 'twitch' ? <Twitch className="h-3.5 w-3.5" /> : <Youtube className="h-3.5 w-3.5" />}
-                  {option === 'twitch' ? 'Twitch' : 'YouTube'}
+                  {option === 'twitch' ? (
+                    <Twitch className="h-3.5 w-3.5" />
+                  ) : option === 'kick' ? (
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  ) : (
+                    <Youtube className="h-3.5 w-3.5" />
+                  )}
+                  {option === 'twitch' ? 'Twitch' : option === 'kick' ? 'Kick' : 'YouTube'}
                 </button>
               ))}
             </div>
@@ -288,6 +308,48 @@ export function SignalLab({
                     </Button>
                   )}
                 </div>
+              </div>
+            ) : platform === 'kick' ? (
+              <div className="space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="flex-1 space-y-1.5">
+                    <Label htmlFor="signal-kick-channel">Kick channel slug</Label>
+                    <Input
+                      id="signal-kick-channel"
+                      value={channel}
+                      onChange={(event) => setChannel(event.target.value)}
+                      placeholder="xqc"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    {capturing ? (
+                      <Button variant="destructive" onClick={() => engine.stopLive()} className="h-10">
+                        <Square className="h-4 w-4" />
+                        Stop
+                      </Button>
+                    ) : (
+                      <Button
+                        className="h-10"
+                        onClick={() => {
+                          if (!channel.trim()) {
+                            toast.error('Enter a Kick channel slug.');
+                            return;
+                          }
+                          engine.startKick(channel);
+                        }}
+                      >
+                        <Radio className="h-4 w-4" />
+                        Start capture
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <RealityNote>
+                  Reads public Kick chat from kick.com’s recent-messages API every 3 seconds. No sign-in is needed.
+                  It captures new messages after you press Start; Kick does not send full history through this
+                  route. If your network blocks the direct read, the site’s /api/kick helper tries instead.
+                </RealityNote>
               </div>
             ) : (
               <div className="space-y-3">
@@ -482,6 +544,56 @@ export function SignalLab({
             />
           </div>
 
+          <Panel
+            title="Viewer state read"
+            description="Five text signals scored across the captured chat. Word list and counters, not an AI model."
+          >
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                {DIMENSION_KEYS.map((key) => {
+                  const value = report.dimensions[key];
+                  return (
+                    <div key={key} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span>{DIMENSION_LABEL[key]}</span>
+                        <span className="tabular-nums text-muted-foreground">
+                          {Math.round(value * 100)}%
+                        </span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded bg-muted">
+                        <div
+                          className="h-full rounded bg-primary/70"
+                          style={{ width: `${Math.round(value * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-muted-foreground">Dominant state</span>
+                  <Badge>{VIEWER_STATE_LABEL[report.dominantState]}</Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(VIEWER_STATE_LABEL) as ViewerState[]).map((state) => (
+                    <Badge
+                      key={state}
+                      variant={report.stateCounts[state] > 0 ? 'secondary' : 'outline'}
+                    >
+                      {VIEWER_STATE_LABEL[state]} · {report.stateCounts[state]} bucket
+                      {report.stateCounts[state] === 1 ? '' : 's'}
+                    </Badge>
+                  ))}
+                </div>
+                <p className="text-muted-foreground">
+                  Hype counts emotes, capitals and punctuation. Mood uses a fixed word list. Curiosity
+                  counts questions. Community spread compares distinct chatters with message volume.
+                </p>
+              </div>
+            </div>
+          </Panel>
+
           <Panel title="Chat velocity" description={`Messages per ${bucketSeconds}s bucket, with the breakthrough score overlaid.`}>
             <div className="h-[260px] w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -538,7 +650,8 @@ export function SignalLab({
                             {formatOffset(moment.startMs)} – {formatOffset(moment.endMs)}
                           </CardTitle>
                           <CardDescription>
-                            {moment.messages} messages · {moment.uniqueChatters} chatters
+                            {moment.messages} messages · {moment.uniqueChatters} chatters ·{' '}
+                            {VIEWER_STATE_LABEL[moment.state]}
                           </CardDescription>
                         </div>
                         <div className="flex flex-col items-end gap-1">
@@ -638,9 +751,9 @@ export function SignalLab({
               </ol>
               <div className="mt-3">
                 <RealityNote>
-                  This is a heuristic ranking of the captured chat, not a forecast from Twitch. It has no view of
-                  the video, audio, game events or a recommendation model, so treat it as a shortlist — the clip
-                  choice is still yours.
+                  This is a heuristic ranking of the captured chat, not a forecast from Twitch, YouTube or Kick.
+                  It has no view of the video, audio, game events or a recommendation model, so treat it as a
+                  shortlist — the clip choice is still yours. Viewer-state labels are text heuristics too.
                 </RealityNote>
               </div>
             </Panel>
@@ -648,8 +761,9 @@ export function SignalLab({
 
           <RealityNote>
             Detection is a robust z-score on message volume (median + MAD) combined with unique chatters, emote
-            density and sentiment intensity. It reads text only — no audio, video or view-count data — and it never
-            invents chat.
+            density, sentiment intensity and the five chat dimensions above. It reads text only — no audio, video
+            or view-count data — and it never invents chat. Clip plans rebuild automatically in Clip studio from
+            each analysis.
           </RealityNote>
         </>
       ) : (

@@ -203,7 +203,11 @@ function App() {
   // The channel name that goes on clips: the live capture, then Twitch, then Kick.
   const channel = engine.channel || growth.credentials?.login || kickCredentials?.login || '';
   const capturingLabel =
-    engine.platform === 'youtube' ? engine.channel || 'YouTube chat' : `#${engine.channel}`;
+    engine.platform === 'youtube'
+      ? engine.channel || 'YouTube chat'
+      : engine.platform === 'kick'
+        ? `Kick · ${engine.channel}`
+        : `#${engine.channel}`;
 
   /** Back to the app: drop the hash without adding a browser history entry. */
   function closeInfo() {
@@ -430,16 +434,22 @@ function App() {
 
         <footer className="space-y-2 border-t pt-4 text-xs text-muted-foreground">
           <p>
-            PixelClip runs in your browser. Signals reads Twitch IRC and YouTube live chat to find
-            the moments where the room reacted. Live clipping hears loud moments and trigger words
+            PixelClip runs in your browser. Signals reads Twitch IRC, Kick public chat and YouTube
+            live chat to find the moments where the room reacted, with five text signals for chat
+            mood, hype, curiosity and community spread. Clip studio rebuilds the clip set and
+            captions automatically from each analysis, including compound clips that weave nearby
+            moments together. Clip choice is a QUBO solved with QAOA on a browser statevector
+            simulator; the same circuit exports as OpenQASM 3, QUBO JSON and a Qiskit Python script
+            for your own local or IBM Quantum run. Live clipping hears loud moments and trigger words
             in a screen capture, cuts clips on this device with FFmpeg, and burns the captions and
             top and bottom lines you choose. AutoClip &amp; Publish hears a recording on this device
             with the free Whisper speech model, writes captions and automatic titles from the words
             said, and lets you type your own title and caption lines and your own post title and
-            caption for every clip. Clip choice is a QUBO solved with QAOA on a browser statevector
-            simulator, with the same circuit exported as OpenQASM 3. With your own sign-in, clips go
-            to YouTube, Facebook and Instagram; nothing is posted unless you press Post or turn
-            auto-send on. Sessions, clips, sources and sign-ins stay in this browser.
+            caption for every clip. Twitch clips are created live through Twitch's API, so each one
+            captures the live moment when you publish it. With your own sign-in, clips go to
+            YouTube, Facebook and Instagram; nothing is posted unless you press Post or turn
+            auto-send on.
+            Sessions, clips, sources and sign-ins stay in this browser.
           </p>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <a className="underline underline-offset-2 hover:text-foreground" href="#terms">

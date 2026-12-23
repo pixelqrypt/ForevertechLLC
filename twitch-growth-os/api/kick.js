@@ -16,10 +16,24 @@
  *     → { ok: true, accessToken, refreshToken, expiresIn, scope }
  *   GET  ?me=1, Authorization: Bearer <visitor's Kick token>
  *     → { ok: true, user: { user_id, name, profile_picture }, channel: { slug, ... } }
+ *   GET  ?channel=<slug>
+ *     → { ok: true, channel: { id, slug, chatroomId, live, streamTitle } }
+ *   GET  ?messages=<channel id>
+ *     → { ok: true, data: { messages: [...] } }
+ *
+ * The channel and messages reads are public fallbacks for the browser reader
+ * in src/lib/kick/chat.ts, which tries kick.com directly first.
  */
 
 const TOKEN_URL = 'https://id.kick.com/oauth/token';
 const API_ORIGIN = 'https://api.kick.com/public/v1';
+const WEB_ORIGIN = 'https://kick.com/api/v2';
+// A short browser UA works with Kick's edge; some longer UA strings are
+// refused for server-side requests even when the same read works in a browser.
+const BROWSER_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'Mozilla/5.0',
+};
 const TIMEOUT_MS = 15_000;
 
 function env(name) {
@@ -154,6 +168,84 @@ async function exchangeCode(body, response) {
   });
 }
 
+function slimKickMessage(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const sender = entry.sender && typeof entry.sender === 'object' ? entry.sender : {};
+  const identity = sender.identity && typeof sender.identity === 'object' ? sender.identity : {};
+  const badges = Array.isArray(identity.badges_v2)
+    ? identity.badges_v2
+        .map((badge) => (badge && typeof badge.name === 'string' ? { name: badge.name } : null))
+        .filter(Boolean)
+    : [];
+  return {
+    id: entry.id,
+    content: entry.content,
+    created_at: entry.created_at,
+    type: entry.type || 'message',
+    sender: {
+      username: sender.username,
+      identity: { color: identity.color || null, badges_v2: badges },
+    },
+  };
+}
+
+async function readChannel(slug, response) {
+  const clean = String(slug || '').trim().toLowerCase();
+  if (!/^[a-z0-9_]{2,50}$/.test(clean)) {
+    sendJson(response, 400, { message: 'Send a Kick channel slug, such as ?channel=xqc.' });
+    return;
+  }
+  const result = await requestJson(
+    `${WEB_ORIGIN}/channels/${encodeURIComponent(clean)}`,
+    { headers: BROWSER_HEADERS },
+    'Kick',
+  );
+  if (!result.ok || !result.payload || typeof result.payload !== 'object') {
+    sendJson(response, 502, {
+      message: `Kick did not answer for that channel (${result.status}).`,
+    });
+    return;
+  }
+  const data = result.payload;
+  const chatroom = data.chatroom && typeof data.chatroom === 'object' ? data.chatroom : {};
+  const livestream = data.livestream && typeof data.livestream === 'object' ? data.livestream : null;
+  sendJson(response, 200, {
+    ok: true,
+    channel: {
+      id: data.id,
+      slug: data.slug || clean,
+      chatroomId: chatroom.id,
+      live: Boolean(livestream),
+      streamTitle: livestream && livestream.session_title ? livestream.session_title : '',
+    },
+  });
+}
+
+async function readMessages(channelId, response) {
+  const clean = String(channelId || '').trim();
+  if (!/^\d{1,15}$/.test(clean)) {
+    sendJson(response, 400, { message: 'Send a numeric Kick channel id, such as ?messages=668.' });
+    return;
+  }
+  const result = await requestJson(
+    `${WEB_ORIGIN}/channels/${clean}/messages`,
+    { headers: BROWSER_HEADERS },
+    'Kick',
+  );
+  if (!result.ok || !result.payload || typeof result.payload !== 'object') {
+    sendJson(response, 502, {
+      message: `Kick did not answer with recent messages (${result.status}).`,
+    });
+    return;
+  }
+  const data =
+    result.payload.data && typeof result.payload.data === 'object' ? result.payload.data : {};
+  const messages = Array.isArray(data.messages)
+    ? data.messages.map(slimKickMessage).filter(Boolean)
+    : [];
+  sendJson(response, 200, { ok: true, data: { messages } });
+}
+
 async function readProfile(request, response) {
   const header = String(request.headers?.authorization || request.headers?.Authorization || '');
   if (!header.toLowerCase().startsWith('bearer ')) {
@@ -202,10 +294,22 @@ export default async function handler(request, response) {
         await readProfile(request, response);
         return;
       }
-      sendJson(response, 400, { message: 'Use ?me=1 to read the Kick profile.' });
+      if (request.query?.channel) {
+        await readChannel(request.query.channel, response);
+        return;
+      }
+      if (request.query?.messages) {
+        await readMessages(request.query.messages, response);
+        return;
+      }
+      sendJson(response, 400, {
+        message: 'Use ?me=1, ?channel=<slug> or ?messages=<channel id>.',
+      });
       return;
     }
-    sendJson(response, 405, { message: 'Method not allowed. Use POST to exchange or GET ?me=1.' });
+    sendJson(response, 405, {
+      message: 'Method not allowed. Use POST to exchange or GET ?me=1, ?channel= or ?messages=.',
+    });
   } catch (error) {
     sendJson(response, 502, {
       message: error instanceof Error && error.message ? error.message : 'Kick request failed.',

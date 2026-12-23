@@ -6,8 +6,15 @@ import type {
   SignalBucket,
   SignalReport,
   ChatMessage,
+  ChatDimensions,
 } from '@/types/twitch-growth';
 import { extractEmotes, scoreText } from './sentiment';
+import {
+  VIEWER_STATE_LABEL,
+  classifyViewerState,
+  countViewerStates,
+  dimensionsOfMessages,
+} from './dimensions';
 
 const DEFAULTS = {
   bucketMs: 5_000,
@@ -56,6 +63,7 @@ interface BucketAccumulator {
   emoteTotal: number;
   sentimentSum: number;
   sentimentHits: number;
+  window: ChatMessage[];
 }
 
 /**
@@ -87,6 +95,7 @@ export function analyzeChat(
     emoteTotal: 0,
     sentimentSum: 0,
     sentimentHits: 0,
+    window: [],
   }));
 
   const globalEmotes = new Map<string, number>();
@@ -99,6 +108,7 @@ export function analyzeChat(
     const bucket = accumulators[index];
     bucket.count += 1;
     bucket.users.add(message.user);
+    bucket.window.push(message);
     globalUsers.add(message.user);
 
     const emotes = message.emotes.length > 0 ? message.emotes : extractEmotes(message.text);
@@ -141,6 +151,8 @@ export function analyzeChat(
       0.2 * clamp01(emoteDensity) +
       0.15 * Math.abs(sentiment);
 
+    const dimensions = dimensionsOfMessages(bucket.window);
+
     return {
       index,
       startMs: index * bucketMs,
@@ -152,6 +164,8 @@ export function analyzeChat(
       sentiment,
       velocityZ,
       score: clamp01(score),
+      dimensions,
+      state: classifyViewerState(dimensions),
     };
   });
 
@@ -243,6 +257,9 @@ export function analyzeChat(
         ),
     );
 
+    const windowDimensions = dimensionsOfMessages(windowMessages);
+    const state = classifyViewerState(windowDimensions);
+
     const reasons = [
       `${ratio >= 1.5 ? ratio.toFixed(1) : '1.0'}× resting chat rate (${peak.messages} messages in ${Math.round(bucketMs / 1000)}s)`,
       `${users.size} unique chatters · ${messageRate.toFixed(1)}/s`,
@@ -250,6 +267,9 @@ export function analyzeChat(
     if (topEmotes[0]) reasons.push(`${topEmotes[0].name} ×${topEmotes[0].count}`);
     if (Math.abs(sentiment) > 0.15) {
       reasons.push(`sentiment ${sentiment > 0 ? '+' : ''}${sentiment.toFixed(2)}`);
+    }
+    if (state !== 'steady') {
+      reasons.push(`viewer state: ${VIEWER_STATE_LABEL[state].toLowerCase()}`);
     }
 
     return {
@@ -266,6 +286,8 @@ export function analyzeChat(
       score: clamp01(0.6 * bestBucket.score + 0.4 * peak.score),
       trendScore,
       reasons,
+      state,
+      dimensions: windowDimensions,
       bucketIndex: peak.index,
     };
   });
@@ -278,6 +300,9 @@ export function analyzeChat(
   const peakMessagesPerMinute =
     buckets.length > 0 ? Math.round((Math.max(...counts) * 60_000) / bucketMs) : 0;
 
+  const dimensions = dimensionsOfMessages(ordered);
+  const stateCounts = countViewerStates(buckets.map((bucket) => bucket.state));
+
   return {
     buckets,
     moments,
@@ -288,6 +313,9 @@ export function analyzeChat(
     baseline,
     mad,
     overallSentiment: globalSentimentHits > 0 ? globalSentimentSum / globalSentimentHits : 0,
+    dimensions,
+    dominantState: classifyViewerState(dimensions),
+    stateCounts,
     topEmotes,
     peakMessagesPerMinute,
   };
@@ -301,6 +329,12 @@ export function compressBuckets(buckets: SignalBucket[], target = 90): SignalBuc
 
   for (let index = 0; index < buckets.length; index += size) {
     const slice = buckets.slice(index, index + size);
+    const keys: (keyof ChatDimensions)[] = ['hype', 'positivity', 'negativity', 'curiosity', 'community'];
+    const dimensions = keys.reduce((merged, key) => {
+      merged[key] =
+        slice.reduce((total, bucket) => total + bucket.dimensions[key], 0) / Math.max(slice.length, 1);
+      return merged;
+    }, {} as ChatDimensions);
     compressed.push({
       index: compressed.length,
       startMs: slice[0].startMs,
@@ -313,6 +347,8 @@ export function compressBuckets(buckets: SignalBucket[], target = 90): SignalBuc
         slice.reduce((total, bucket) => total + bucket.sentiment, 0) / Math.max(slice.length, 1),
       velocityZ: Math.max(...slice.map((bucket) => bucket.velocityZ)),
       score: Math.max(...slice.map((bucket) => bucket.score)),
+      dimensions,
+      state: classifyViewerState(dimensions),
     });
   }
 

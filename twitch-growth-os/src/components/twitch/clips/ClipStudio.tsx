@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Atom,
   ClipboardCopy,
@@ -31,6 +31,7 @@ import { formatOffset } from '@/lib/signals/analyze';
 import { buildQubo, toQiskitJson, type QuboProblem } from '@/lib/quantum/qubo';
 import { runQaoa } from '@/lib/quantum/qaoa';
 import { toQasm3 } from '@/lib/quantum/qasm';
+import { toQiskitScript } from '@/lib/quantum/qiskit';
 import { planClips, plansToJson, plansToMarkdown } from '@/lib/clips/compose';
 import { timestampUrl } from '@/lib/sources/url';
 import { studioEditorUrl } from '@/lib/youtube/api';
@@ -86,7 +87,9 @@ export function ClipStudio({
   const [selection, setSelection] = useState<QuantumSelection | null>(null);
   const [problem, setProblem] = useState<QuboProblem | null>(null);
   const [running, setRunning] = useState(false);
+  const [autoBuilt, setAutoBuilt] = useState(false);
   const [publishing, setPublishing] = useState<string | null>(null);
+  const [publishingAll, setPublishingAll] = useState(false);
 
   const candidates = useMemo(() => {
     if (!report) return [];
@@ -107,15 +110,9 @@ export function ClipStudio({
     };
   }, [plans]);
 
-  function handleOptimize() {
-    if (!report || candidates.length === 0) {
-      toast.error('Detect moments in Signals first.');
-      return;
-    }
-
-    setRunning(true);
-    // Defer so the spinner paints before the statevector simulator blocks.
-    window.setTimeout(() => {
+  const optimize = useCallback(
+    (announce: boolean) => {
+      if (!report || candidates.length === 0) return;
       try {
         const nextProblem = buildQubo(
           candidates.map((moment) => ({
@@ -144,16 +141,94 @@ export function ClipStudio({
         setProblem(nextProblem);
         setSelection(nextSelection);
         setPlans(nextPlans);
+        setAutoBuilt(true);
 
-        toast.success(
-          `Selected ${nextSelection.selected.length} of ${candidates.length} moments → ${nextPlans.length} clip plan(s).`,
-        );
+        if (announce) {
+          toast.success(
+            `Selected ${nextSelection.selected.length} of ${candidates.length} moments → ${nextPlans.length} clip plan(s).`,
+          );
+        }
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : 'Optimisation failed.');
-      } finally {
-        setRunning(false);
+        if (announce) {
+          toast.error(error instanceof Error ? error.message : 'Optimisation failed.');
+        }
       }
+    },
+    [
+      candidates,
+      channel,
+      credentials?.login,
+      effectiveMaxClips,
+      gapSeconds,
+      layers,
+      report,
+      seed,
+      sessionTitle,
+      setPlans,
+    ],
+  );
+
+  // Build the clip set and captions again whenever Signals finds new moments or
+  // a setting changes, so no extra button press is needed after an analysis.
+  useEffect(() => {
+    if (!report || candidates.length === 0) return;
+    const timer = window.setTimeout(() => optimize(false), 80);
+    return () => window.clearTimeout(timer);
+  }, [optimize, report, candidates]);
+
+  function handleOptimize() {
+    if (!report || candidates.length === 0) {
+      toast.error('Detect moments in Signals first.');
+      return;
+    }
+    setRunning(true);
+    // Defer so the spinner paints before the statevector simulator blocks.
+    window.setTimeout(() => {
+      optimize(true);
+      setRunning(false);
     }, 30);
+  }
+
+  async function handlePublishAll() {
+    if (!credentials?.userId) {
+      toast.error('Connect Twitch before publishing clips.');
+      return;
+    }
+    const pendingPlans = plans.filter((plan) => !plan.published);
+    if (pendingPlans.length === 0) {
+      toast.info('Every clip plan already has a Twitch clip.');
+      return;
+    }
+    setPublishingAll(true);
+    try {
+      const stream = await getStream(channel || credentials.login, credentials);
+      if (!stream) {
+        toast.error('Channel is offline. Twitch can only clip a live broadcast, not a past VOD.');
+        return;
+      }
+      let created = 0;
+      let nextPlans = [...plans];
+      for (const plan of pendingPlans) {
+        const clip = await createClip(credentials.userId, credentials);
+        nextPlans = nextPlans.map((entry) =>
+          entry.id === plan.id
+            ? {
+                ...entry,
+                published: { clipId: clip.id, editUrl: clip.editUrl, createdAt: Date.now() },
+              }
+            : entry,
+        );
+        setPlans(nextPlans);
+        created += 1;
+      }
+      toast.success(
+        `Created ${created} Twitch clip(s). Each one captures the live moment when it was made.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof HelixError ? error.message : 'Clip publishing failed.');
+    } finally {
+      setPublishingAll(false);
+    }
   }
 
   async function handleCreateClip(plan: ClipPlan) {
@@ -221,7 +296,7 @@ export function ClipStudio({
     <div className="space-y-6">
       <SectionHeading
         title="Clip studio"
-        description="Select the best non-overlapping moments with a QUBO solved by QAOA, caption them from what chat said, and export finished clips."
+        description="Auto-builds the clip set and captions as soon as Signals finds moments: a QUBO solved by QAOA picks the moments, compounds nearby ones, and writes every caption from real chat."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Atom className="h-3 w-3" />
@@ -292,10 +367,12 @@ export function ClipStudio({
               </div>
               <Button onClick={handleOptimize} disabled={running}>
                 {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {running ? 'Optimising…' : 'Optimise clip set'}
+                {running ? 'Optimising…' : 'Re-optimise clip set'}
               </Button>
               <span className="text-xs text-muted-foreground">
-                Runs locally in this tab — same seed and inputs give the same result.
+                {autoBuilt
+                  ? 'Plans and captions rebuilt automatically from the latest chat analysis. Same seed and inputs give the same result.'
+                  : 'Runs locally in this tab — same seed and inputs give the same result.'}
               </span>
             </div>
 
@@ -370,14 +447,36 @@ export function ClipStudio({
                 className="w-full justify-start"
                 variant="outline"
                 size="sm"
+                onClick={() =>
+                  downloadText(
+                    'pixelclip-qaoa.py',
+                    toQiskitScript(problem, {
+                      layers,
+                      gamma: selection?.gamma,
+                      beta: selection?.beta,
+                      shots: 1024,
+                    }),
+                    'text/x-python',
+                  )
+                }
+              >
+                <Download className="h-4 w-4" />
+                Download Qiskit script (.py)
+              </Button>
+              <Button
+                className="w-full justify-start"
+                variant="outline"
+                size="sm"
                 onClick={() => copy(toQiskitJson(problem), 'QUBO JSON')}
               >
                 <ClipboardCopy className="h-4 w-4" />
                 Copy QUBO JSON
               </Button>
               <RealityNote>
-                Open the .qasm in Qiskit (<code>qasm3.loads</code>), transpose for your backend and submit through
-                the Sampler primitive. Angles are baked in; the QUBO JSON lets you re-optimise them on hardware.
+                The Python script embeds this exact circuit and QUBO. It runs locally with{' '}
+                <code>qiskit-aer</code>, or on IBM Quantum with your own{' '}
+                <code>QISKIT_IBM_TOKEN</code> and instance CRN. This site holds no IBM credentials and does not
+                submit hardware jobs itself; the .qasm and QUBO JSON are there too for your own Qiskit flow.
               </RealityNote>
             </div>
           ) : (
@@ -440,6 +539,29 @@ export function ClipStudio({
               <Download className="h-4 w-4" />
               Download JSON
             </Button>
+            {source?.kind === 'youtube' ? null : (
+              <Button
+                size="sm"
+                onClick={() => void handlePublishAll()}
+                disabled={
+                  publishingAll ||
+                  !credentials?.userId ||
+                  plans.every((plan) => Boolean(plan.published))
+                }
+                title={
+                  credentials?.userId
+                    ? 'Creates a Twitch clip for every plan that has none yet, at the live moment you press it'
+                    : 'Connect Twitch to enable'
+                }
+              >
+                {publishingAll ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <UploadCloud className="h-4 w-4" />
+                )}
+                Publish all to Twitch
+              </Button>
+            )}
           </div>
 
           <div className="space-y-3">
