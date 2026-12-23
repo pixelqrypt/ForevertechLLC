@@ -62,6 +62,10 @@ describe('analyzeChat', () => {
     expect(Object.values(report.dimensions).every((value) => value >= 0 && value <= 1)).toBe(true);
     expect(report.stateCounts).toHaveProperty('hyped');
     expect(report.dominantState).toBeTruthy();
+    expect(moment.quantumScore).toBeGreaterThanOrEqual(0);
+    expect(moment.quantumScore).toBeLessThanOrEqual(1);
+    expect(report.quantum.variables).toBe(report.moments.length);
+    expect(report.quantum.selectedIds.length).toBeLessThanOrEqual(report.moments.length);
   });
 
   it('scores each moment within the session window', () => {

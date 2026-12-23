@@ -61,6 +61,11 @@ describe('solver', () => {
     expect(result.energy).toBeCloseTo(exact.energy, 6);
     expect(result.selected.length).toBeLessThanOrEqual(2);
     expect(result.qubits).toBe(problem.n);
+    expect(result.marginals).toHaveLength(problem.n);
+    for (const marginal of result.marginals ?? []) {
+      expect(marginal).toBeGreaterThanOrEqual(0);
+      expect(marginal).toBeLessThanOrEqual(1);
+    }
   });
 
   it('is reproducible for the same seed', () => {

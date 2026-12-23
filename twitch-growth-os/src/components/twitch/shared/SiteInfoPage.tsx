@@ -613,7 +613,7 @@ function AiHelp() {
             'Live loud-moment detection measures volume only. It finds loud stretches; it does not understand the video.',
             'Word listening in the Live tab checks for your trigger words. It does not write text for you.',
             'Chat analysis scores five text signals — hype, positive mood, negative mood, curiosity and community spread — with simple counting and a fixed word list. Viewer-state labels come from those numbers. It does not invent chat and is a shortlist, not a prediction of trends.',
-            'Clip selection with QAOA is a math method for choosing a good set of moments. It is not an AI model. The same problem exports as OpenQASM 3 and a Qiskit Python script for your own local or IBM Quantum run; this site holds no IBM credentials and does not submit hardware jobs itself.',
+            'Clip selection with QAOA is a math method for choosing a good set of moments. It is not an AI model. Each moment also gets a quantum score — the QAOA probability that its bit measures as 1 — and each clip plan carries a quantum stamp with the score, solver details and a checksum. The same problem exports as OpenQASM 3 and a Qiskit Python script for your own local or IBM Quantum run; this site holds no IBM credentials, does not submit hardware jobs itself, and the quantum score is a ranking signal, not a view forecast.',
             'Signals reads public chat text from Twitch, Kick and YouTube (YouTube needs your own sign-in). Kick capture polls recent public messages and keeps only messages that arrive after you start.',
             'Auto-send pacing and “learning” count your past sends from this browser. There is no model behind them.',
           ]}

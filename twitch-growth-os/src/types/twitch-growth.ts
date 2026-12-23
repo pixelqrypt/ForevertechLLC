@@ -205,7 +205,25 @@ export interface Moment {
   state: ViewerState;
   /** Multi-dimensional chat signals in the clip window. */
   dimensions: ChatDimensions;
+  /** QAOA inclusion probability for this moment's QUBO bit, 0..1. */
+  quantumScore: number;
+  /** True when the QAOA/exact selection picked this moment. */
+  quantumSelected: boolean;
   bucketIndex: number;
+}
+
+/** Session-level result of the quantum selection pass over all moments. */
+export interface QuantumSummary {
+  selectedIds: string[];
+  method: 'qaoa' | 'exact' | 'classical';
+  variables: number;
+  qubits?: number;
+  layers?: number;
+  energy: number;
+  exactEnergy?: number;
+  bitstring?: string;
+  elapsedMs: number;
+  seed?: number;
 }
 
 export interface SignalReport {
@@ -226,6 +244,8 @@ export interface SignalReport {
   dominantState: ViewerState;
   /** Number of buckets in each viewer state. */
   stateCounts: Record<ViewerState, number>;
+  /** Quantum dimension: QAOA pass over the detected moments. */
+  quantum: QuantumSummary;
   topEmotes: EmoteTally[];
   peakMessagesPerMinute: number;
 }
@@ -268,6 +288,29 @@ export interface ClipPlan {
   momentIds: string[];
   /** Publish state once pushed through the Twitch proxy. */
   published: PublishedClip | null;
+  /** Quantum stamp made when the clip plan was built. */
+  quantum: ClipQuantumStamp | null;
+}
+
+/** Per-clip record of the quantum selection pass that chose its moments. */
+export interface ClipQuantumStamp {
+  /** Mean QAOA inclusion probability of the clip's moments, 0..1. */
+  score: number;
+  /** Inclusion probability for each segment, in order. */
+  segmentScores: number[];
+  method: 'qaoa' | 'exact' | 'classical';
+  variables: number;
+  qubits?: number;
+  layers?: number;
+  gamma?: number;
+  beta?: number;
+  energy: number;
+  exactEnergy?: number;
+  bitstring?: string;
+  /** Short checksum of the QUBO + bitstring, for comparing copies. */
+  fingerprint: string;
+  /** Wall-clock epoch ms when the stamp was made. */
+  stampedAt: number;
 }
 
 export interface PublishedClip {
@@ -296,6 +339,10 @@ export interface QuantumSelection {
   elapsedMs: number;
   /** Brute-force optimum for comparison when the space allows it. */
   exactEnergy?: number;
+  /** QAOA inclusion probability per variable: P(bit i = 1), 0..1. */
+  marginals?: number[];
+  /** Seed used for measured shots, for reproducing the run. */
+  seed?: number;
 }
 
 /* ------------------------------------------------------------------ */

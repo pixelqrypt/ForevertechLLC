@@ -23,7 +23,7 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), Kick public recent-chat polling, YouTube live-chat polling (OAuth), chat-log import, z-score detection, five chat dimensions and heuristic viewer-state labels. |
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
-| **Clips**      | Auto-built single and compound clip plans with captions, QUBO build, QAOA statevector solve + exact cross-check, one-click Twitch publish for live channels, timestamp deep links, OpenQASM 3 / QUBO JSON / Qiskit Python export. |
+| **Clips**      | Auto-built single and compound clip plans with captions, QUBO build, QAOA statevector solve + exact cross-check, quantum stamp per clip (inclusion score, solver, checksum), one-click Twitch publish for live channels, timestamp deep links, OpenQASM 3 / QUBO JSON / Qiskit Python export. |
 | **AutoClip & Publish** | One press finds loud moments and cuts them, with platform presets, burned-in captions, one-click meme lines, generated sound effects and real FFmpeg renders — then posts to the connected accounts. |
 | **Live**       | Screen-capture clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect.      |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
@@ -264,10 +264,18 @@ Clip selection is a real optimisation problem, not a decorative badge:
    script** (`pixelclip-qaoa.py`). The script runs the exact circuit locally with `qiskit-aer`, or
    on IBM Quantum when the operator supplies their own `QISKIT_IBM_TOKEN` and instance CRN.
 
+5. **Quantum dimension and clip stamps.** Every detected moment is also a variable in the
+   selection QUBO. The QAOA state's inclusion probability (P(bit = 1)) is stored as the moment's
+   **quantum score**, and every clip plan copies it into a **quantum stamp** (mean score, solver,
+   qubits, layers, energy, exact optimum, measured bitstring, short FNV-1a checksum). Copy a
+   single clip stamp or download all of them as `quantum-stamps.json`; the Markdown plan and
+   JSON plan include them too.
+
 No quantum hardware and no IBM account are called by the site itself — that is not possible from
 a static site without credentials, and the UI says so where the numbers are shown. Viewer-state
 labels ("hyped", "curious", "supportive", "critical", "steady") are heuristics from the five chat
-dimensions, not an AI model.
+dimensions, not an AI model. Quantum scores come from the browser statevector run; they are a
+ranking signal and a record of the solver, not a forecast of views.
 
 ## What it deliberately does not do
 
@@ -440,6 +448,8 @@ api/social.js                     The relay: Facebook Page video, Instagram Reel
 api/blob-upload.js                Issues the Blob upload key to a caller holding the relay token
 src/lib/signals/analyze.ts        Bucketing, median/MAD z-score, peak + moment detection
 src/lib/signals/dimensions.ts     Five chat dimensions and viewer-state labels (heuristics)
+src/lib/quantum/dimension.ts      Quantum dimension: per-moment QAOA inclusion scores, QUBO weights
+src/lib/clips/quantumStamp.ts     Clip quantum stamp certificate (copy / download JSON)
 src/lib/signals/sentiment.ts      Explicit lexicon scorer (words + Twitch emotes)
 src/lib/kick/chat.ts              Kick public chat reader (polling, emote parsing, fallback helper)
 src/lib/signals/chatLog.ts        Chat-log import (timestamped, plain, JSON)

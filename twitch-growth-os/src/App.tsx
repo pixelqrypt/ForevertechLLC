@@ -439,8 +439,9 @@ function App() {
             mood, hype, curiosity and community spread. Clip studio rebuilds the clip set and
             captions automatically from each analysis, including compound clips that weave nearby
             moments together. Clip choice is a QUBO solved with QAOA on a browser statevector
-            simulator; the same circuit exports as OpenQASM 3, QUBO JSON and a Qiskit Python script
-            for your own local or IBM Quantum run. Live clipping hears loud moments and trigger words
+            simulator, which also gives every moment a quantum score and every clip plan a quantum
+            stamp; the same circuit exports as OpenQASM 3, QUBO JSON and a Qiskit Python script for
+            your own local or IBM Quantum run. Live clipping hears loud moments and trigger words
             in a screen capture, cuts clips on this device with FFmpeg, and burns the captions and
             top and bottom lines you choose. AutoClip &amp; Publish hears a recording on this device
             with the free Whisper speech model, writes captions and automatic titles from the words

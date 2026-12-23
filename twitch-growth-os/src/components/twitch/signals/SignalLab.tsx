@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import {
   Activity,
+  Atom,
   ClipboardCopy,
   Copy,
   ExternalLink,
@@ -594,6 +595,48 @@ export function SignalLab({
             </div>
           </Panel>
 
+          <Panel
+            title="Quantum dimension"
+            description="Each detected moment gets a QAOA inclusion score from a small statevector run in this browser."
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <Badge variant="secondary" className="gap-1">
+                  <Atom className="h-3 w-3" />
+                  {report.quantum.method === 'qaoa'
+                    ? `QAOA · ${report.quantum.qubits ?? 0} qubits · p=${report.quantum.layers ?? 1}`
+                    : report.quantum.method === 'exact'
+                      ? 'Exact search'
+                      : 'Classical fallback'}
+                </Badge>
+                <span className="text-muted-foreground">
+                  {report.quantum.selectedIds.length}/{report.quantum.variables} moments picked · energy{' '}
+                  {report.quantum.energy.toFixed(2)}
+                  {report.quantum.exactEnergy !== undefined && report.quantum.method === 'qaoa'
+                    ? ` · exact optimum ${report.quantum.exactEnergy.toFixed(2)}`
+                    : ''}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {report.moments.map((moment) => (
+                  <Badge
+                    key={moment.id}
+                    variant={moment.quantumSelected ? 'default' : 'outline'}
+                  >
+                    {formatOffset(moment.startMs)} · quantum{' '}
+                    {Math.round(moment.quantumScore * 100)}%
+                    {moment.quantumSelected ? ' · picked' : ''}
+                  </Badge>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Quantum score is the QAOA state’s probability that this moment’s bit is measured as 1. It is one
+                more ranking signal for clip choice. It is simulated in this browser, not run on IBM hardware, and
+                it does not predict views.
+              </p>
+            </div>
+          </Panel>
+
           <Panel title="Chat velocity" description={`Messages per ${bucketSeconds}s bucket, with the breakthrough score overlaid.`}>
             <div className="h-[260px] w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -651,7 +694,8 @@ export function SignalLab({
                           </CardTitle>
                           <CardDescription>
                             {moment.messages} messages · {moment.uniqueChatters} chatters ·{' '}
-                            {VIEWER_STATE_LABEL[moment.state]}
+                            {VIEWER_STATE_LABEL[moment.state]} · quantum{' '}
+                            {Math.round(moment.quantumScore * 100)}%
                           </CardDescription>
                         </div>
                         <div className="flex flex-col items-end gap-1">

@@ -33,12 +33,15 @@ import { runQaoa } from '@/lib/quantum/qaoa';
 import { toQasm3 } from '@/lib/quantum/qasm';
 import { toQiskitScript } from '@/lib/quantum/qiskit';
 import { planClips, plansToJson, plansToMarkdown } from '@/lib/clips/compose';
+import { quantumCertificate, quantumCertificateJson } from '@/lib/clips/quantumStamp';
+import { momentWeight, quantumScoresFor } from '@/lib/quantum/dimension';
 import { timestampUrl } from '@/lib/sources/url';
 import { studioEditorUrl } from '@/lib/youtube/api';
 import { createClip, getStream, HelixError } from '@/lib/twitch/helix';
 import { downloadText } from '@/lib/download';
 import type {
   ClipPlan,
+  Moment,
   QuantumSelection,
   SignalReport,
   TwitchCredentials,
@@ -120,7 +123,7 @@ export function ClipStudio({
             startMs: moment.startMs,
             endMs: moment.endMs,
             // Signals that are strong and likely to travel are worth more.
-            weight: 1 + 4 * moment.score + moment.trendScore / 100,
+            weight: momentWeight(moment),
           })),
           { maxClips: effectiveMaxClips, compoundGapMs: gapSeconds * 1_000 },
         );
@@ -131,7 +134,30 @@ export function ClipStudio({
           seed: Number(seed) || 42,
         });
 
-        const subsetReport: SignalReport = { ...report, moments: candidates };
+        const nextScores = quantumScoresFor(candidates.length, nextSelection);
+        const stampedCandidates: Moment[] = candidates.map((moment, index) => ({
+          ...moment,
+          quantumScore: nextScores[index],
+          quantumSelected: nextSelection.selected.includes(index),
+        }));
+        const subsetReport: SignalReport = {
+          ...report,
+          moments: stampedCandidates,
+          quantum: {
+            selectedIds: nextSelection.selected
+              .map((index) => candidates[index]?.id)
+              .filter((id): id is string => Boolean(id)),
+            method: nextSelection.method,
+            variables: nextSelection.variables,
+            qubits: nextSelection.qubits,
+            layers: nextSelection.layers,
+            energy: nextSelection.energy,
+            exactEnergy: nextSelection.exactEnergy,
+            bitstring: nextSelection.bitstring,
+            elapsedMs: nextSelection.elapsedMs,
+            seed: nextSelection.seed,
+          },
+        };
         const nextPlans = planClips(subsetReport, nextSelection, {
           channel: channel || credentials?.login,
           sessionTitle,
@@ -296,7 +322,7 @@ export function ClipStudio({
     <div className="space-y-6">
       <SectionHeading
         title="Clip studio"
-        description="Auto-builds the clip set and captions as soon as Signals finds moments: a QUBO solved by QAOA picks the moments, compounds nearby ones, and writes every caption from real chat."
+        description="Auto-builds the clip set and captions as soon as Signals finds moments: a QUBO solved by QAOA picks the moments, compounds nearby ones, writes every caption from real chat, and stamps every plan with its quantum score."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Atom className="h-3 w-3" />
@@ -397,8 +423,9 @@ export function ClipStudio({
                 ) : null}
                 <RealityNote>
                   QAOA is simulated with a statevector on {selection.qubits ?? 0} qubits in this browser — there is
-                  no quantum hardware behind a static site. The circuit is Qiskit-compatible: export it below and
-                  run the identical problem on IBM Quantum.
+                  no quantum hardware behind a static site. Each moment’s quantum score is the QAOA probability
+                  that its bit measures as 1; every clip plan carries that stamp. The circuit is Qiskit-compatible:
+                  export it below and run the identical problem on IBM Quantum.
                 </RealityNote>
               </div>
             ) : (
@@ -539,6 +566,20 @@ export function ClipStudio({
               <Download className="h-4 w-4" />
               Download JSON
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                downloadText(
+                  'quantum-stamps.json',
+                  JSON.stringify(plans.map((plan) => quantumCertificate(plan)), null, 2),
+                  'application/json',
+                )
+              }
+            >
+              <Atom className="h-4 w-4" />
+              Download quantum stamps
+            </Button>
             {source?.kind === 'youtube' ? null : (
               <Button
                 size="sm"
@@ -574,6 +615,9 @@ export function ClipStudio({
                       <CardDescription>
                         {plan.durationS}s · {plan.segments.length} segment{plan.segments.length === 1 ? '' : 's'} ·
                         signal {(plan.score * 100).toFixed(0)}% · momentum {plan.trendScore}/100
+                        {plan.quantum
+                          ? ` · quantum ${Math.round(plan.quantum.score * 100)}%`
+                          : ''}
                       </CardDescription>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -588,6 +632,16 @@ export function ClipStudio({
                           Single
                         </Badge>
                       )}
+                      {plan.quantum ? (
+                        <Badge
+                          variant="outline"
+                          className="gap-1"
+                          title="QAOA inclusion probability for this clip’s moment(s) — simulated in this browser"
+                        >
+                          <Atom className="h-3 w-3" />
+                          Quantum {Math.round(plan.quantum.score * 100)}%
+                        </Badge>
+                      ) : null}
                       {plan.published ? (
                         <Badge variant="secondary" className="gap-1">
                           <UploadCloud className="h-3 w-3" />
@@ -644,6 +698,17 @@ export function ClipStudio({
                       <ClipboardCopy className="h-3.5 w-3.5" />
                       Copy caption
                     </Button>
+                    {plan.quantum ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => copy(quantumCertificateJson(plan), 'Quantum stamp')}
+                        title="Copy this clip’s quantum score, solver details and checksum as JSON"
+                      >
+                        <Atom className="h-3.5 w-3.5" />
+                        Copy quantum stamp
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -729,7 +794,8 @@ export function ClipStudio({
             Twitch’s clip API clips the broadcast at the moment you call it — it cannot reach a timestamp from an
             hour ago. YouTube has no public clip or trim API at all, which is why a YouTube plan links to the exact
             second and to Studio instead. Compound plans are a cut list: the app writes the timestamps and caption,
-            your editor does the stitching.
+            your editor does the stitching. Every plan’s quantum stamp records the QAOA inclusion score, qubits,
+            energy and checksum from this browser simulation; it is a ranking signal, not a view forecast.
           </RealityNote>
         </>
       ) : (

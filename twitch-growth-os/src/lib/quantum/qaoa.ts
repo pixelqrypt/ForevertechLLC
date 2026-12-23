@@ -134,7 +134,17 @@ export function runQaoa(problem: QuboProblem, options: QaoaOptions = {}): Quantu
   const random = mulberry32(options.seed ?? 0x5eed);
 
   if (problem.n === 0) {
-    return { selected: [], energy: 0, method: 'qaoa', variables: 0, elapsedMs: 0, qubits: 0, layers };
+    return {
+      selected: [],
+      energy: 0,
+      method: 'qaoa',
+      variables: 0,
+      elapsedMs: 0,
+      qubits: 0,
+      layers,
+      marginals: [],
+      seed: options.seed,
+    };
   }
 
   if (problem.n > maxQubits) {
@@ -166,6 +176,18 @@ export function runQaoa(problem: QuboProblem, options: QaoaOptions = {}): Quantu
   }
 
   const probs = bestProbs ?? probabilities(initialState(problem.n));
+
+  // Quantum dimension: how much probability the QAOA state puts on each
+  // moment's qubit being measured as 1. This is a property of the statevector
+  // distribution at the chosen angles, not a heuristic score.
+  const marginals = Array.from({ length: problem.n }, (_, qubit) => {
+    let included = 0;
+    for (let basis = 0; basis < probs.length; basis += 1) {
+      if (basis & (1 << qubit)) included += probs[basis];
+    }
+    return Math.min(1, Math.max(0, included));
+  });
+
   const mostLikely = probs.reduce(
     (best, value, index) => (value > probs[best] ? index : best),
     0,
@@ -213,6 +235,8 @@ export function runQaoa(problem: QuboProblem, options: QaoaOptions = {}): Quantu
       beta: bestBeta,
       exactEnergy: exact.energy,
       bitstring: exact.bitstring,
+      marginals,
+      seed: options.seed,
     };
   }
 
@@ -228,6 +252,8 @@ export function runQaoa(problem: QuboProblem, options: QaoaOptions = {}): Quantu
     beta: bestBeta,
     bitstring: sampledBest.toString(2).padStart(problem.n, '0'),
     exactEnergy: exact?.energy,
+    marginals,
+    seed: options.seed,
   };
 }
 
@@ -338,12 +364,15 @@ function classicalSolve(problem: QuboProblem, started: number): QuantumSelection
     }
   }
 
+  const selected = bitsToIndices(bits);
+  const selectedSet = new Set(selected);
   return {
-    selected: bitsToIndices(bits),
+    selected,
     energy: bestEnergy,
     method: 'classical',
     variables: problem.n,
     elapsedMs: performance.now() - started,
+    marginals: Array.from({ length: problem.n }, (_, index) => (selectedSet.has(index) ? 1 : 0)),
   };
 }
 

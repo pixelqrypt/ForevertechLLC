@@ -7,6 +7,7 @@ import type {
   SignalReport,
   ChatMessage,
   ChatDimensions,
+  QuantumSummary,
 } from '@/types/twitch-growth';
 import { extractEmotes, scoreText } from './sentiment';
 import {
@@ -15,6 +16,7 @@ import {
   countViewerStates,
   dimensionsOfMessages,
 } from './dimensions';
+import { quantumScoresFor, solveMomentSet } from '@/lib/quantum/dimension';
 
 const DEFAULTS = {
   bucketMs: 5_000,
@@ -288,9 +290,49 @@ export function analyzeChat(
       reasons,
       state,
       dimensions: windowDimensions,
+      quantumScore: 0,
+      quantumSelected: false,
       bucketIndex: peak.index,
     };
   });
+
+  /* ---------------- quantum dimension ---------------- */
+
+  const quantumPass = moments.length > 0 ? solveMomentSet(moments) : null;
+  if (quantumPass) {
+    const scores = quantumScoresFor(moments.length, quantumPass.selection);
+    const selectedSet = new Set(quantumPass.selection.selected);
+    for (let index = 0; index < moments.length; index += 1) {
+      moments[index] = {
+        ...moments[index],
+        quantumScore: scores[index],
+        quantumSelected: selectedSet.has(index),
+      };
+    }
+  }
+
+  const quantum: QuantumSummary = quantumPass
+    ? {
+        selectedIds: quantumPass.selection.selected
+          .map((index) => moments[index]?.id)
+          .filter((id): id is string => Boolean(id)),
+        method: quantumPass.selection.method,
+        variables: quantumPass.selection.variables,
+        qubits: quantumPass.selection.qubits,
+        layers: quantumPass.selection.layers,
+        energy: quantumPass.selection.energy,
+        exactEnergy: quantumPass.selection.exactEnergy,
+        bitstring: quantumPass.selection.bitstring,
+        elapsedMs: quantumPass.selection.elapsedMs,
+        seed: quantumPass.selection.seed,
+      }
+    : {
+        selectedIds: [],
+        method: 'qaoa',
+        variables: 0,
+        energy: 0,
+        elapsedMs: 0,
+      };
 
   const topEmotes: EmoteTally[] = [...globalEmotes.entries()]
     .map(([name, count]) => ({ name, count }))
@@ -316,6 +358,7 @@ export function analyzeChat(
     dimensions,
     dominantState: classifyViewerState(dimensions),
     stateCounts,
+    quantum,
     topEmotes,
     peakMessagesPerMinute,
   };
