@@ -1,0 +1,80 @@
+:root {
+  --bg: #0b0a0f;
+  --ink: #f7f4f2;
+  --muted: #b9b2b9;
+  --line: rgba(255, 255, 255, 0.1);
+  --accent: #ff4a33;
+  --accent-hot: #ff7a59;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.config {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 28px 24px 32px;
+  background:
+    radial-gradient(90% 60% at 100% 0%, rgba(255, 74, 51, 0.18), rgba(255, 74, 51, 0) 60%),
+    var(--bg);
+  min-height: 100vh;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle at 35% 28%, var(--accent-hot), var(--accent) 52%, #861309 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.16) inset,
+    0 0 22px rgba(255, 74, 51, 0.45);
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--accent-hot);
+}
+
+h1 {
+  margin: 2px 0 0;
+  font-size: 26px;
+  line-height: 1;
+}
+
+.lead {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}

@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PixelClip Boost — Privacy Policy</title>
+    <meta
+      name="description"
+      content="Privacy Policy for the PixelClip Boost Twitch Extension."
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17141c;
+        --muted: #5d5764;
+        --line: #e6e1e8;
+        --accent: #d92c18;
+        --accent-soft: #fff1ed;
+        --bg: #fbfafc;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: Inter, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+        line-height: 1.6;
+      }
+      .page {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 32px 20px 48px;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink);
+        font-weight: 800;
+        font-size: 18px;
+        text-decoration: none;
+      }
+      .dot {
+        display: inline-grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+        font-size: 15px;
+        line-height: 1;
+      }
+      .tag {
+        margin-left: auto;
+        padding: 4px 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .eyebrow {
+        margin: 28px 0 4px;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(28px, 5vw, 38px);
+        line-height: 1.12;
+        letter-spacing: -0.02em;
+      }
+      .updated {
+        margin: 8px 0 26px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      h2 {
+        margin: 28px 0 8px;
+        font-size: 19px;
+        line-height: 1.25;
+      }
+      p,
+      li {
+        font-size: 15px;
+      }
+      p {
+        margin: 0 0 12px;
+      }
+      ul {
+        margin: 0 0 12px;
+        padding-left: 22px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 2px;
+      }
+      .note {
+        margin: 0 0 22px;
+        padding: 12px 14px;
+        background: var(--accent-soft);
+        border: 1px solid #ffd4ca;
+        border-radius: 10px;
+        font-size: 14px;
+      }
+      footer {
+        margin-top: 36px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer a {
+        margin-right: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="top">
+        <a class="brand" href="https://www.pixelclip.tech/">
+          <span class="dot" aria-hidden="true">P</span>
+          PixelClip
+        </a>
+        <span class="tag">Twitch Extension · PixelClip Boost</span>
+      </header>
+
+      <article>
+        <p class="eyebrow">PixelClip Boost</p>
+        <h1>Privacy Policy</h1>
+        <p class="updated">Last updated: 23 December 2026</p>
+
+        <p class="note">
+          <strong>In short:</strong> the PixelClip Boost Twitch Extension does not collect, store,
+          or send your personal data to us.
+        </p>
+
+        <h2>1. What Boost sends to us</h2>
+        <p>
+          Nothing. Boost is a set of static files served by Twitch’s Extension CDN. It has no
+          PixelClip server, no cookies, no analytics, no ads, and it makes no requests to our
+          servers or to other third parties.
+        </p>
+
+        <h2>2. What Twitch provides to the Extension</h2>
+        <p>
+          Boost runs inside Twitch’s Extension Helper, which is Twitch’s own code loaded from
+          <code>extension-files.twitch.tv</code>. The helper gives the Extension:
+        </p>
+        <ul>
+          <li>whether Bits in Extensions is turned on for the current channel;</li>
+          <li>the list of Bits products in the catalog (SKU, display name, and Bits amount);</li>
+          <li>
+            when a Bits transaction completes: the product, transaction ID, the viewer’s display
+            name, and whether the current viewer started it;
+          </li>
+          <li>the viewer’s Bits balance dialog, when a viewer hovers over or focuses a button.</li>
+        </ul>
+        <p>
+          Boost uses these details only on the page, to show the boost animation and the session
+          count. They stay in the page’s memory and are gone when the panel closes or the page
+          reloads. We do not store or send them anywhere.
+        </p>
+
+        <h2>3. Twitch’s handling of data</h2>
+        <p>
+          Twitch processes Bits transactions, account data, and Extension use under Twitch’s own
+          <a href="https://www.twitch.tv/p/legal/privacy-policy/" rel="noreferrer noopener">
+            Privacy Policy</a
+          >
+          and
+          <a href="https://www.twitch.tv/p/legal/terms-of-service/" rel="noreferrer noopener">
+            Terms of Service</a
+          >. We do not control Twitch’s processing.
+        </p>
+
+        <h2>4. Storage on your device</h2>
+        <p>
+          Boost does not use cookies, localStorage, or IndexedDB. The boost count lives only in
+          memory while the panel is open.
+        </p>
+
+        <h2>5. Children</h2>
+        <p>
+          Boost is not directed at children under 13, or under the minimum age for Twitch in their
+          country. It does not knowingly collect personal data from anyone.
+        </p>
+
+        <h2>6. Security</h2>
+        <p>
+          Because Boost stores and sends no data to us, there is no PixelClip server or database
+          that holds your data. Data handled inside Twitch’s platform is protected by Twitch’s
+          security.
+        </p>
+
+        <h2>7. Changes to this policy</h2>
+        <p>
+          We may update this policy; when we do, the date above will change. The current version is
+          always on this page.
+        </p>
+
+        <h2>8. Contact</h2>
+        <p>
+          Questions about this policy? Open an issue at
+          <a
+            href="https://github.com/pixelqrypt/social-command-center/issues"
+            rel="noreferrer noopener"
+            >github.com/pixelqrypt/social-command-center/issues</a
+          >.
+        </p>
+      </article>
+
+      <footer>
+        <a href="terms.html">Terms of Service</a>
+        <a href="https://www.pixelclip.tech/">PixelClip</a>
+        <span>© 2026 PixelClip</span>
+      </footer>
+    </div>
+  </body>
+</html>
