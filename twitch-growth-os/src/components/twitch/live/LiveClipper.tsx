@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AppWindow,
+  Camera,
   CheckCircle2,
   Download,
   Film,
@@ -84,22 +85,28 @@ import { toast } from 'sonner';
 import { RealityNote, SectionHeading } from '../shared/shared';
 import { TitleAndPostCard } from '../shared/TitleAndPostCard';
 
+// WebM works in Chrome, Edge, Firefox and Android. The MP4 fallback lets
+// iPhone Safari record its own camera.
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
   'video/webm',
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4',
 ];
 
 /** What the picker should suggest first; every browser still shows the full list. */
-type CaptureSurface = 'screen' | 'browser' | 'window';
+type ScreenSurface = 'screen' | 'browser' | 'window';
+type CaptureSurface = ScreenSurface | 'camera';
 
 const SURFACE_LABELS: Record<CaptureSurface, string> = {
   screen: 'entire screen',
   browser: 'browser window',
   window: 'app window',
+  camera: 'camera / phone',
 };
 
-const DISPLAY_SURFACE: Record<CaptureSurface, 'monitor' | 'browser' | 'window'> = {
+const DISPLAY_SURFACE: Record<ScreenSurface, 'monitor' | 'browser' | 'window'> = {
   screen: 'monitor',
   browser: 'browser',
   window: 'window',
@@ -145,6 +152,11 @@ const LIVE_CUT_FPS = 30;
 /** Uncut length of the captured window, for the fallback file. */
 function rawSeconds(cut: QueuedCut): number {
   return Math.max(1, Math.round((cut.capturedAtMs - cut.segmentStartMs) / 1000));
+}
+
+/** File extension of the raw recording: MP4 on iPhone Safari, WebM elsewhere. */
+function rawExt(blob: Blob): string {
+  return blob.type.includes('mp4') ? 'mp4' : 'webm';
 }
 
 /** What the cut is doing, in words the panel can show next to the timer. */
@@ -231,7 +243,12 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [clipSeconds, setClipSeconds] = useState(30);
   const [aspect, setAspect] = useLocalStorage<AspectChoice>('tgos.live.aspect.v1', 'vertical');
   const [surface, setSurface] = useState<CaptureSurface | null>(null);
-  const [audioSource, setAudioSource] = useState<'screen' | 'mic' | 'both' | null>(null);
+  const [cameraFacing, setCameraFacing] = useLocalStorage<'user' | 'environment'>(
+    'tgos.live.camera-facing.v1',
+    'user',
+  );
+  const [audioSource, setAudioSource] = useState<'screen' | 'camera' | 'mic' | 'both' | null>(null);
+  const previewRef = useRef<HTMLVideoElement | null>(null);
   const [micBusy, setMicBusy] = useState(false);
   const [level, setLevel] = useState(0);
   const [peakDb, setPeakDb] = useState(-100);
@@ -430,7 +447,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       tickerRef.current?.nudge();
     };
     recorder.onerror = () => {
-      setError('The screen recorder stopped. Press Start again to keep clipping.');
+      setError('The recorder stopped. Press Start again to keep clipping.');
     };
     recorder.start(CHUNK_MS);
     recorderRef.current = recorder;
@@ -678,9 +695,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         await finishCut(
           cut,
           cut.raw,
-          'webm',
+          rawExt(cut.raw),
           rawSeconds(cut),
-          'This browser cannot crop video, so this is the uncut WebM recording.',
+          'This browser cannot crop video, so this is the uncut recording.',
         );
         return;
       }
@@ -756,7 +773,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         await finishCut(
           cut,
           cut.raw,
-          'webm',
+          rawExt(cut.raw),
           rawSeconds(cut),
           `The crop failed${reason}. This is the uncut recording.`,
         );
@@ -773,7 +790,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       const handed = finishCut(
         cut,
         cut.raw,
-        'webm',
+        rawExt(cut.raw),
         rawSeconds(cut),
         'You asked for it straight away, so this is the uncut recording — the crop was skipped.',
       );
@@ -830,7 +847,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
           const handed = finishCut(
             cut,
             cut.raw,
-            'webm',
+            rawExt(cut.raw),
             rawSeconds(cut),
             `The cut stopped moving for ${Math.round(limit / 1_000)} s, so this is the uncut recording. Press Clip again for the cropped version — the engine reloads on this device first.`,
           );
@@ -880,13 +897,14 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         );
         return;
       }
+      const rawType = optionsRef.current?.mimeType || chunksRef.current[0]?.type || 'video/webm';
       queueRef.current.push({
         id: uid(),
         requestedAt: capturedAtMs,
         reason,
         startMs: window.startMs,
         endMs: window.endMs,
-        raw: new Blob(chunksRef.current, { type: 'video/webm' }),
+        raw: new Blob(chunksRef.current, { type: rawType }),
         segmentStartMs: segmentStartRef.current,
         capturedAtMs,
         status: 'queued',
@@ -1022,9 +1040,17 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     async (surfaceChoice: CaptureSurface) => {
     setError('');
     setAudioWarning('');
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+    const isCamera = surfaceChoice === 'camera';
+    if (isCamera) {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setError(
+          'This browser cannot open a camera. Use a current browser and allow camera access, or capture a screen on a computer.',
+        );
+        return;
+      }
+    } else if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
       setError(
-        'This browser cannot capture a screen. Chrome, Edge or Firefox on a computer can — a phone browser cannot.',
+        'This browser cannot capture a screen. Chrome, Edge or Firefox on a computer can — use Camera / phone on a phone instead.',
       );
       return;
     }
@@ -1036,20 +1062,49 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     setStatus('starting');
     warmEngine();
     try {
-      // `displaySurface` only biases which tab of the picker opens; the browser
-      // still shows screen, window and tab, so nothing is hidden from the user.
-      const constraints = {
-        video: { frameRate: 30, displaySurface: DISPLAY_SURFACE[surfaceChoice] },
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        // Ask every Chromium browser, Opera included, to offer the audio of
-        // the shared screen or window when its picker can do that.
-        systemAudio: 'include',
-        windowAudio: 'system',
-        monitorTypeSurfaces: 'include',
-        surfaceSwitching: 'include',
-        selfBrowserSurface: 'include',
-      } as unknown as DisplayMediaStreamOptions;
-      const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+      let stream: MediaStream;
+      if (isCamera) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              frameRate: { ideal: 30 },
+              facingMode: { ideal: cameraFacing },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch (first) {
+          // A computer may have a camera but no microphone. Keep the video.
+          if (
+            first instanceof Error &&
+            (first.name === 'NotFoundError' ||
+              first.name === 'NotReadableError' ||
+              first.name === 'OverconstrainedError')
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: cameraFacing } },
+            });
+          } else {
+            throw first;
+          }
+        }
+      } else {
+        // `displaySurface` only biases which tab of the picker opens; the browser
+        // still shows screen, window and tab, so nothing is hidden from the user.
+        const constraints = {
+          video: { frameRate: 30, displaySurface: DISPLAY_SURFACE[surfaceChoice] },
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          // Ask every Chromium browser, Opera included, to offer the audio of
+          // the shared screen or window when its picker can do that.
+          systemAudio: 'include',
+          windowAudio: 'system',
+          monitorTypeSurfaces: 'include',
+          surfaceSwitching: 'include',
+          selfBrowserSurface: 'include',
+        } as unknown as DisplayMediaStreamOptions;
+        stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+      }
       streamRef.current = stream;
       setSurface(surfaceChoice);
       stream.getVideoTracks()[0]?.addEventListener('ended', () => stopCapture());
@@ -1061,10 +1116,12 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         ...(mimeType ? { mimeType } : {}),
       };
 
-      const hasScreenAudio = wireAnalyser(stream);
-      setAudioSource(hasScreenAudio ? 'screen' : null);
-      if (!hasScreenAudio) {
-        setAudioWarning('');
+      const hasStreamAudio = wireAnalyser(stream);
+      setAudioSource(hasStreamAudio ? (isCamera ? 'camera' : 'screen') : null);
+      if (!hasStreamAudio) {
+        setAudioWarning(
+          isCamera ? 'The camera gave no audio. Add your microphone below to record sound.' : '',
+        );
       }
 
       detectorRef.current.reset();
@@ -1128,16 +1185,27 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       setStatus('live');
     } catch (caught) {
       setStatus('idle');
+      const name = caught instanceof Error ? caught.name : '';
       setError(
-        caught instanceof Error && caught.name === 'NotAllowedError'
-          ? 'Screen capture was cancelled or blocked. Press Start and pick the game window when the browser asks.'
-          : caught instanceof Error && caught.message
-            ? caught.message
-            : 'The capture did not start.',
+        isCamera
+          ? name === 'NotAllowedError'
+            ? 'Camera permission was refused. Allow camera and microphone for this site, then press Camera / phone again.'
+            : name === 'NotFoundError'
+              ? 'No camera was found on this device.'
+              : name === 'NotReadableError'
+                ? 'The camera is busy in another app. Close it and try again.'
+                : caught instanceof Error && caught.message
+                  ? caught.message
+                  : 'The camera did not start.'
+          : name === 'NotAllowedError'
+            ? 'Screen capture was cancelled or blocked. Press Start and pick the game window when the browser asks.'
+            : caught instanceof Error && caught.message
+              ? caught.message
+              : 'The capture did not start.',
       );
     }
     },
-    [beginSegment, handleMoment, rotateSegment, stopCapture, warmEngine, wireAnalyser],
+    [beginSegment, cameraFacing, handleMoment, rotateSegment, stopCapture, warmEngine, wireAnalyser],
   );
 
   useEffect(
@@ -1201,7 +1269,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       toast.success(
         wired
           ? mixing
-            ? 'Microphone added — clips now mix the shared audio and your microphone.'
+            ? `Microphone added — clips now mix ${surface === 'camera' ? 'the camera audio' : 'the shared audio'} and your microphone.`
             : 'Microphone added — clips now include it and loud moments use it.'
           : 'The microphone returned no audio the browser can analyse.',
       );
@@ -1301,11 +1369,23 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
 
   const live = status === 'live';
 
+  // Show the camera picture while it records, so the framing is visible.
+  useEffect(() => {
+    const video = previewRef.current;
+    if (!video) return;
+    if (live && surface === 'camera' && streamRef.current) {
+      if (video.srcObject !== streamRef.current) video.srcObject = streamRef.current;
+      void video.play().catch(() => undefined);
+    } else {
+      video.srcObject = null;
+    }
+  }, [live, surface, audioSource]);
+
   return (
     <div className="space-y-6">
       <SectionHeading
         title="Live clipping"
-        description="Clip as you play: share the game window once. Loud moments and trigger words become clips with captions and your own title lines while the stream is still running."
+        description="Clip as you play: share the game window or use your camera or phone once. Loud moments and trigger words become clips with captions and your own title lines while the stream is still running."
         actions={
           <Badge variant="outline" className="gap-1.5">
             <Radio className="h-3 w-3" />
@@ -1323,8 +1403,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                 1 · What to capture
               </CardTitle>
               <CardDescription>
-                A whole screen, a browser window or an app window — recorded by the browser, on this
-                device. Nothing is pulled from a stream URL.
+                A whole screen, a browser window, an app window, or your camera or phone — recorded
+                by the browser, on this device. Nothing is pulled from a stream URL. On a phone, open
+                this page in the phone browser and press Camera / phone.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1338,7 +1419,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                     {surface ? SURFACE_LABELS[surface] : 'capture'}
                   </Badge>
                   <Badge variant={audioSource ? 'secondary' : 'outline'} className="gap-1.5">
-                    {audioSource === 'mic' ? (
+                    {audioSource === 'mic' || audioSource === 'camera' ? (
                       <Mic className="h-3 w-3" />
                     ) : audioSource === 'screen' || audioSource === 'both' ? (
                       <Volume2 className="h-3 w-3" />
@@ -1349,9 +1430,13 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                       ? 'microphone'
                       : audioSource === 'screen'
                         ? 'shared audio'
-                        : audioSource === 'both'
-                          ? 'shared audio + microphone'
-                          : 'no audio'}
+                        : audioSource === 'camera'
+                          ? 'camera audio'
+                          : audioSource === 'both'
+                            ? surface === 'camera'
+                              ? 'camera audio + microphone'
+                              : 'shared audio + microphone'
+                            : 'no audio'}
                   </Badge>
                   <Badge variant="outline" className="gap-1.5 tabular-nums">
                     {elapsedLabel(elapsed)}
@@ -1359,7 +1444,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                     <Button
                       size="lg"
                       onClick={() => void startCapture('screen')}
@@ -1398,27 +1483,75 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                       )}
                       App window
                     </Button>
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      onClick={() => void startCapture('camera')}
+                      disabled={status === 'starting'}
+                    >
+                      {status === 'starting' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Camera className="h-4 w-4" />
+                      )}
+                      Camera / phone
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>Camera facing:</span>
+                    {(
+                      [
+                        ['user', 'Front'],
+                        ['environment', 'Back'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <Button
+                        key={value}
+                        size="sm"
+                        variant={cameraFacing === value ? 'default' : 'outline'}
+                        className="h-7 px-2 text-xs"
+                        aria-pressed={cameraFacing === value}
+                        onClick={() => setCameraFacing(value)}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                    <span>Used by Camera / phone. The browser picks the closest match.</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Each button opens the browser’s own picker with that choice pre-selected; the
-                    full list is still there, so you can change your mind. To clip an OBS scene,
+                    Each screen button opens the browser’s own picker with that choice pre-selected;
+                    the full list is still there, so you can change your mind. To clip an OBS scene,
                     capture the OBS preview or a projector window under <strong>App window</strong>.
+                    On a phone, press <strong>Camera / phone</strong> and allow camera and microphone.
+                    The phone records its own clips on that phone; it does not send the camera to
+                    another device.
                   </p>
                 </div>
               )}
 
+              {live && surface === 'camera' ? (
+                <video
+                  ref={previewRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  className="max-h-72 w-full rounded-md border bg-black object-contain"
+                />
+              ) : null}
+
               <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-                <li>Pick a source and confirm it in the browser’s picker.</li>
+                <li>Pick a source and allow the permission the browser asks for.</li>
                 <li>
-                  Turn on <strong>Share audio</strong> or <strong>Share system audio</strong> when
-                  the picker offers it. In Opera, a shared tab offers the video audio; a window or
-                  whole screen only has audio when Opera shows that tick box. If no audio arrives,
-                  start over and pick the tab that plays the video, or add your microphone below.
+                  For screen captures, turn on <strong>Share audio</strong> or{' '}
+                  <strong>Share system audio</strong> when the picker offers it; otherwise add your
+                  microphone below. A camera records its own microphone. If no sound arrives, add
+                  your microphone below.
                 </li>
                 <li>
-                  Switch to your game, or to another tab here in PixelClip — the capture keeps
-                  running. Only <strong>Stop</strong>, closing this page, or the browser’s own “Stop
-                  sharing” ends it.
+                  Screen capture keeps running when you switch tabs. A camera records while this
+                  page stays open, so on a phone keep this page in front. Only{' '}
+                  <strong>Stop</strong>, closing this page, or the browser’s own stop control ends
+                  it.
                 </li>
               </ol>
 
@@ -1427,10 +1560,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                   <p className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      No audio came with this share, so loud moments cannot be found yet. Press
-                      Start over, pick the tab or screen that plays the video, and tick “Share
-                      audio” or “Share system audio” in Opera’s picker. If Opera gives no audio for
-                      that window, use your microphone here.
+                      {surface === 'camera'
+                        ? 'The camera gave no audio, so loud moments cannot be found yet. Add your microphone below to record sound; “Clip the last 30s” still works.'
+                        : 'No audio came with this share, so loud moments cannot be found yet. Press Start over, pick the tab or screen that plays the video, and tick “Share audio” or “Share system audio” in Opera’s picker. If Opera gives no audio for that window, use your microphone here.'}
                     </span>
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -1458,11 +1590,12 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                 </div>
               ) : null}
 
-              {live && audioSource === 'screen' ? (
+              {live && (audioSource === 'screen' || audioSource === 'camera') ? (
                 <div className="space-y-1.5 rounded-md border px-3 py-2 text-xs">
                   <p>
-                    Shared audio is being recorded. Add your microphone to mix your voice into the
-                    same clip as the video audio.
+                    {audioSource === 'camera'
+                      ? 'Camera audio is being recorded. Add another microphone to mix a second voice into the same clip.'
+                      : 'Shared audio is being recorded. Add your microphone to mix your voice into the same clip as the video audio.'}
                   </p>
                   <Button
                     size="sm"
@@ -1482,8 +1615,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
 
               {live && audioSource === 'mic' ? (
                 <p className="text-[11px] text-muted-foreground">
-                  Clips use only your microphone. Stop and start over to share the video’s own audio
-                  when your browser offers it.
+                  {surface === 'camera'
+                    ? 'Clips use only your microphone; the camera gave no audio.'
+                    : 'Clips use only your microphone. Stop and start over to share the video’s own audio when your browser offers it.'}
                 </p>
               ) : null}
 

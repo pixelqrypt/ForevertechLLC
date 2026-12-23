@@ -149,11 +149,13 @@ function Terms() {
       <Section n="1" title="What PixelClip does">
         <P>
           PixelClip at pixelclip.tech reads Twitch and YouTube chat to find moments where the room
-          reacted. It can hear a live screen capture for loud moments and trigger words, cut clips
-          on this device with FFmpeg, write captions and automatic titles on this device, let you
-          type your own title and caption lines, and send finished clips to accounts you connect.
-          It can also link your Twitch, Kick and Google (YouTube) channels, convert videos to MP4,
-          and keep stream plans, ideas, polls and tracked links in your browser.
+          reacted, and its all-channels feed reads several Twitch and Kick chats together, plus your
+          YouTube live chat when signed in. It can hear a live screen capture or your camera or
+          phone for loud moments and trigger words, cut clips on this device with FFmpeg, write
+          captions and automatic titles on this device, let you type your own title and caption
+          lines, and send finished clips to accounts you connect. It can also link your Twitch, Kick
+          and Google (YouTube) channels, convert videos to MP4, and keep stream plans, ideas, polls
+          and tracked links in your browser.
         </P>
       </Section>
 
@@ -614,7 +616,7 @@ function AiHelp() {
             'Word listening in the Live tab checks for your trigger words. It does not write text for you.',
             'Chat analysis scores five text signals — hype, positive mood, negative mood, curiosity and community spread — with simple counting and a fixed word list. Viewer-state labels come from those numbers. It does not invent chat and is a shortlist, not a prediction of trends.',
             'Clip selection with QAOA is a math method for choosing a good set of moments. It is not an AI model. Each moment also gets a quantum score — the QAOA probability that its bit measures as 1 — and each clip plan carries a quantum stamp with the score, solver details and a checksum. The same problem exports as OpenQASM 3 and a Qiskit Python script for your own local or IBM Quantum run; this site holds no IBM credentials, does not submit hardware jobs itself, and the quantum score is a ranking signal, not a view forecast.',
-            'Signals reads public chat text from Twitch, Kick and YouTube (YouTube needs your own sign-in). Kick capture polls recent public messages and keeps only messages that arrive after you start.',
+            'Signals reads public chat text from Twitch, Kick and YouTube (YouTube needs your own sign-in). Kick capture polls recent public messages and keeps only messages that arrive after you start. The all-channels feed combines several Twitch and Kick chats, plus your YouTube live chat, and is read-only: it does not send chat messages.',
             'Auto-send pacing and “learning” count your past sends from this browser. There is no model behind them.',
           ]}
         />

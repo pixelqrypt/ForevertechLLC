@@ -61,6 +61,7 @@ import {
 import { findLiveBroadcast, YouTubeError } from '@/lib/youtube/api';
 import { toast } from 'sonner';
 import { Panel, RealityNote, SectionHeading, Stat } from '../shared/shared';
+import { AllChannelsFeed } from './AllChannelsFeed';
 
 interface SignalLabProps {
   engine: SignalEngine;
@@ -241,6 +242,8 @@ export function SignalLab({
           </Badge>
         }
       />
+
+      <AllChannelsFeed youtubeCredentials={youtubeCredentials} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

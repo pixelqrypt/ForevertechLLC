@@ -20,12 +20,12 @@ Design doc: [`docs/superpowers/specs/2026-07-26-twitch-growth-os-design.md`](doc
 | Surface        | Real behaviour                                                                                                                    |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | **Live**       | Session lifecycle, run-of-show agenda, prompt deck, CTA quick-launch with tracked links, notes, event timeline.                     |
-| **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), Kick public recent-chat polling, YouTube live-chat polling (OAuth), chat-log import, z-score detection, five chat dimensions and heuristic viewer-state labels. |
+| **Signals**    | Live Twitch IRC capture over WebSocket (no token needed), Kick public recent-chat polling, YouTube live-chat polling (OAuth), chat-log import, z-score detection, five chat dimensions and heuristic viewer-state labels. An all-channels feed watches several Twitch and Kick channels at once, plus your YouTube live chat when signed in (read-only: copy lines, filter, pause). |
 | **Sources**    | Add any video URL or local video file, probe duration/dimensions/thumbnail, play it, and seek to any clip timestamp.               |
 | **Convert**    | Paste a direct video link or pick a file, turn it into H.264/AAC MP4 in the browser, and optionally keep a copy on the app's server. |
 | **Clips**      | Auto-built single and compound clip plans with captions, QUBO build, QAOA statevector solve + exact cross-check, quantum stamp per clip (inclusion score, solver, checksum), one-click Twitch publish for live channels, timestamp deep links, OpenQASM 3 / QUBO JSON / Qiskit Python export. |
 | **AutoClip & Publish** | One press finds loud moments and cuts them, with platform presets, burned-in captions, one-click meme lines, generated sound effects and real FFmpeg renders — then posts to the connected accounts. |
-| **Live**       | Screen-capture clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect.      |
+| **Live**       | Screen-capture or camera/phone clipping while you play: rolling buffer, loud-moment detection, instant cut, one-button Twitch/YouTube connect. |
 | **Community**  | Idea intake, votes, duplicate merge, promotion into the backlog, polls with vote tallies and winners.                              |
 | **Funnel**     | CTA library, UTM campaign links attributed to session + prompt, launch history.                                                   |
 | **Ops**        | Backlog columns, priority from votes, GitHub issue links, deploy dashboards, session progress.                                     |
@@ -94,16 +94,20 @@ captions and posting then apply to it normally.
 
 ## Live clipping: cutting clips while you play
 
-The **Live** tab records a window you pick with the browser's own screen capture
-(`getDisplayMedia`), keeps a rolling buffer on the device, and cuts a clip when the captured
-audio gets loud. It is the same loudness rule AutoClip uses on a file, running while the stream
-is still going.
+The **Live** tab records a screen, app window or your camera/phone, keeps a rolling buffer on the
+device, and cuts a clip when the captured audio gets loud. It is the same loudness rule AutoClip
+uses on a file, running while the stream is still going.
 
-1. **Capture.** Three buttons choose which tab the browser's picker opens on: **Entire screen**
-   (`displaySurface: monitor`), **Browser window** (`browser`) and **App window** (`window`).
-   They are hints — the picker always shows the full list. To clip an OBS scene, pick the OBS
-   preview or a projector window under **App window**. A phone browser has no screen capture.
-   Turn on **Share audio** or **Share system audio** when it is offered. The page asks Chromium
+1. **Capture.** Three screen buttons choose which tab the browser's picker opens on: **Entire
+   screen** (`displaySurface: monitor`), **Browser window** (`browser`) and **App window**
+   (`window`). They are hints — the picker always shows the full list. To clip an OBS scene, pick
+   the OBS preview or a projector window under **App window**. **Camera / phone** uses
+   `getUserMedia` with the device's own camera and microphone (front/back choice), so opening
+   pixelclip.tech on a phone records with that phone's camera — no app or pair code, and the video
+   stays on that phone. iPhone Safari records MP4; the uncut fallback keeps the right extension.
+   A phone browser has no screen capture, so use Camera / phone there. A camera records only while
+   the page stays open and in front. Turn on **Share audio** or **Share system audio** when it is
+   offered for a screen capture. The page asks Chromium
    browsers, Opera included, for screen and window audio (`systemAudio: "include"` and
    `windowAudio: "system"`), but the browser still decides what it offers: Opera gives audio for a
    shared tab, and for a window or whole screen only when its picker shows the tick box. When no

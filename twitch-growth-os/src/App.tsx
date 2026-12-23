@@ -346,7 +346,13 @@ function App() {
             <LiveHostMode growth={growth} onNavigate={setTab} />
           </TabsContent>
 
-          <TabsContent value="signals" className="space-y-6">
+          {/* forceMount keeps the all-channels feed connected while another tab
+              is open. */}
+          <TabsContent
+            value="signals"
+            forceMount
+            className="space-y-6 data-[state=inactive]:hidden"
+          >
             <SignalLab
               engine={engine}
               credentials={growth.credentials}
@@ -441,9 +447,11 @@ function App() {
             moments together. Clip choice is a QUBO solved with QAOA on a browser statevector
             simulator, which also gives every moment a quantum score and every clip plan a quantum
             stamp; the same circuit exports as OpenQASM 3, QUBO JSON and a Qiskit Python script for
-            your own local or IBM Quantum run. Live clipping hears loud moments and trigger words
-            in a screen capture, cuts clips on this device with FFmpeg, and burns the captions and
-            top and bottom lines you choose. AutoClip &amp; Publish hears a recording on this device
+            your own local or IBM Quantum run. Signals also has an all-channels live feed that reads
+            Twitch and Kick chat together, plus your YouTube live chat when signed in. Live clipping
+            hears loud moments and trigger words in a screen capture or your camera or phone, cuts
+            clips on this device with FFmpeg, and burns the captions and top and bottom lines you
+            choose. AutoClip &amp; Publish hears a recording on this device
             with the free Whisper speech model, writes captions and automatic titles from the words
             said, and lets you type your own title and caption lines and your own post title and
             caption for every clip. Twitch clips are created live through Twitch's API, so each one
