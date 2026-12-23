@@ -36,6 +36,12 @@ import {
   terminateFFmpeg,
   type RenderStage,
 } from '@/lib/autoclip/ffmpeg';
+import {
+  CAMERA_LAYOUTS,
+  CAMERA_LAYOUT_KEY,
+  pickCameraRecorderMime,
+  type CameraLayout,
+} from '@/lib/autoclip/camera-overlay';
 import { hookFromCaption, sceneTitleFromCaption } from '@/lib/autoclip/plan';
 import { memeBottomReserve } from '@/lib/autoclip/meme';
 import { useManualLines } from '@/lib/autoclip/manual-lines';
@@ -178,6 +184,8 @@ interface QueuedCut {
   /** The recording as it stood when the moment was found. */
   raw: Blob;
   segmentStartMs: number;
+  /** Face camera recording for the floating overlay, when present. */
+  camera: { raw: Blob; startMs: number; layout: Exclude<CameraLayout, 'off'> } | null;
   capturedAtMs: number;
   status: 'queued' | 'cutting';
   progress: number;
@@ -274,6 +282,11 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const [keywordHits, setKeywordHits] = useState<{ at: number; keyword: string }[]>([]);
   // Subtitles are burned from the words the microphone heard, not from a guess.
   const [captionsOn, setCaptionsOn] = useLocalStorage('tgos.live.captions.v1', true);
+  const [cameraLayout, setCameraLayout] = useLocalStorage<CameraLayout>(CAMERA_LAYOUT_KEY, 'off');
+  const cameraLayoutRef = useRef<CameraLayout>(cameraLayout);
+  const [faceCameraOn, setFaceCameraOn] = useState(false);
+  const [faceBusy, setFaceBusy] = useState(false);
+  const [faceNote, setFaceNote] = useState('');
   // The same two optional text boxes as AutoClip step 5. Empty boxes keep the
   // automatic title and add no bottom line.
   const {
@@ -294,6 +307,13 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const optionsRef = useRef<MediaRecorderOptions | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const faceStreamRef = useRef<MediaStream | null>(null);
+  const facePreviewRef = useRef<HTMLVideoElement | null>(null);
+  const faceRecorderRef = useRef<MediaRecorder | null>(null);
+  const faceOptionsRef = useRef<MediaRecorderOptions | null>(null);
+  const faceChunksRef = useRef<Blob[]>([]);
+  const faceSegmentStartRef = useRef(0);
+  const faceRotatingRef = useRef(false);
   /** True while one recorder is stopping, so a second rotation cannot start two. */
   const rotatingRef = useRef(false);
   const segmentStartRef = useRef(0);
@@ -340,6 +360,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+  useEffect(() => {
+    cameraLayoutRef.current = cameraLayout;
+  }, [cameraLayout]);
   useEffect(() => {
     clipSecondsRef.current = clipSeconds;
   }, [clipSeconds]);
@@ -453,6 +476,67 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     recorderRef.current = recorder;
   }, []);
 
+  /** Start one face-camera recording segment, aligned with the main buffer. */
+  const startFaceSegment = useCallback(() => {
+    const stream = faceStreamRef.current;
+    const options = faceOptionsRef.current;
+    if (!stream || !options) return;
+    faceRotatingRef.current = false;
+    const parts: Blob[] = [];
+    faceChunksRef.current = parts;
+    faceSegmentStartRef.current = Date.now();
+    const recorder = new MediaRecorder(stream, options);
+    recorder.ondataavailable = (event) => {
+      if (!event.data.size) return;
+      if (faceChunksRef.current !== parts) return;
+      parts.push(event.data);
+    };
+    recorder.onerror = () => {
+      setFaceNote('The face camera recording stopped. Add the face camera again to keep the overlay.');
+    };
+    recorder.start(CHUNK_MS);
+    faceRecorderRef.current = recorder;
+  }, []);
+
+  const rotateFaceSegment = useCallback(() => {
+    if (!faceStreamRef.current || !faceRecorderRef.current) return;
+    if (faceRotatingRef.current) return;
+    const recorder = faceRecorderRef.current;
+    if (recorder.state === 'inactive') {
+      startFaceSegment();
+      return;
+    }
+    faceRotatingRef.current = true;
+    recorder.onstop = () => {
+      recorder.onstop = null;
+      if (faceStreamRef.current) startFaceSegment();
+    };
+    try {
+      recorder.stop();
+    } catch {
+      startFaceSegment();
+    }
+  }, [startFaceSegment]);
+
+  const stopFaceCamera = useCallback(() => {
+    faceRotatingRef.current = false;
+    const recorder = faceRecorderRef.current;
+    faceRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        recorder.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    faceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    faceStreamRef.current = null;
+    faceChunksRef.current = [];
+    setFaceCameraOn(false);
+  }, []);
+
   const rotateSegment = useCallback(() => {
     if (rotatingRef.current) return;
     const recorder = recorderRef.current;
@@ -461,6 +545,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       return;
     }
     rotatingRef.current = true;
+    // Rotate the face camera at the same time so its recording stays aligned.
+    rotateFaceSegment();
     recorder.onstop = () => {
       recorder.onstop = null;
       beginSegment();
@@ -470,7 +556,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     } catch {
       beginSegment();
     }
-  }, [beginSegment]);
+  }, [beginSegment, rotateFaceSegment]);
 
   const syncPending = useCallback(() => {
     setPending(
@@ -724,6 +810,13 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
               ? { top: manualMeme.top || hook, bottom: manualMeme.bottom }
               : null,
           brand,
+          camera: cut.camera
+            ? {
+                layout: cut.camera.layout,
+                source: cut.camera.raw,
+                startS: Math.max(0, (cut.startMs - cut.camera.startMs) / 1000),
+              }
+            : null,
           sound: null,
           cues: liveCues,
           buildCaptions:
@@ -898,6 +991,17 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         return;
       }
       const rawType = optionsRef.current?.mimeType || chunksRef.current[0]?.type || 'video/webm';
+      const layout = cameraLayoutRef.current;
+      const faceParts = faceChunksRef.current;
+      let camera: QueuedCut['camera'] = null;
+      if (layout !== 'off' && faceStreamRef.current && faceParts.length > 0) {
+        const faceType = faceOptionsRef.current?.mimeType || faceParts[0]?.type || 'video/webm';
+        camera = {
+          raw: new Blob(faceParts, { type: faceType }),
+          startMs: faceSegmentStartRef.current,
+          layout,
+        };
+      }
       queueRef.current.push({
         id: uid(),
         requestedAt: capturedAtMs,
@@ -906,6 +1010,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
         endMs: window.endMs,
         raw: new Blob(chunksRef.current, { type: rawType }),
         segmentStartMs: segmentStartRef.current,
+        camera,
         capturedAtMs,
         status: 'queued',
         progress: 0,
@@ -1006,6 +1111,8 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     if (context) void context.close().catch(() => undefined);
     detectorRef.current.reset();
     chunksRef.current = [];
+    stopFaceCamera();
+    setFaceNote('');
     setStatus('idle');
     setSurface(null);
     setAudioSource(null);
@@ -1013,7 +1120,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     setPeakDb(-100);
     setElapsed(0);
     setBuffered(0);
-  }, []);
+  }, [stopFaceCamera]);
 
   /** (Re)build the loudness analyser for a stream; false when it has no audio. */
   const wireAnalyser = useCallback((stream: MediaStream): boolean => {
@@ -1041,6 +1148,7 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     setError('');
     setAudioWarning('');
     const isCamera = surfaceChoice === 'camera';
+    if (isCamera && faceStreamRef.current) stopFaceCamera();
     if (isCamera) {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setError(
@@ -1182,6 +1290,9 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       void holdWakeLock();
 
       beginSegment();
+      if (surfaceChoice !== 'camera' && faceStreamRef.current && cameraLayoutRef.current !== 'off') {
+        startFaceSegment();
+      }
       setStatus('live');
     } catch (caught) {
       setStatus('idle');
@@ -1205,7 +1316,17 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       );
     }
     },
-    [beginSegment, cameraFacing, handleMoment, rotateSegment, stopCapture, warmEngine, wireAnalyser],
+    [
+      beginSegment,
+      cameraFacing,
+      handleMoment,
+      rotateSegment,
+      startFaceSegment,
+      stopCapture,
+      stopFaceCamera,
+      warmEngine,
+      wireAnalyser,
+    ],
   );
 
   useEffect(
@@ -1367,6 +1488,67 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
     );
   }
 
+  function chooseCameraLayout(next: CameraLayout) {
+    setCameraLayout(next);
+    if (next === 'off' && faceStreamRef.current) {
+      stopFaceCamera();
+      setFaceNote('');
+    }
+  }
+
+  /** Adds a second camera to a screen capture. It becomes the floating picture. */
+  async function toggleFaceCamera() {
+    if (faceCameraOn) {
+      stopFaceCamera();
+      setFaceNote('');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setFaceNote('This browser cannot open a camera for the overlay.');
+      return;
+    }
+    setFaceBusy(true);
+    setFaceNote('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          frameRate: { ideal: 24 },
+        },
+        audio: false,
+      });
+      faceStreamRef.current = stream;
+      const mimeType = pickCameraRecorderMime();
+      faceOptionsRef.current = {
+        videoBitsPerSecond: 900_000,
+        ...(mimeType ? { mimeType } : {}),
+      };
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        stopFaceCamera();
+        setFaceNote('The face camera ended.');
+      });
+      setFaceCameraOn(true);
+      if (cameraLayout === 'off') setCameraLayout('square');
+      if (status === 'live' && surface !== 'camera') startFaceSegment();
+      toast.success('Face camera ready. It floats on screen-capture clips.');
+    } catch (caught) {
+      const name = caught instanceof Error ? caught.name : '';
+      setFaceNote(
+        name === 'NotAllowedError'
+          ? 'Camera permission was refused. Allow camera access, then press Use face camera again.'
+          : name === 'NotFoundError'
+            ? 'No camera was found for the face overlay.'
+            : name === 'NotReadableError'
+              ? 'The camera is busy in another app. Close it and try again.'
+              : 'The face camera did not start.',
+      );
+    } finally {
+      setFaceBusy(false);
+    }
+  }
+
   const live = status === 'live';
 
   // Show the camera picture while it records, so the framing is visible.
@@ -1380,6 +1562,18 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
       video.srcObject = null;
     }
   }, [live, surface, audioSource]);
+
+  // Show the floating face camera when it is on, so the user sees what records.
+  useEffect(() => {
+    const video = facePreviewRef.current;
+    if (!video) return;
+    if (faceCameraOn && faceStreamRef.current) {
+      if (video.srcObject !== faceStreamRef.current) video.srcObject = faceStreamRef.current;
+      void video.play().catch(() => undefined);
+    } else {
+      video.srcObject = null;
+    }
+  }, [faceCameraOn, live, surface]);
 
   return (
     <div className="space-y-6">
@@ -1716,6 +1910,80 @@ export function LiveClipper({ onAddSource }: LiveClipperProps) {
                   />
                   Burn subtitles
                 </label>
+              </div>
+
+              <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium">Floating camera overlay</span>
+                  {faceCameraOn && surface !== 'camera' ? (
+                    <Badge variant="secondary" className="gap-1.5">
+                      <Camera className="h-3 w-3" />
+                      face camera on
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CAMERA_LAYOUTS.map((layout) => (
+                    <Button
+                      key={layout.id}
+                      size="sm"
+                      variant={cameraLayout === layout.id ? 'default' : 'outline'}
+                      aria-pressed={cameraLayout === layout.id}
+                      title={layout.hint}
+                      onClick={() => chooseCameraLayout(layout.id)}
+                    >
+                      {layout.label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {CAMERA_LAYOUTS.find((layout) => layout.id === cameraLayout)?.hint}
+                </p>
+                {surface === 'camera' ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Camera / phone is already the main picture. Use the floating overlay with a
+                    screen capture.
+                  </p>
+                ) : cameraLayout !== 'off' ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void toggleFaceCamera()}
+                        disabled={faceBusy || status === 'starting'}
+                      >
+                        {faceBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                        {faceCameraOn ? 'Turn face camera off' : 'Use face camera'}
+                      </Button>
+                      <span className="text-[11px] text-muted-foreground">
+                        {faceCameraOn
+                          ? 'The face camera records with your screen and floats on each clip.'
+                          : 'Adds a second camera to a screen capture. It records while you are live.'}
+                      </span>
+                    </div>
+                    {faceCameraOn ? (
+                      <video
+                        ref={facePreviewRef}
+                        muted
+                        playsInline
+                        autoPlay
+                        className="h-24 w-40 rounded-md border bg-black object-cover"
+                      />
+                    ) : null}
+                    {faceNote ? <p className="text-[11px] text-amber-700">{faceNote}</p> : null}
+                    {!faceCameraOn && live ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        Press Use face camera now to add the floating camera to clips from this point
+                        on.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">

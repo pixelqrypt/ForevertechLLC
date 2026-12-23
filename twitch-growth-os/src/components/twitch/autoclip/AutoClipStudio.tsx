@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AudioLines,
+  Camera,
   Captions,
   CheckCircle2,
   Download,
@@ -77,6 +78,13 @@ import {
   type BurnedInfo,
 } from '@/lib/autoclip/types';
 import { ffmpegSupported, renderClip, type RenderStage } from '@/lib/autoclip/ffmpeg';
+import {
+  CAMERA_LAYOUTS,
+  CAMERA_LAYOUT_KEY,
+  cameraSourceLabel,
+  pickCameraRecorderMime,
+  type CameraLayout,
+} from '@/lib/autoclip/camera-overlay';
 import {
   DEFAULT_BRAND_LINK,
   MAX_BRAND_LINK,
@@ -224,6 +232,20 @@ export function AutoClipStudio({
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   const [brandNote, setBrandNote] = useState('');
   const brandInputRef = useRef<HTMLInputElement>(null);
+  // Floating camera picture: a camera photo/clip, or an uploaded image/video.
+  const [cameraLayout, setCameraLayout] = useLocalStorage<CameraLayout>(CAMERA_LAYOUT_KEY, 'off');
+  const [cameraSource, setCameraSource] = useState<Blob | null>(null);
+  const [cameraSourceUrl, setCameraSourceUrl] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraRecording, setCameraRecording] = useState(false);
+  const [cameraNote, setCameraNote] = useState('');
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraRecorderRef = useRef<MediaRecorder | null>(null);
+  const cameraChunksRef = useRef<Blob[]>([]);
+  const cameraAutoStopRef = useRef<number | null>(null);
+  const cameraUploadRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let cancelled = false;
     void readBrandLogo().then((saved) => {
@@ -242,6 +264,43 @@ export function AutoClipStudio({
     setBrandLogoUrl(made);
     return () => URL.revokeObjectURL(made);
   }, [brandLogo]);
+  useEffect(() => {
+    if (!cameraSource) {
+      setCameraSourceUrl(null);
+      return;
+    }
+    const made = URL.createObjectURL(cameraSource);
+    setCameraSourceUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [cameraSource]);
+  useEffect(() => {
+    const video = cameraVideoRef.current;
+    if (!video) return;
+    if (cameraOpen && cameraStreamRef.current) {
+      if (video.srcObject !== cameraStreamRef.current) video.srcObject = cameraStreamRef.current;
+      void video.play().catch(() => undefined);
+    } else {
+      video.srcObject = null;
+    }
+  }, [cameraOpen]);
+  useEffect(
+    () => () => {
+      if (cameraAutoStopRef.current !== null) window.clearTimeout(cameraAutoStopRef.current);
+      const recorder = cameraRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        try {
+          recorder.stop();
+        } catch {
+          // already stopped
+        }
+      }
+      cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    },
+    [],
+  );
   // Captions and titles come from the sound. The two boxes below are optional
   // and shared with the Live tab; empty boxes leave the automatic text alone.
   const [autoCaptions, setAutoCaptions] = useLocalStorage('tgos.autoclip.auto-captions.v1', true);
@@ -601,6 +660,154 @@ export function AutoClipStudio({
     toast.success(`Found ${found.length} line${found.length === 1 ? '' : 's'} where your word is said.`);
   }
 
+  async function openCamera() {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      toast.error('This browser cannot open a camera. Upload an image or video instead.');
+      return;
+    }
+    if (cameraOpen) return;
+    setCameraBusy(true);
+    setCameraNote('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => closeCamera());
+      setCameraOpen(true);
+      if (cameraLayout === 'off') setCameraLayout('square');
+    } catch (caught) {
+      const name = caught instanceof Error ? caught.name : '';
+      setCameraNote(
+        name === 'NotAllowedError'
+          ? 'Camera permission was refused. Allow the camera, then press Use camera again.'
+          : name === 'NotFoundError'
+            ? 'No camera was found on this device.'
+            : name === 'NotReadableError'
+              ? 'The camera is busy in another app. Close it and try again.'
+              : 'The camera did not start.',
+      );
+    } finally {
+      setCameraBusy(false);
+    }
+  }
+
+  function closeCamera() {
+    if (cameraAutoStopRef.current !== null) {
+      window.clearTimeout(cameraAutoStopRef.current);
+      cameraAutoStopRef.current = null;
+    }
+    const recorder = cameraRecorderRef.current;
+    cameraRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setCameraOpen(false);
+    setCameraRecording(false);
+  }
+
+  async function takePhoto() {
+    const video = cameraVideoRef.current;
+    if (!video || video.videoWidth === 0) {
+      setCameraNote('The camera picture is not ready yet. Try again in a second.');
+      return;
+    }
+    const scale = Math.min(1, 1280 / video.videoWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(2, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(2, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((made) => resolve(made), 'image/png'),
+    );
+    if (!blob) {
+      toast.error('The photo could not be made.');
+      return;
+    }
+    setCameraSource(blob);
+    setCameraNote('Photo ready — it stays still on every clip.');
+    if (cameraLayout === 'off') setCameraLayout('square');
+    toast.success('Photo ready. It stays still on every clip.');
+  }
+
+  function toggleCameraRecording() {
+    if (cameraRecording) {
+      const recorder = cameraRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      return;
+    }
+    const stream = cameraStreamRef.current;
+    if (!stream) {
+      toast.error('Press Use camera first.');
+      return;
+    }
+    const mimeType = pickCameraRecorderMime();
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        videoBitsPerSecond: 1_500_000,
+        ...(mimeType ? { mimeType } : {}),
+      });
+    } catch {
+      toast.error('This browser cannot record the camera.');
+      return;
+    }
+    const parts: Blob[] = [];
+    cameraChunksRef.current = parts;
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) parts.push(event.data);
+    };
+    recorder.onstop = () => {
+      if (cameraAutoStopRef.current !== null) {
+        window.clearTimeout(cameraAutoStopRef.current);
+        cameraAutoStopRef.current = null;
+      }
+      setCameraRecording(false);
+      cameraRecorderRef.current = null;
+      const type = recorder.mimeType || mimeType || 'video/webm';
+      const blob = new Blob(parts, { type });
+      if (blob.size > 0) {
+        setCameraSource(blob);
+        setCameraNote('Camera clip ready — it loops on every cut.');
+        toast.success('Camera clip ready. It loops on every cut.');
+      }
+    };
+    recorder.start(250);
+    cameraRecorderRef.current = recorder;
+    setCameraRecording(true);
+    if (cameraLayout === 'off') setCameraLayout('square');
+    cameraAutoStopRef.current = window.setTimeout(() => {
+      if (recorder.state !== 'inactive') recorder.stop();
+    }, 12_000);
+  }
+
+  function takeCameraUpload(file: File) {
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+      toast.error('Choose an image or a video for the floating camera.');
+      return;
+    }
+    setCameraSource(file);
+    setCameraNote(
+      `${file.name} ready — ${file.type.startsWith('image/') ? 'it stays still' : 'it loops'} on every clip.`,
+    );
+    if (cameraLayout === 'off') setCameraLayout('square');
+    toast.success('Camera picture added.');
+  }
+
   async function cutJobs(list: AutoClipJob[]) {
     if (!blob || list.length === 0) return;
     if (!ffmpegSupported()) {
@@ -653,6 +860,13 @@ export function AutoClipStudio({
             sound: null,
             // The owner's own address and logo; both are settings, not ours.
             brand: { text: brandLink, logo: brandLogo },
+            camera:
+              cameraSource && cameraLayout !== 'off'
+                ? {
+                    layout: cameraLayout as Exclude<CameraLayout, 'off'>,
+                    source: cameraSource,
+                  }
+                : null,
             buildCaptions:
               settings.burnCaptions && windowCues.length > 0
                 ? (width, height) =>
@@ -1591,6 +1805,144 @@ export function AutoClipStudio({
                       'The address sits at the top of every clip, right of your logo, in a small line. Empty the box to use pixelclip.tech. Your picture never leaves this device.'}
                   </p>
                 </div>
+              </div>
+
+              <div className="space-y-2 rounded-lg border p-2.5">
+                <Label className="text-xs">Floating camera on the clip</Label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CAMERA_LAYOUTS.map((layout) => (
+                    <Button
+                      key={layout.id}
+                      size="sm"
+                      variant={cameraLayout === layout.id ? 'default' : 'outline'}
+                      aria-pressed={cameraLayout === layout.id}
+                      title={layout.hint}
+                      onClick={() => {
+                        setCameraLayout(layout.id);
+                        if (layout.id === 'off' && cameraOpen) {
+                          closeCamera();
+                          setCameraNote('');
+                        }
+                      }}
+                    >
+                      {layout.label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {CAMERA_LAYOUTS.find((layout) => layout.id === cameraLayout)?.hint}
+                </p>
+                {cameraLayout !== 'off' ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void openCamera()}
+                        disabled={cameraBusy || cameraOpen}
+                      >
+                        {cameraBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                        {cameraOpen ? 'Camera on' : 'Use camera'}
+                      </Button>
+                      {cameraOpen ? (
+                        <>
+                          <Button size="sm" variant="outline" onClick={() => void takePhoto()}>
+                            Take photo
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={cameraRecording ? 'destructive' : 'outline'}
+                            onClick={toggleCameraRecording}
+                          >
+                            {cameraRecording ? 'Stop recording' : 'Record clip (12s max)'}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={closeCamera}>
+                            Turn camera off
+                          </Button>
+                        </>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => cameraUploadRef.current?.click()}
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Upload image or video
+                      </Button>
+                      {cameraSource ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setCameraSource(null);
+                            setCameraNote('');
+                          }}
+                        >
+                          Remove picture
+                        </Button>
+                      ) : null}
+                      <input
+                        ref={cameraUploadRef}
+                        type="file"
+                        accept="image/*,video/*"
+                        className="hidden"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = '';
+                          if (file) takeCameraUpload(file);
+                        }}
+                      />
+                    </div>
+                    {cameraOpen ? (
+                      <video
+                        ref={cameraVideoRef}
+                        muted
+                        playsInline
+                        autoPlay
+                        className="h-28 w-44 rounded-md border bg-black object-cover"
+                      />
+                    ) : null}
+                    {cameraSource && cameraSourceUrl ? (
+                      <div className="flex items-center gap-2">
+                        {cameraSource.type.startsWith('image/') ? (
+                          <img
+                            src={cameraSourceUrl}
+                            alt="Floating camera"
+                            className="h-20 w-20 rounded-md border object-cover"
+                          />
+                        ) : (
+                          <video
+                            src={cameraSourceUrl}
+                            muted
+                            loop
+                            playsInline
+                            autoPlay
+                            className="h-20 w-20 rounded-md border object-cover"
+                          />
+                        )}
+                        <span className="text-[11px] text-muted-foreground">
+                          {cameraNote || cameraSourceLabel(cameraSource)}
+                        </span>
+                      </div>
+                    ) : cameraNote ? (
+                      <p className="text-[11px] text-amber-700">{cameraNote}</p>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        Take a photo or record a short camera clip, or upload an image or video.
+                        The picture is burned into each cut and never leaves this device.
+                      </p>
+                    )}
+                    <p className="text-[11px] text-muted-foreground">
+                      A photo stays still; a camera clip loops over the cut. It is not synced to the
+                      video. Square and Circle sit in the top-right corner; Talking head Reel sits
+                      as a tall 9:16 card on the right.
+                    </p>
+                  </div>
+                ) : null}
               </div>
             </CardContent>
           </Card>

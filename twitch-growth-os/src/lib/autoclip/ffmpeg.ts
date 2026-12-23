@@ -11,6 +11,7 @@ import { ASPECTS, type AspectChoice, type BurnedInfo, type Cue } from './types';
 import { buildMemeAss, memeIsEmpty, type MemeText } from './meme';
 import { soundWav, type SoundEffectId } from './sound';
 import { BRAND_FONT_FILE, BRAND_LOGO_FILE, brandLogoBox, buildBrandAss } from './brand';
+import { cameraOverlayBox, makeCameraMask, type CameraLayout } from './camera-overlay';
 
 // The loader and its worker are bundled (a cross-origin worker cannot be built);
 // only the 32 MB core comes from a CDN, fetched into blob URLs. The ESM core is
@@ -266,6 +267,17 @@ export interface FFmpegArgsOptions {
   hasBrand?: boolean;
   /** The site logo, drawn at the top-left corner. */
   logo?: { file: string; width?: number; height?: number } | null;
+  /** Floating camera picture, drawn under the captions, title, brand and logo. */
+  camera?: {
+    file: string;
+    /** Black/white PNG shape mask for alphamerge (white keeps the camera). */
+    mask?: string | null;
+    layout: Exclude<CameraLayout, 'off'>;
+    /** A camera recording is looped; a photo is held still. */
+    isVideo?: boolean;
+    /** Seconds to skip into a camera recording (live cuts are synced). */
+    startS?: number;
+  } | null;
   /** x264 speed preset; live cuts trade a little size for finishing sooner. */
   preset?: 'veryfast' | 'ultrafast';
 }
@@ -300,9 +312,7 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
         `crop=${width}:${height}`,
       ];
 
-  const tail = [
-    fit ? '[bgb][fgs]overlay=(W-w)/2:(H-h)/2' : null,
-    'setsar=1',
+  const textFilters = [
     options.hasCaptions ? 'subtitles=subs.ass:fontsdir=/' : null,
     // The title sits above the captions, never under them.
     options.hasMeme ? 'subtitles=meme.ass:fontsdir=/' : null,
@@ -310,24 +320,83 @@ export function buildClipArgs(options: FFmpegArgsOptions): string[] {
     options.hasBrand ? `ass=${BANNER_FILE}:fontsdir=/` : null,
   ].filter((filter): filter is string => filter !== null);
 
+  const tail = [
+    fit ? '[bgb][fgs]overlay=(W-w)/2:(H-h)/2' : null,
+    'setsar=1',
+    ...textFilters,
+  ].filter((filter): filter is string => filter !== null);
+
   const args = ['-ss', options.startS.toFixed(3), '-i', options.input];
-  if (options.sound) args.push('-i', options.sound.file);
-  // -loop 1 keeps the still logo on screen for the whole clip; the overlay
-  // repeats its last frame, so one picture serves every frame.
-  const logoInput = options.sound ? 2 : 1;
+
+  // Input order is fixed: sound is always 1 (soundGraph expects [1:a]), then
+  // logo, then the floating camera and its shape mask.
+  let nextInput = 1;
+  if (options.sound) {
+    args.push('-i', options.sound.file);
+    nextInput += 1;
+  }
+  const logoInput = options.logo ? nextInput++ : null;
   if (options.logo) args.push('-loop', '1', '-i', options.logo.file);
+
+  const camera = options.camera ?? null;
+  const cameraInput = camera ? nextInput++ : null;
+  if (camera) {
+    if (camera.isVideo) {
+      args.push('-stream_loop', '-1');
+      if (camera.startS && camera.startS > 0) args.push('-ss', camera.startS.toFixed(3));
+    } else {
+      // A photo is held still for the whole clip.
+      args.push('-loop', '1');
+    }
+    args.push('-i', camera.file);
+  }
+  const maskInput = camera?.mask ? nextInput++ : null;
+  if (camera?.mask) args.push('-loop', '1', '-i', camera.mask);
+
   args.push('-t', options.durationS.toFixed(3));
 
   const logoWidth = Math.max(12, Math.round(options.logo?.width ?? width * 0.048));
   // The address line sits beside the logo, so both use the same margin.
   const logoMargin = Math.round(width * 0.03);
+  const logoScale = options.logo?.height
+    ? `${logoWidth}:${Math.max(1, Math.round(options.logo.height))}`
+    : `${logoWidth}:-2`;
 
-  if (options.logo) {
-    // A second video input needs a complex graph with explicit maps: -vf only
-    // ever sees the first stream.
-    const logoScale = options.logo.height
-      ? `${logoWidth}:${Math.max(1, Math.round(options.logo.height))}`
-      : `${logoWidth}:-2`;
+  if (camera && cameraInput !== null) {
+    const box = cameraOverlayBox(camera.layout, width, height);
+    const graph: string[] = [];
+    if (fit) {
+      graph.push(
+        `[0:v]${chains[0]}`,
+        ...chains.slice(1),
+        '[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[v1]',
+      );
+    } else {
+      graph.push(`[0:v]${chains.join(',')},setsar=1[v1]`);
+    }
+    graph.push(
+      `[${cameraInput}:v]scale=${box.width}:${box.height}:force_original_aspect_ratio=increase,crop=${box.width}:${box.height},format=rgba[camraw]`,
+    );
+    if (maskInput !== null) {
+      graph.push(`[${maskInput}:v]scale=${box.width}:${box.height},format=gray[mask]`);
+      graph.push('[camraw][mask]alphamerge[cam]');
+    } else {
+      graph.push('[camraw]null[cam]');
+    }
+    // The camera sits under the captions, title, address and logo.
+    const text = textFilters.length > 0 ? `,${textFilters.join(',')}` : '';
+    graph.push(`[v1][cam]overlay=${box.x}:${box.y}${text}[vbase]`);
+    if (options.logo && logoInput !== null) {
+      graph.push(`[${logoInput}:v]scale=${logoScale}[lg]`);
+      graph.push(`[vbase][lg]overlay=${logoMargin}:${logoMargin}[vout]`);
+    } else {
+      graph.push('[vbase]null[vout]');
+    }
+    if (options.sound) graph.push(soundGraph(options.sound));
+    args.push('-filter_complex', graph.join(';'), '-map', '[vout]');
+    args.push('-map', options.sound ? '[aout]' : '0:a?');
+  } else if (options.logo && logoInput !== null) {
+    // Keep the existing logo-only graph shape; it is covered by tests.
     const graph = [
       `[0:v]${chains[0]}`,
       ...chains.slice(1),
@@ -398,6 +467,14 @@ export interface RenderRequest {
   brand?: { text?: string; color?: string; logo?: Blob | null } | false;
   /** A generated sound mixed under the clip's audio; 'none' adds nothing. */
   sound?: { effect: SoundEffectId; volume?: number; atMs?: number } | null;
+  /** Floating camera picture over the clip, under captions, title, brand and logo. */
+  camera?: {
+    layout: Exclude<CameraLayout, 'off'>;
+    /** A photo (image/*) stays still; a camera video loops. */
+    source: Blob;
+    /** Seconds to skip into a live camera recording. */
+    startS?: number;
+  } | null;
   /** Called when captions were requested but could not be burned in. */
   onNotice?: (message: string) => void;
   /** What actually made it into the picture, so the page can say it. */
@@ -476,6 +553,49 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
 
   try {
     await ffmpeg.writeFile(input, new Uint8Array(await request.file.arrayBuffer()));
+
+    // Prepare the floating camera picture and its shape mask before the logo
+    // so a camera problem can be reported and skipped without losing the cut.
+    const cameraRequest = request.camera ?? null;
+    let cameraFile: string | null = null;
+    let cameraMaskFile: string | null = null;
+    let cameraIsVideo = false;
+    if (cameraRequest) {
+      const box = cameraOverlayBox(cameraRequest.layout, width, height);
+      try {
+        const type = cameraRequest.source.type || '';
+        const isImage = type.startsWith('image/');
+        cameraIsVideo = !isImage;
+        const ext = isImage
+          ? type.includes('png')
+            ? 'png'
+            : type.includes('webp')
+              ? 'webp'
+              : 'jpg'
+          : type.includes('mp4')
+            ? 'mp4'
+            : 'webm';
+        const fileName = `camera-${stamp}.${ext}`;
+        await ffmpeg.writeFile(fileName, new Uint8Array(await cameraRequest.source.arrayBuffer()));
+        extraFiles.push(fileName);
+        const mask = await makeCameraMask(cameraRequest.layout, box.width, box.height);
+        if (mask) {
+          const maskName = `camera-mask-${stamp}.png`;
+          await ffmpeg.writeFile(maskName, new Uint8Array(await mask.arrayBuffer()));
+          extraFiles.push(maskName);
+          cameraFile = fileName;
+          cameraMaskFile = maskName;
+        } else {
+          request.onNotice?.(
+            'The floating camera shape could not be prepared, so this clip was cut without it.',
+          );
+        }
+      } catch {
+        request.onNotice?.(
+          'The floating camera could not be prepared, so this clip was cut without it.',
+        );
+      }
+    }
 
     const ass = request.buildCaptions?.(width, height) ?? null;
     const meme =
@@ -563,7 +683,7 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
     if (effectWav) await ffmpeg.writeFile(SOUND_FILE, effectWav);
 
     let currentInput = input;
-    const buildArgs = (withSound: boolean, withOverlays = true) =>
+    const buildArgs = (withSound: boolean, withOverlays = true, withCamera = true) =>
       buildClipArgs({
         startS: request.startMs / 1000,
         durationS,
@@ -574,6 +694,16 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
         logo:
           withOverlays && hasLogo && logoBox
             ? { file: BRAND_LOGO_FILE, width: logoBox.width, height: logoBox.height }
+            : null,
+        camera:
+          withOverlays && withCamera && cameraFile && cameraMaskFile && cameraRequest
+            ? {
+                file: cameraFile,
+                mask: cameraMaskFile,
+                layout: cameraRequest.layout,
+                isVideo: cameraIsVideo,
+                startS: cameraRequest.startS ?? 0,
+              }
             : null,
         input: currentInput,
         output,
@@ -592,15 +722,15 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       });
 
     const budget = renderTimeoutMs(durationS);
-    const run = async (withOverlays: boolean): Promise<number> => {
+    const run = async (withOverlays: boolean, withCamera = true): Promise<number> => {
       request.onStage?.('encoding');
-      let result = await execWithBudget(ffmpeg, buildArgs(true, withOverlays), budget);
+      let result = await execWithBudget(ffmpeg, buildArgs(true, withOverlays, withCamera), budget);
       if (result !== 0 && effectWav) {
         // A clip without the effect still beats no clip: say so and render again.
         request.onNotice?.(
           'The sound effect could not be mixed into this clip, so it was rendered with its own audio only.',
         );
-        result = await execWithBudget(ffmpeg, buildArgs(false, withOverlays), budget);
+        result = await execWithBudget(ffmpeg, buildArgs(false, withOverlays, withCamera), budget);
       }
       return result;
     };
@@ -635,21 +765,33 @@ export async function renderClip(request: RenderRequest): Promise<Blob> {
       }
     }
 
+    // If only the floating camera layer was refused, keep every other layer
+    // and cut again without the camera.
+    if (code !== 0 && cameraFile && instance === ffmpeg) {
+      const withoutCamera = await run(true, false);
+      if (withoutCamera === 0) {
+        code = 0;
+        request.onNotice?.(
+          'The floating camera could not be drawn on this clip, so it was cut without it. Reload the page and cut again to get it back.',
+        );
+      }
+    }
+
     // If the file was fine and only the text or logo layer was refused, a cut
     // without those layers still gives a usable clip instead of the raw file.
     if (code !== 0 && instance === ffmpeg) {
       const recent = logs.slice(-60).join('\n');
       const overlayProblem =
-        /(subs\.ass|meme\.ass|banner\.ass|logo\.png|Orbitron\.ttf|DejaVuSans-Bold\.ttf|Error while filtering|Error opening filter|Error initializing filter|No such filter|Failed to load font|fontselect|Error while decoding stream #1)/i.test(
+        /(subs\.ass|meme\.ass|banner\.ass|logo\.png|camera-|Orbitron\.ttf|DejaVuSans-Bold\.ttf|Error while filtering|Error opening filter|Error initializing filter|No such filter|Failed to load font|fontselect|Error while decoding stream #1)/i.test(
           recent,
         );
       if (overlayProblem) {
-        const plain = await run(false);
+        const plain = await run(false, false);
         if (plain === 0) {
           code = 0;
           request.onBurned?.({ captions: false, title: false, brand: false, logo: false });
           request.onNotice?.(
-            'The captions, title or address could not be drawn on this clip in this browser, so the clip was cut without them. Reload the page and cut again to get them back.',
+            'The captions, title, address or camera overlay could not be drawn on this clip in this browser, so the clip was cut without them. Reload the page and cut again to get them back.',
           );
         } else {
           code = plain;

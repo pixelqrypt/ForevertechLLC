@@ -77,6 +77,52 @@ describe('buildClipArgs', () => {
     expect(args).toContain('0:a?');
   });
 
+  it('draws a circle camera with a shape mask and keeps it under the text and logo', () => {
+    const args = buildClipArgs({
+      ...base,
+      hasCaptions: true,
+      hasMeme: true,
+      hasBrand: true,
+      logo: { file: 'logo.png', width: 40, height: 41 },
+      camera: {
+        file: 'camera.webm',
+        mask: 'camera-mask.png',
+        layout: 'circle',
+        isVideo: true,
+        startS: 2,
+      },
+    });
+    const joined = args.join(' ');
+    expect(joined).toContain('-stream_loop -1 -ss 2.000 -i camera.webm');
+    expect(joined).toContain('-loop 1 -i camera-mask.png');
+    const graph = args[args.indexOf('-filter_complex') + 1];
+    expect(graph).toContain('force_original_aspect_ratio=increase,crop=324:324');
+    expect(graph).toContain('alphamerge');
+    expect(graph.indexOf('alphamerge')).toBeLessThan(graph.indexOf('subtitles=subs.ass'));
+    expect(graph.indexOf('subtitles=subs.ass')).toBeLessThan(graph.indexOf('subtitles=meme.ass'));
+    expect(graph.indexOf('subtitles=meme.ass')).toBeLessThan(graph.indexOf('ass=banner.ass'));
+    expect(graph.indexOf('ass=banner.ass')).toBeLessThan(graph.indexOf('[vbase][lg]overlay='));
+    expect(args).toEqual(expect.arrayContaining(['-map', '[vout]', '-map', '0:a?']));
+  });
+
+  it('holds a square camera photo still and loops a Reel clip', () => {
+    const photo = buildClipArgs({
+      ...base,
+      camera: { file: 'face.png', mask: 'mask.png', layout: 'square', isVideo: false },
+    });
+    expect(photo.join(' ')).toContain('-loop 1 -i face.png');
+    expect(photo.join(' ')).not.toContain('-stream_loop');
+    const reel = buildClipArgs({
+      ...base,
+      camera: { file: 'face.webm', mask: 'mask.png', layout: 'reel', isVideo: true },
+    });
+    const graph = reel[reel.indexOf('-filter_complex') + 1];
+    expect(reel.join(' ')).toContain('-stream_loop -1 -i face.webm');
+    // The Reel card is tall: crop is 9:16 inside the overlay box.
+    expect(graph).toMatch(/crop=\d+:\d+,format=rgba/);
+    expect(reel).toEqual(expect.arrayContaining(['-map', '[vout]']));
+  });
+
   it('keeps the effect, the logo and both maps in one graph', () => {
     const args = buildClipArgs({
       ...base,
