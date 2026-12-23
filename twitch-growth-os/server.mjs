@@ -22,7 +22,7 @@ const PORT = Number(process.env.PORT || 10000);
 // network, so listening on the container hostname alone answers 502.
 const HOST = '0.0.0.0';
 
-const HANDLERS = new Set(['twitch', 'youtube', 'videos']);
+const HANDLERS = new Set(['twitch', 'youtube', 'videos', 'kick']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

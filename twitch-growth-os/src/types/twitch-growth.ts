@@ -31,6 +31,27 @@ export interface TwitchCredentials {
   authKind?: 'oauth' | 'manual' | 'channel';
 }
 
+export interface KickCredentials {
+  /** Kick app client id (public identifier, not a secret). */
+  clientId: string;
+  /** User access token from the Kick sign-in. */
+  accessToken: string;
+  refreshToken?: string;
+  /** Kick channel slug, lowercase; falls back to the user name. */
+  login: string;
+  userId?: string;
+  displayName?: string;
+  /** The Kick channel slug Kick reports for this account. */
+  channelSlug?: string;
+  profilePicture?: string;
+  /** Scopes the token actually carries. */
+  scopes?: string[];
+  validatedAt?: number;
+  /** Epoch ms when Kick stops accepting the token, when known. */
+  expiresAt?: number;
+  authKind?: 'oauth';
+}
+
 export interface TwitchUser {
   id: string;
   login: string;

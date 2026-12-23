@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import kickHandler from './api/kick.js'
 
 interface ProxyConfig {
   name: string
@@ -82,10 +83,69 @@ function providerProxy(config: ProxyConfig): Plugin {
   }
 }
 
+/**
+ * Mirrors api/kick.js during `npm run dev`. Kick's token exchange needs the
+ * Client Secret from the environment, so it cannot run in the browser.
+ */
+function kickDevRoute(): Plugin {
+  const handler = kickHandler as unknown as (
+    request: unknown,
+    response: unknown,
+  ) => Promise<void>
+  return {
+    name: 'kick-dev-route',
+    configureServer(server) {
+      server.middlewares.use('/api/kick', async (req, res) => {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(Buffer.from(chunk))
+        const raw = Buffer.concat(chunks).toString('utf8')
+        let body: unknown = {}
+        if (raw) {
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            body = {}
+          }
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const shim = {
+          statusCode: 200,
+          headers: {} as Record<string, string>,
+          setHeader(name: string, value: string) {
+            this.headers[name] = value
+          },
+          end(payload?: unknown) {
+            res.writeHead(this.statusCode, this.headers)
+            res.end(typeof payload === 'string' || payload == null ? (payload ?? '') : String(payload))
+          },
+        }
+        try {
+          await handler(
+            {
+              method: req.method,
+              query: Object.fromEntries(url.searchParams.entries()),
+              headers: req.headers,
+              body,
+            },
+            shim,
+          )
+        } catch {
+          if (!res.writableEnded) {
+            res.statusCode = 502
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ message: 'Kick request failed.' }))
+          }
+        }
+      })
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
     react(),
+    kickDevRoute(),
     providerProxy({
       name: 'twitch',
       mount: '/api/twitch',

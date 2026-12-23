@@ -23,6 +23,7 @@ import { useLocalStorage, uid } from '@/lib/storage';
 import { getRecentVideos, parseTwitchDuration, HelixError } from '@/lib/twitch/helix';
 import type {
   ClipPlan,
+  KickCredentials,
   TwitchVideo,
   VideoSource,
   YouTubeCredentials,
@@ -52,6 +53,10 @@ function App() {
   );
   const [youtubeCredentials, setYouTubeCredentials] = useLocalStorage<YouTubeCredentials | null>(
     'tgos.youtube.v1',
+    null,
+  );
+  const [kickCredentials, setKickCredentials] = useLocalStorage<KickCredentials | null>(
+    'tgos.kick.v1',
     null,
   );
   const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
@@ -178,6 +183,8 @@ function App() {
   );
 
   const live = engine.status === 'connected';
+  // The channel name that goes on clips: the live capture, then Twitch, then Kick.
+  const channel = engine.channel || growth.credentials?.login || kickCredentials?.login || '';
   const capturingLabel =
     engine.platform === 'youtube' ? engine.channel || 'YouTube chat' : `#${engine.channel}`;
 
@@ -239,6 +246,8 @@ function App() {
           onSaveTwitch={growth.saveCredentials}
           youtube={youtubeCredentials}
           onSaveYouTube={setYouTubeCredentials}
+          kick={kickCredentials}
+          onSaveKick={setKickCredentials}
           onOpenTab={setTab}
         />
 
@@ -327,12 +336,12 @@ function App() {
               title="Live clips you finished"
               description="Every clip the Live panel cut, kept in this browser. Play it, download it, or send it from AutoClip & Publish."
               emptyHint="Start a capture in the Live tab. Clips appear here the moment their cut finishes."
-              channel={engine.channel || growth.credentials?.login || ''}
+              channel={channel}
             />
             <ClipStudio
               report={engine.report}
               credentials={growth.credentials}
-              channel={engine.channel || growth.credentials?.login || ''}
+              channel={channel}
               sessionTitle={growth.activeSession?.title ?? ''}
               source={activeSource}
               pinned={pinned}
@@ -355,7 +364,7 @@ function App() {
               activeSourceId={activeSourceId}
               youtubeCredentials={youtubeCredentials}
               onSaveYouTubeCredentials={setYouTubeCredentials}
-              channel={engine.channel || growth.credentials?.login || ''}
+              channel={channel}
             />
           </TabsContent>
 

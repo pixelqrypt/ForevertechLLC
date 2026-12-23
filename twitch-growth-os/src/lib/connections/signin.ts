@@ -1,6 +1,7 @@
-import type { TwitchCredentials, YouTubeCredentials } from '@/types/twitch-growth';
+import type { KickCredentials, TwitchCredentials, YouTubeCredentials } from '@/types/twitch-growth';
 import { fetchMyChannel } from '@/lib/youtube/api';
 import { connectGoogle } from './google-oauth';
+import { connectKick, type ConnectKickOptions } from './kick-oauth';
 import { connectTwitch } from './twitch-oauth';
 
 /**
@@ -28,4 +29,9 @@ export async function signInWithGoogle(
 
 export function signInWithTwitch(): Promise<TwitchCredentials> {
   return connectTwitch();
+}
+
+/** One Kick sign-in, used by the top strip. Returns the channel and token. */
+export function signInWithKick(options: ConnectKickOptions = {}): Promise<KickCredentials> {
+  return connectKick(options);
 }
