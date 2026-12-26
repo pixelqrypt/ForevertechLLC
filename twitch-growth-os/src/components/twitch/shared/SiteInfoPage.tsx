@@ -9,8 +9,10 @@
  */
 import type { ReactNode } from 'react';
 import {
+  Accessibility,
   AlertTriangle,
   ArrowLeft,
+  Cookie,
   ExternalLink,
   LifeBuoy,
   Scale,
@@ -20,7 +22,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-export type InfoPageId = 'terms' | 'privacy' | 'legal' | 'ai-help';
+export type InfoPageId = 'terms' | 'privacy' | 'cookies' | 'legal' | 'accessibility' | 'ai-help';
 
 export const INFO_PAGES: { id: InfoPageId; label: string; title: string; summary: string }[] = [
   {
@@ -36,10 +38,22 @@ export const INFO_PAGES: { id: InfoPageId; label: string; title: string; summary
     summary: 'What stays in your browser, and what leaves your device when you use a connected service.',
   },
   {
+    id: 'cookies',
+    label: 'Cookie Notice',
+    title: 'Cookie Notice',
+    summary: 'Cookies, browser storage, and the choices you have on pixelclip.tech.',
+  },
+  {
     id: 'legal',
     label: 'Legal Help',
     title: 'Legal Help',
     summary: 'Plain-language help for copyright, content, platform rules and legal requests.',
+  },
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    title: 'Accessibility Statement',
+    summary: 'Our accessibility goal, known limits, and how to report a barrier.',
   },
   {
     id: 'ai-help',
@@ -54,12 +68,18 @@ export function infoPageFromHash(hash: string): InfoPageId | null {
   const clean = hash.replace(/^#\/?/, '').trim().toLowerCase();
   if (clean === 'terms' || clean === 'terms-of-service') return 'terms';
   if (clean === 'privacy' || clean === 'privacy-policy') return 'privacy';
+  if (clean === 'cookies' || clean === 'cookie-notice' || clean === 'cookie-policy') return 'cookies';
   if (clean === 'legal' || clean === 'legal-help') return 'legal';
+  if (clean === 'accessibility' || clean === 'accessibility-statement' || clean === 'a11y') {
+    return 'accessibility';
+  }
   if (clean === 'ai-help' || clean === 'ai' || clean === 'help') return 'ai-help';
   return null;
 }
 
-const UPDATED = '23 December 2026';
+const UPDATED = '26 December 2026';
+const OPERATOR = 'ForeverTech LLC';
+const OPERATOR_ADDRESS = '84 Luisa St, Brooklyn, NY 10223, USA';
 const CONTACT_URL = 'https://github.com/pixelqrypt/social-command-center/issues';
 const REPO_URL = 'https://github.com/pixelqrypt/social-command-center';
 
@@ -122,11 +142,16 @@ function Ext({ href, children }: { href: string; children: ReactNode }) {
 
 function ContactLine() {
   return (
-    <P>
-      Contact us by opening an issue in the{' '}
-      <Ext href={CONTACT_URL}>PixelClip repository</Ext>. Do not include passwords, tokens or
-      private personal details in a public issue.
-    </P>
+    <>
+      <P>
+        PixelClip is operated by {OPERATOR}, {OPERATOR_ADDRESS}.
+      </P>
+      <P>
+        Contact us by opening an issue in the{' '}
+        <Ext href={CONTACT_URL}>PixelClip repository</Ext>. Do not include passwords, tokens or
+        private personal details in a public issue.
+      </P>
+    </>
   );
 }
 
@@ -139,10 +164,11 @@ function Terms() {
     <>
       <Section title="The short version">
         <P>
-          PixelClip is a free tool that runs in your browser. It helps you find, cut, caption and
-          post clips from streams and videos you have the right to use. You sign in with your own
-          accounts on other services. You choose what to post. Nothing is sent unless you press a
-          post button or turn auto-send on.
+          PixelClip is a free tool that runs in your browser. It is operated by ForeverTech LLC,
+          84 Luisa St, Brooklyn, NY 10223, USA (“we”, “us”, “our”). It helps you find, cut, caption
+          and post clips from streams and videos you have the right to use. You sign in with your
+          own accounts on other services. You choose what to post. Nothing is sent unless you press
+          a post button or turn auto-send on.
         </P>
       </Section>
 
@@ -250,6 +276,11 @@ function Terms() {
           account. Clearing browser data, using private mode, or a browser storage limit can
           delete them. Download or keep copies of anything important.
         </P>
+        <P>
+          PixelClip has no paid plans, subscriptions, or in-app purchases. We do not charge you.
+          Bits used in the PixelClip Boost Twitch Extension are handled and billed by Twitch, not
+          by us.
+        </P>
       </Section>
 
       <Section n="10" title="Accuracy and AI">
@@ -258,6 +289,11 @@ function Terms() {
           mistakes. They can mishear words, names, music and accents. Check the text and the clip
           before you post. The AI Help page explains what runs on your device and what its limits
           are.
+        </P>
+        <P>
+          We do not promise any number of views, followers, subscribers, or income, and we do not
+          promise that a platform will accept, keep, or promote a clip. Nothing on PixelClip is
+          legal, financial, tax, or other professional advice.
         </P>
       </Section>
 
@@ -274,9 +310,37 @@ function Terms() {
           Nothing in these terms limits rights you have under mandatory consumer law where you
           live.
         </P>
+        <P>
+          To the fullest extent the law allows, our total liability for all claims about PixelClip
+          is limited to the amount you paid us for PixelClip in the 12 months before the event that
+          gave rise to the claim. PixelClip is free, so that amount is zero (US$0).
+        </P>
       </Section>
 
-      <Section n="12" title="Ending use">
+      <Section n="12" title="Indemnity">
+        <P>
+          To the fullest extent the law allows, you agree to defend, indemnify, and hold harmless
+          ForeverTech LLC and its members, officers, employees, and agents from claims, damages,
+          losses, and reasonable legal fees that arise from: (a) content you add, cut, caption, or
+          post with PixelClip; (b) your breach of these terms or of another person’s rights,
+          including copyright, trademark, privacy, or publicity rights; or (c) your misuse of the
+          site or a connected service.
+        </P>
+      </Section>
+
+      <Section n="13" title="Copyright complaints">
+        <P>
+          If you believe content on pixelclip.tech infringes your copyright, follow the notice
+          steps on the{' '}
+          <a className="font-medium text-primary underline underline-offset-2" href="#legal">
+            Legal Help
+          </a>{' '}
+          page. We may remove or disable the content and may stop access for people who repeat
+          infringement.
+        </P>
+      </Section>
+
+      <Section n="14" title="Ending use">
         <P>
           You can stop using PixelClip at any time. Clear this browser’s data and disconnect the
           apps you connected in your Twitch, Kick, Google, Facebook or Instagram account settings.
@@ -285,7 +349,7 @@ function Terms() {
         </P>
       </Section>
 
-      <Section n="13" title="Changes to these terms">
+      <Section n="15" title="Changes to these terms">
         <P>
           We may update these terms when the site changes. The new version is shown on this page
           with a new “Last updated” date. If you keep using PixelClip after a change, you accept
@@ -293,11 +357,21 @@ function Terms() {
         </P>
       </Section>
 
-      <Section n="14" title="Contact">
+      <Section n="16" title="Governing law and venue">
+        <P>
+          These terms are governed by the laws of the State of New York, USA, without regard to
+          its conflict-of-law rules. To the fullest extent the law allows, you and we agree that
+          any court case about PixelClip or these terms must be brought only in the state or
+          federal courts located in Kings County, New York. If the law where you live gives you a
+          right to bring a case in another place that cannot be waived, that right stays.
+        </P>
+      </Section>
+
+      <Section n="17" title="Contact">
         <ContactLine />
         <P>
           These terms are about your use of pixelclip.tech. They do not create a partnership,
-          agency or employment relationship with any platform.
+          agency, or employment relationship with any platform.
         </P>
       </Section>
     </>
@@ -447,6 +521,132 @@ function Privacy() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Cookie Notice                                                       */
+/* ------------------------------------------------------------------ */
+
+function Cookies() {
+  return (
+    <>
+      <Note>
+        In short: PixelClip sets no cookies of its own. We use no advertising cookies, analytics
+        scripts, or third-party trackers.
+      </Note>
+
+      <Section n="1" title="What PixelClip stores on your device">
+        <P>
+          PixelClip saves your work in your browser’s local storage and IndexedDB. This is not
+          cookie data, and it is not sent to us. It holds your settings, sources, clips, captions,
+          and the sign-in tokens for the accounts you connect. The Privacy Policy lists what is
+          kept and how to remove it.
+        </P>
+      </Section>
+
+      <Section n="2" title="Third-party services">
+        <P>
+          Some features load a script or open a window from another company. When you use those
+          features, that company may set its own cookies or read its own cookies under its own
+          privacy policy. This can happen when you sign in with Google, Twitch, Kick, YouTube,
+          Facebook, or Instagram, or when you open an embedded video player. We do not control
+          those cookies.
+        </P>
+        <List
+          items={[
+            <>
+              Google: <Ext href="https://policies.google.com/technologies/cookies">policies.google.com/technologies/cookies</Ext>
+            </>,
+            <>
+              Twitch: <Ext href="https://www.twitch.tv/p/legal/cookie-policy/">twitch.tv/p/legal/cookie-policy</Ext>
+            </>,
+            <>
+              Meta (Facebook and Instagram): <Ext href="https://www.facebook.com/privacy/policy/">facebook.com/privacy/policy</Ext>
+            </>,
+            <>
+              Kick: <Ext href="https://kick.com/">kick.com</Ext> (see the cookie and privacy links on that site)
+            </>,
+          ]}
+        />
+      </Section>
+
+      <Section n="3" title="No cookie banner">
+        <P>
+          PixelClip sets no non-essential cookies and runs no ads or analytics, so we do not show a
+          cookie consent banner. If we add a feature that needs consent, we will update this
+          notice and ask for consent where the law requires it.
+        </P>
+      </Section>
+
+      <Section n="4" title="Your choices">
+        <P>
+          You can block or delete cookies and site data in your browser settings. Clearing site
+          data for pixelclip.tech also removes your PixelClip settings, clips, and saved sign-ins.
+          Use Sign out or Reset on the page to forget a connected account without clearing your
+          work.
+        </P>
+      </Section>
+
+      <Section n="5" title="Changes and contact">
+        <P>
+          We may update this notice when the site changes. The new version appears here with a
+          new “Last updated” date.
+        </P>
+        <ContactLine />
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Accessibility Statement                                             */
+/* ------------------------------------------------------------------ */
+
+function AccessibilityStatement() {
+  return (
+    <>
+      <Note>
+        Accessibility is ongoing work. This statement describes our goal and how to report a
+        barrier. It is not a claim that every page fully meets a standard.
+      </Note>
+
+      <Section title="Our goal">
+        <P>
+          We want people to be able to use PixelClip with a keyboard, a screen reader, zoom, and
+          reduced motion where the browser supports it. We aim to follow the Web Content
+          Accessibility Guidelines (WCAG) 2.2 Level AA where we can. We have not completed an
+          independent accessibility audit.
+        </P>
+      </Section>
+
+      <Section title="Known limits">
+        <List
+          items={[
+            'Video clipping, live capture, drag and drop, and canvas drawing need a pointing device or touch in some parts.',
+            'Automatic captions and speech-to-text can be wrong. You can edit or replace the text before you post.',
+            'Sign-in windows, embedded video players, and other sites we link to are run by other companies. We cannot change their accessibility.',
+            'Some features need a fast device, a current browser, or a stable internet connection.',
+          ]}
+        />
+      </Section>
+
+      <Section title="Tell us about a problem">
+        <P>
+          If a page or feature blocks you, contact us through the link below. Say which page or
+          feature you used, which browser or assistive technology you use, and what happened. We
+          will try to fix it or give you another way to do the task.
+        </P>
+        <ContactLine />
+      </Section>
+
+      <Section title="Changes">
+        <P>
+          We may update this statement when the site changes. The new version appears here with a
+          new “Last updated” date.
+        </P>
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Legal Help                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -490,7 +690,8 @@ function LegalHelp() {
           We may remove or disable the content and tell the person who posted it. If the content
           came from a user, we may pass the notice to that user. A person who gets a valid
           counter-notice may ask for the content to be restored after the waiting period the law
-          requires. Do not send a false or misleading notice: it can have legal consequences.
+          requires. Do not send a false or misleading notice: it can have legal consequences. We
+          may stop access to the site for people who repeatedly infringe copyright.
         </P>
       </Section>
 
@@ -677,14 +878,15 @@ function AiHelp() {
 
 export function SiteInfoPage({ page, onBack }: { page: InfoPageId; onBack: () => void }) {
   const meta = INFO_PAGES.find((item) => item.id === page) ?? INFO_PAGES[0];
-  const Icon =
-    page === 'terms'
-      ? Scale
-      : page === 'privacy'
-        ? ShieldCheck
-        : page === 'legal'
-          ? LifeBuoy
-          : Sparkles;
+  const ICONS: Record<InfoPageId, typeof Scale> = {
+    terms: Scale,
+    privacy: ShieldCheck,
+    cookies: Cookie,
+    legal: LifeBuoy,
+    accessibility: Accessibility,
+    'ai-help': Sparkles,
+  };
+  const Icon = ICONS[page] ?? Sparkles;
 
   return (
     <div className="min-h-screen bg-background pb-16 font-sans text-foreground">
@@ -738,8 +940,12 @@ export function SiteInfoPage({ page, onBack }: { page: InfoPageId; onBack: () =>
             <Terms />
           ) : page === 'privacy' ? (
             <Privacy />
+          ) : page === 'cookies' ? (
+            <Cookies />
           ) : page === 'legal' ? (
             <LegalHelp />
+          ) : page === 'accessibility' ? (
+            <AccessibilityStatement />
           ) : (
             <AiHelp />
           )}

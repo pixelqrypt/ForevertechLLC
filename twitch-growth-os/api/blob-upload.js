@@ -12,6 +12,7 @@
  */
 import { handleUpload } from '@vercel/blob/client';
 import { list } from '@vercel/blob';
+import { rateLimit } from './_security.js';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
@@ -47,6 +48,8 @@ export default async function handler(request, response) {
     sendJson(response, 405, { message: 'Method not allowed.' });
     return;
   }
+
+  if (!rateLimit(request, response, { name: 'blob-upload', limit: 40, windowMs: 60_000 })) return;
 
   const body = typeof request.body === 'string' ? safeParse(request.body) : request.body;
 

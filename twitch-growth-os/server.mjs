@@ -12,7 +12,7 @@
  */
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -21,6 +21,12 @@ const PORT = Number(process.env.PORT || 10000);
 // Bind every interface: Render's proxy reaches the process over the private
 // network, so listening on the container hostname alone answers 502.
 const HOST = '0.0.0.0';
+
+const APP_CSP =
+  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://accounts.google.com https://apis.google.com https://extension-files.twitch.tv https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' https: wss: blob:; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'self' https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com https://player.twitch.tv https://player.vimeo.com https://www.facebook.com https://www.twitch.tv https://kick.com; manifest-src 'self'; upgrade-insecure-requests";
+
+const EXT_CSP =
+  "default-src 'self'; script-src 'self' https://extension-files.twitch.tv; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://extension-files.twitch.tv; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://www.twitch.tv https://twitch.tv https://*.twitch.tv https://dashboard.twitch.tv https://dev.twitch.tv https://player.twitch.tv";
 
 const HANDLERS = new Set(['twitch', 'youtube', 'videos', 'kick']);
 
@@ -79,9 +85,16 @@ async function readBody(request) {
 }
 
 async function serveStatic(response, pathname) {
-  const relative = decodeURIComponent(pathname).replace(/^\/+/, '');
+  let relative = '';
+  try {
+    relative = decodeURIComponent(pathname).replace(/^\/+/, '');
+  } catch {
+    response.statusCode = 400;
+    response.end('Bad request');
+    return;
+  }
   const candidate = join(DIST, relative || 'index.html');
-  if (!candidate.startsWith(DIST)) {
+  if (!candidate.startsWith(DIST + sep)) {
     response.statusCode = 403;
     response.end('Forbidden');
     return;
@@ -104,10 +117,21 @@ async function serveStatic(response, pathname) {
 }
 
 const server = createServer(async (request, response) => {
+  const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+  const isExt = url.pathname === '/ext' || url.pathname.startsWith('/ext/');
+
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-
-  const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+  response.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  if (isExt) {
+    response.setHeader('Content-Security-Policy', EXT_CSP);
+    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  } else {
+    response.setHeader('Content-Security-Policy', APP_CSP);
+    response.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    response.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+  }
 
   if (url.pathname.startsWith('/api/')) {
     // /api/videos carries its ids in the query string, so the first segment is

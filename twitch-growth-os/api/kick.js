@@ -25,6 +25,8 @@
  * in src/lib/kick/chat.ts, which tries kick.com directly first.
  */
 
+import { rateLimit } from './_security.js';
+
 const TOKEN_URL = 'https://id.kick.com/oauth/token';
 const API_ORIGIN = 'https://api.kick.com/public/v1';
 const WEB_ORIGIN = 'https://kick.com/api/v2';
@@ -279,6 +281,11 @@ async function readProfile(request, response) {
 
 export default async function handler(request, response) {
   const method = String(request.method || 'GET').toUpperCase();
+  const underLimit =
+    method === 'POST'
+      ? rateLimit(request, response, { name: 'kick-exchange', limit: 20, windowMs: 10 * 60_000 })
+      : rateLimit(request, response, { name: 'kick-read', limit: 180, windowMs: 60_000 });
+  if (!underLimit) return;
   try {
     if (method === 'POST') {
       const body = bodyOf(request);

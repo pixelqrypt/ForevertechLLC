@@ -10,6 +10,8 @@
  * a caller-supplied host, so it cannot be used as a general-purpose proxy.
  */
 
+import { rateLimit } from './_security.js';
+
 const HELIX_ORIGIN = 'https://api.twitch.tv/helix';
 // Token validation lives on the OAuth host, not under /helix.
 const VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate';
@@ -18,6 +20,8 @@ const ALLOWED_PATHS = new Set(['/users', '/streams', '/videos', '/clips', '/chan
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Content-Type', 'application/json');
+
+  if (!rateLimit(request, response, { name: 'twitch', limit: 240, windowMs: 60_000 })) return;
 
   if (request.method !== 'GET' && request.method !== 'POST') {
     response.status(405).json({ message: 'Method not allowed' });

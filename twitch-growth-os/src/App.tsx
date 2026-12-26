@@ -38,7 +38,7 @@ import { toast } from 'sonner';
 function App() {
   const growth = useGrowthState();
   const engine = useSignalEngine();
-  // Terms, Privacy, Legal Help and AI Help are real pages behind hash links.
+  // Terms, Privacy, Cookies, Legal Help, Accessibility and AI Help are real pages behind hash links.
   const [infoPage, setInfoPage] = useState<InfoPageId | null>(() =>
     typeof window === 'undefined' ? null : infoPageFromHash(window.location.hash),
   );
@@ -283,8 +283,19 @@ function App() {
                 Privacy
               </a>
               <span aria-hidden="true">·</span>
+              <a className="underline underline-offset-2 hover:text-foreground" href="#cookies">
+                Cookies
+              </a>
+              <span aria-hidden="true">·</span>
               <a className="underline underline-offset-2 hover:text-foreground" href="#legal">
                 Legal Help
+              </a>
+              <span aria-hidden="true">·</span>
+              <a
+                className="underline underline-offset-2 hover:text-foreground"
+                href="#accessibility"
+              >
+                Accessibility
               </a>
             </p>
           </div>
@@ -467,8 +478,14 @@ function App() {
             <a className="underline underline-offset-2 hover:text-foreground" href="#privacy">
               Privacy Policy
             </a>
+            <a className="underline underline-offset-2 hover:text-foreground" href="#cookies">
+              Cookie Notice
+            </a>
             <a className="underline underline-offset-2 hover:text-foreground" href="#legal">
               Legal Help
+            </a>
+            <a className="underline underline-offset-2 hover:text-foreground" href="#accessibility">
+              Accessibility
             </a>
             <a className="underline underline-offset-2 hover:text-foreground" href="#ai-help">
               AI Help

@@ -49,6 +49,7 @@
  * request and never sent to the browser.
  */
 import { del } from '@vercel/blob';
+import { applyCors, rateLimit } from './_security.js';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const BLOB_HOST_SUFFIX = '.blob.vercel-storage.com';
@@ -67,7 +68,6 @@ const MAX_BYTES = 200 * 1024 * 1024;
 export const ALL_PLATFORM_MAX_SECONDS = 60;
 
 const CORS = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Token',
   'Access-Control-Max-Age': '86400',
@@ -625,6 +625,22 @@ async function removeTemporary(fileUrl, config) {
 
 export default async function handler(request, response) {
   const method = String(request.method || 'GET').toUpperCase();
+
+  applyCors(request, response, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-Relay-Token',
+  });
+
+  if (
+    method !== 'OPTIONS' &&
+    !rateLimit(request, response, {
+      name: 'social',
+      limit: method === 'POST' ? 30 : 120,
+      windowMs: 60_000,
+    })
+  ) {
+    return;
+  }
 
   if (method === 'OPTIONS') {
     cors(response);

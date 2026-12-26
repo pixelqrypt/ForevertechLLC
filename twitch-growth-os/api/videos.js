@@ -27,6 +27,7 @@ import { once } from 'node:events';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { applyCors, rateLimit } from './_security.js';
 
 const MEDIA_DIR = (process.env.MEDIA_DIR || '').trim() || join(process.cwd(), 'var', 'media');
 const MAX_BYTES = Number((process.env.MEDIA_MAX_BYTES || '').trim()) || 1024 * 1024 * 1024;
@@ -44,7 +45,6 @@ const MIME_EXTENSIONS = {
 };
 
 const CORS = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Filename, X-Upload-Key',
   'Access-Control-Max-Age': '86400',
@@ -267,7 +267,7 @@ async function sendVideo(request, response, id, download) {
   cors(response);
   response.setHeader('Content-Type', meta.type || 'video/mp4');
   response.setHeader('Accept-Ranges', 'bytes');
-  response.setHeader('Cache-Control', 'public, max-age=3600');
+  response.setHeader('Cache-Control', 'private, no-store');
   const safeName = String(meta.name || 'video.mp4').replace(/["\\]/g, '');
   response.setHeader(
     'Content-Disposition',
@@ -316,6 +316,11 @@ async function removeVideo(request, response, id) {
 export default async function handler(request, response) {
   const method = String(request.method || 'GET').toUpperCase();
 
+  applyCors(request, response, {
+    methods: 'GET, HEAD, POST, DELETE, OPTIONS',
+    headers: 'Content-Type, X-Filename, X-Upload-Key',
+  });
+
   if (method === 'OPTIONS') {
     cors(response);
     response.statusCode = 204;
@@ -330,6 +335,16 @@ export default async function handler(request, response) {
       message:
         'Uploads need the app server with a disk (the Render deployment), not the Vercel function.',
     });
+    return;
+  }
+
+  if (
+    !rateLimit(request, response, {
+      name: 'videos',
+      limit: method === 'POST' || method === 'DELETE' ? 60 : 300,
+      windowMs: 60_000,
+    })
+  ) {
     return;
   }
 

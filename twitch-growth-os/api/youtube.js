@@ -9,6 +9,8 @@
  * nothing and holds no credentials of its own.
  */
 
+import { rateLimit } from './_security.js';
+
 const YOUTUBE_ORIGIN = 'https://www.googleapis.com/youtube/v3';
 const ALLOWED_PATHS = new Set([
   '/videos',
@@ -21,6 +23,8 @@ const ALLOWED_PATHS = new Set([
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Content-Type', 'application/json');
+
+  if (!rateLimit(request, response, { name: 'youtube', limit: 240, windowMs: 60_000 })) return;
 
   if (request.method !== 'GET') {
     response.status(405).json({ message: 'Method not allowed' });
