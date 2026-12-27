@@ -28,6 +28,9 @@ const APP_CSP =
 const EXT_CSP =
   "default-src 'self'; script-src 'self' https://extension-files.twitch.tv; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://extension-files.twitch.tv; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://www.twitch.tv https://twitch.tv https://*.twitch.tv https://dashboard.twitch.tv https://dev.twitch.tv https://player.twitch.tv";
 
+const OVERLAY_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
 const HANDLERS = new Set(['twitch', 'youtube', 'videos', 'kick']);
 
 const MIME = {
@@ -119,12 +122,17 @@ async function serveStatic(response, pathname) {
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
   const isExt = url.pathname === '/ext' || url.pathname.startsWith('/ext/');
+  const isOverlay = url.pathname.startsWith('/overlay/');
 
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   if (isExt) {
     response.setHeader('Content-Security-Policy', EXT_CSP);
+    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  } else if (isOverlay) {
+    response.setHeader('Content-Security-Policy', OVERLAY_CSP);
+    response.setHeader('X-Frame-Options', 'SAMEORIGIN');
     response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   } else {
     response.setHeader('Content-Security-Policy', APP_CSP);

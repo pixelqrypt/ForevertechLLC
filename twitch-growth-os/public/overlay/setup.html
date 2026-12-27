@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Kick Overlay Setup · PixelClip</title>
+    <link rel="stylesheet" href="setup.css" />
+    <script src="setup.js" defer></script>
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
+            <path d="M13.4 1.8 4.2 13.5h5.9L8.9 22.2l9.3-12.4h-6l1.2-8Z" fill="currentColor" />
+          </svg>
+        </span>
+        <div>
+          <p class="eyebrow">PIXELCLIP · KICK OVERLAY</p>
+          <h1>Kick overlay for OBS</h1>
+          <p class="lede">
+            Show a boost meter and live chat alerts on your Kick stream. Copy one link, paste it
+            into OBS as a Browser Source, and it runs over your game and camera with a transparent
+            background. No login and no install needed.
+          </p>
+        </div>
+      </header>
+
+      <div class="layout">
+        <section class="card" aria-labelledby="configTitle">
+          <h2 id="configTitle">1. Make your link</h2>
+
+          <div class="field">
+            <label for="channelInput">Kick channel name</label>
+            <input
+              id="channelInput"
+              type="text"
+              name="channel"
+              placeholder="pixelqrypt"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="80"
+            />
+            <p class="note">The name in <code>kick.com/yourname</code>. Letters, numbers and underscores only.</p>
+            <p id="channelNote" class="note warn" hidden>Use 2 to 50 letters, numbers or underscores, with no spaces.</p>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="titleInput">Meter title</label>
+              <input id="titleInput" type="text" name="title" value="Boost Meter" maxlength="28" autocomplete="off" />
+            </div>
+            <div class="field field-small">
+              <label for="goalInput">Goal</label>
+              <input id="goalInput" type="number" name="goal" value="20" min="1" max="100000" step="1" inputmode="numeric" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="accentInput">Accent color</label>
+            <div class="color-row">
+              <input id="accentInput" class="color-input" type="color" name="accent" value="#53fc18" />
+              <div class="swatches" role="group" aria-label="Accent color presets">
+                <button type="button" class="swatch swatch-kick" data-color="#53fc18" aria-label="Kick green" aria-pressed="true"></button>
+                <button type="button" class="swatch swatch-pixel" data-color="#ff4a33" aria-label="PixelClip orange" aria-pressed="false"></button>
+                <button type="button" class="swatch swatch-violet" data-color="#8b5cf6" aria-label="Violet" aria-pressed="false"></button>
+                <button type="button" class="swatch swatch-sky" data-color="#38bdf8" aria-label="Sky blue" aria-pressed="false"></button>
+                <button type="button" class="swatch swatch-gold" data-color="#fbbf24" aria-label="Gold" aria-pressed="false"></button>
+              </div>
+            </div>
+          </div>
+
+          <fieldset class="toggles">
+            <legend>What to show</legend>
+            <label class="toggle">
+              <input id="alertsInput" type="checkbox" name="alerts" checked />
+              <span>
+                <strong>Live alerts</strong>
+                <small>Welcome new chatters and show each <code>!boost</code> and goal alert.</small>
+              </span>
+            </label>
+            <label class="toggle">
+              <input id="meterInput" type="checkbox" name="meter" checked />
+              <span>
+                <strong>Boost meter</strong>
+                <small>Counts <code>!boost</code> messages in chat toward your goal.</small>
+              </span>
+            </label>
+            <p id="widgetNote" class="note warn" hidden>Turn on the meter or alerts to make a link.</p>
+          </fieldset>
+
+          <div class="field">
+            <label for="urlBox">OBS Browser Source link</label>
+            <input id="urlBox" class="url-box" type="text" readonly value="" placeholder="Type your channel name first" />
+            <div class="actions">
+              <button id="copyBtn" class="btn primary" type="button" disabled>Copy link</button>
+              <a id="openLink" class="btn ghost is-disabled" href="#" target="_blank" rel="noopener noreferrer" aria-disabled="true" tabindex="-1">Open overlay</a>
+            </div>
+            <p id="copyNote" class="note ok" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section class="card preview-card" aria-labelledby="previewTitle">
+          <h2 id="previewTitle">2. Preview</h2>
+          <div id="previewStage" class="stage">
+            <p id="previewEmpty" class="stage-empty">Type your Kick channel name to see the overlay.</p>
+            <iframe
+              id="previewFrame"
+              class="stage-frame"
+              title="Kick overlay preview"
+              hidden
+            ></iframe>
+          </div>
+          <p class="note">
+            The real overlay has no background. In OBS it sits over your camera and game. The
+            preview starts reading your channel chat when you type the name.
+          </p>
+        </section>
+      </div>
+
+      <section class="card steps" aria-labelledby="stepsTitle">
+        <h2 id="stepsTitle">3. Add it to OBS</h2>
+        <ol>
+          <li>Click <strong>Copy link</strong> above.</li>
+          <li>Open OBS Studio and pick the scene you stream with.</li>
+          <li>In <strong>Sources</strong>, click <strong>+</strong> and choose <strong>Browser</strong>.</li>
+          <li>Give it a name, for example <strong>Kick Overlay</strong>, and click <strong>OK</strong>.</li>
+          <li>Paste the link in <strong>URL</strong>. Set <strong>Width</strong> to <strong>700</strong> and <strong>Height</strong> to <strong>400</strong>. Click <strong>OK</strong>.</li>
+          <li>Drag the source to the corner or top of your screen. The empty space is transparent.</li>
+          <li>In OBS, right-click the source and untick <strong>Shutdown source when not visible</strong> if you want the meter to keep counting in other scenes.</li>
+        </ol>
+
+        <h3>How viewers use it</h3>
+        <ul>
+          <li><code>!boost</code> in Kick chat adds 1 point to the meter. <code>!boost 5</code> adds 5 points (up to 10 per message).</li>
+          <li>Each new chatter gets a welcome alert with their first message.</li>
+          <li>When the total reaches the goal, the meter shows <strong>GOAL!</strong> and plays a goal alert.</li>
+          <li>To reset the meter, right-click the source in OBS and click <strong>Refresh</strong>.</li>
+        </ul>
+
+        <h3>Good to know</h3>
+        <ul>
+          <li>The overlay reads public Kick chat through <code>www.pixelclip.tech</code>. It sends no Kick login and needs no Kick app key.</li>
+          <li>Kick does not give public follow, sub or channel point events without a Kick app webhook. So this overlay alerts on chat only.</li>
+          <li>The link has no secrets. Keep the meter count in one browser source, because OBS reloads the page on <strong>Refresh</strong>.</li>
+          <li>Other streaming apps that accept a Browser Source URL work the same way, such as Streamlabs Desktop or Meld Studio.</li>
+        </ul>
+      </section>
+
+      <footer class="foot">
+        <a href="/">PixelClip home</a>
+        <span>·</span>
+        <a href="/#terms">Terms of Service</a>
+        <span>·</span>
+        <a href="/#privacy">Privacy Policy</a>
+      </footer>
+    </div>
+  </body>
+</html>

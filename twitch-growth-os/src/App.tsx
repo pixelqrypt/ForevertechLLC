@@ -490,6 +490,14 @@ function App() {
             <a className="underline underline-offset-2 hover:text-foreground" href="#ai-help">
               AI Help
             </a>
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="/overlay/setup.html"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              Kick Overlay
+            </a>
             <span>© 2026 PixelClip · pixelclip.tech</span>
             <a
               className="underline underline-offset-2 hover:text-foreground"
