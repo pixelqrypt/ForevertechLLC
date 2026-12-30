@@ -13,6 +13,39 @@ you submit. Check them in a browser first.
 
 ---
 
+## If Twitch answers "Pending Approval" for rule 4.1 (missing images)
+
+This means the reviewer did not see the images in the Twitch console. The
+images in `twitch-extension/assets/` are ready and correct:
+
+| Console field | File | Size |
+| --- | --- | --- |
+| Logo Image | `assets/logo-100.png` | 100 x 100 PNG |
+| Discovery Image | `assets/discovery-300x200.png` | 300 x 200 PNG |
+| Screenshot Image | `assets/screenshot-1024x768.png` | 1024 x 768 PNG, real panel render |
+
+The screenshot is a real render of `panel.html` in use. It shows the panel at
+320 x 300 with Bits on, four boosts on the meter, the three Bits buttons, and
+the status line. It is not a mock channel page. `tools/render_screenshot.mjs`
+makes it from the live test copy at `/ext/panel.html`.
+
+The ZIP does not hold these images. You must upload them to the console
+fields by hand. If you add an image after the version has moved to Hosted
+Test, the reviewer does not see it. Do these steps in order:
+
+1. Open the Extension in the Twitch developer console.
+2. Open the **Version Details** tab.
+3. Upload all three files above into **Logo Image**, **Discovery Image**, and
+   **Screenshot Image**. Check that each field shows the image.
+4. Click **Save**.
+5. Open the **Status** tab. Move the version back to **Hosted Test**, then
+   click **Submit for Review** again. This new review reads the saved images.
+6. Keep the Extension active on the review channel for the whole review.
+
+You do not need a new version and you do not need to change the ZIP.
+
+---
+
 ## What the Extension does
 
 A panel below the video. On channels that have Bits in Extensions turned on,
@@ -43,6 +76,8 @@ already **Released**, click **Create New Version** instead. A released version
 cannot be edited.
 
 For every picture field, upload the file from `twitch-extension/assets/`.
+The Screenshot Image is a real render of the live panel with Bits on and 4
+boosts. It shows the actual UI that viewers see below the channel video.
 
 ---
 
@@ -58,7 +93,8 @@ For every picture field, upload the file from `twitch-extension/assets/`.
 | Game Category | Leave blank |
 | Logo Image | `assets/logo-100.png` |
 | Discovery Image | `assets/discovery-300x200.png` |
-| Screenshot Image | `assets/screenshot-1024x768.png` |
+| Screenshot Image | `assets/screenshot-1024x768.png` (real render of the panel with Bits on) |
+| Taskbar Icon | `assets/taskbar-icon-24x24.png` (only if the field is shown) |
 | Author Email | Your email. Click the link in the verification email Twitch sends. Without it, you will miss review and upload emails. |
 | Support Email | Your email (optional, but add it) |
 | EULA or Terms of Service URL | `https://www.pixelclip.tech/ext/terms.html` |
@@ -68,7 +104,9 @@ If the page shows fields for **Image Domains**, **Media Domains**, or **URL
 Fetching Domains**, leave them empty. The panel loads no external images,
 media, or fetched URLs. It only loads Twitch's own helper script.
 
-Taskbar Icon is only for video-component Extensions. Skip it.
+Taskbar Icon is for video-component Extensions. If the field is shown, upload
+`assets/taskbar-icon-24x24.png`. If the field is hidden, skip it. The panel
+does not show this icon.
 
 ### Description (paste this)
 
@@ -197,17 +235,31 @@ Notes:
      their numeric user ID to **Testing Account Allowlist** so they can test.
 4. Back on the Status tab, click **Submit for Review**. Twitch opens a small
    form:
-   - **Extension Review Channel URL**: the channel where the reviewer should
-     look. Use a Partner or Affiliate channel with Bits on that has the
-     Extension active, if you can. Your own channel only shows the Bits-off
-     note. If you must use your own channel, say so in the walkthrough.
-   - **Walkthrough Guide and Change Log**: paste the block below.
+   - **Name of Channel for Review**: the URL path of the review channel, for
+     example `yourchannel` (the part after `twitch.tv/` in
+     `https://www.twitch.tv/yourchannel`). The version must be active on this
+     channel during the whole review. Use a Partner or Affiliate channel that
+     has Bits in Extensions turned on, if you can. Your own channel only shows
+     the Bits-off note. If you must use your own channel, keep the sentence
+     about it in the walkthrough below.
+   - **Walkthrough Guide and Change Log**: paste the block below. Replace the
+     line `REVIEW CHANNEL: ...` with your channel URL before you paste.
+   - Tick the checkbox to confirm you read the Extension Review Guidelines,
+     Developer Services Agreement and Community Guidelines.
 
-Review takes about 8–14 days. If Twitch answers **Pending Action**, fix the
+Review takes about 8–14 days. Keep PixelClip Boost active on the review
+channel for the whole review. If Twitch answers **Pending Action**, fix the
 points, take the version back to a test state, and resubmit. You do not need
 a new version. When you get **Approved**, release the version.
 
 ### Walkthrough Guide and Change Log (paste this)
+
+REVIEW CHANNEL: https://www.twitch.tv/yourchannel (replace with your channel.
+PixelClip Boost is a panel-only Extension, so the channel does not need to be
+live during review. Keep the Extension active on this channel while Twitch
+reviews it. If this channel is not a Partner or Affiliate channel with Bits
+in Extensions turned on, the panel shows the Bits-off note and no Bits
+buttons. That is expected.)
 
 No backend or accounts: PixelClip Boost is static HTML, CSS, and JavaScript
 from the uploaded ZIP. The JavaScript is human-readable. It has no backend
@@ -215,9 +267,9 @@ service, no external requests, no allowlist URLs, and no accounts. It is a
 panel-only Extension. No configuration is needed.
 
 Changelog v0.0.1
-- First version: Boost panel with three Bits products (boost100, boost500,
-  boost1000), a session boost meter, and a Bits-off note for ineligible
-  channels.
+- First submission of the Extension.
+- Boost panel with three Bits products (boost100, boost500, boost1000), a
+  session boost meter, and a Bits-off note for ineligible channels.
 - Uses Twitch's Bits dialog and checks twitch.ext.features.isBitsEnabled.
 
 Steps for testing the Extension
@@ -285,7 +337,10 @@ update.
 - **Description rejected**: do not use Bits words like cheer, donate, support,
   buy, spend, price, or purchase in the catalog, the Extension, or the
   listing.
-- **Screenshot**: use `assets/screenshot-1024x768.png`. It is 4:3, 1024×768,
-  and under 10 MB.
+- **Screenshot / 4.1 missing images**: upload all three images in **Version
+  Details** (`logo-100.png`, `discovery-300x200.png`,
+  `screenshot-1024x768.png`), save, then move the version back to **Hosted
+  Test** and submit for review again. See the 4.1 section at the top. The
+  screenshot is a real render of the live panel, not a mock channel page.
 - **Lost approval email**: verify the Author Email link, and make sure Support
   Email is set.
