@@ -243,7 +243,8 @@ Notes:
      the Bits-off note. If you must use your own channel, keep the sentence
      about it in the walkthrough below.
    - **Walkthrough Guide and Change Log**: paste the block below. Replace the
-     line `REVIEW CHANNEL: ...` with your channel URL before you paste.
+     line `REVIEW CHANNEL: ...` with your channel URL before you paste. The
+     `LINKS` list in the block has every page the reviewer may need.
    - Tick the checkbox to confirm you read the Extension Review Guidelines,
      Developer Services Agreement and Community Guidelines.
 
@@ -260,6 +261,18 @@ live during review. Keep the Extension active on this channel while Twitch
 reviews it. If this channel is not a Partner or Affiliate channel with Bits
 in Extensions turned on, the panel shows the Bits-off note and no Bits
 buttons. That is expected.)
+
+LINKS
+- Extension console (Status tab): https://dev.twitch.tv/console/extensions/dp82mlzyxw9cmoiiokpy8s0hzdmomg/0.0.1/status
+- Hosted test copy (Testing Base URI): https://www.pixelclip.tech/ext/
+- Viewer panel (Viewer Path): https://www.pixelclip.tech/ext/panel.html
+- Configuration page (Config Path): https://www.pixelclip.tech/ext/config.html
+- Terms of Service: https://www.pixelclip.tech/ext/terms.html
+- Privacy Policy: https://www.pixelclip.tech/ext/privacy.html
+- Contact and support: https://github.com/pixelqrypt/social-command-center/issues
+- Twitch Bits Acceptable Use Policy: https://www.twitch.tv/p/legal/bits-acceptable-use/
+- Twitch Terms of Service: https://www.twitch.tv/p/legal/terms-of-service/
+- Twitch Privacy Policy: https://www.twitch.tv/p/legal/privacy-policy/
 
 No backend or accounts: PixelClip Boost is static HTML, CSS, and JavaScript
 from the uploaded ZIP. The JavaScript is human-readable. It has no backend
