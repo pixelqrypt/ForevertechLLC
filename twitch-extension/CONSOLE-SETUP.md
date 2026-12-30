@@ -235,16 +235,14 @@ Notes:
      their numeric user ID to **Testing Account Allowlist** so they can test.
 4. Back on the Status tab, click **Submit for Review**. Twitch opens a small
    form:
-   - **Name of Channel for Review**: the URL path of the review channel, for
-     example `yourchannel` (the part after `twitch.tv/` in
-     `https://www.twitch.tv/yourchannel`). The version must be active on this
-     channel during the whole review. Use a Partner or Affiliate channel that
-     has Bits in Extensions turned on, if you can. Your own channel only shows
-     the Bits-off note. If you must use your own channel, keep the sentence
-     about it in the walkthrough below.
-   - **Walkthrough Guide and Change Log**: paste the block below. Replace the
-     line `REVIEW CHANNEL: ...` with your channel URL before you paste. The
-     `LINKS` list in the block has every page the reviewer may need.
+   - **Name of Channel for Review**: `pixelqrypt` (the part after `twitch.tv/`
+     in `https://www.twitch.tv/pixelqrypt`). The version must be active on this
+     channel during the whole review. If you use a Partner or Affiliate
+     channel instead, put its name here and change the `REVIEW CHANNEL` line
+     in the walkthrough below.
+   - **Walkthrough Guide and Change Log**: paste the block below. It already
+     has your channel URL, `https://www.twitch.tv/pixelqrypt`, and a `LINKS`
+     list with every page the reviewer may need.
    - Tick the checkbox to confirm you read the Extension Review Guidelines,
      Developer Services Agreement and Community Guidelines.
 
@@ -255,12 +253,12 @@ a new version. When you get **Approved**, release the version.
 
 ### Walkthrough Guide and Change Log (paste this)
 
-REVIEW CHANNEL: https://www.twitch.tv/yourchannel (replace with your channel.
+REVIEW CHANNEL: https://www.twitch.tv/pixelqrypt
 PixelClip Boost is a panel-only Extension, so the channel does not need to be
 live during review. Keep the Extension active on this channel while Twitch
 reviews it. If this channel is not a Partner or Affiliate channel with Bits
 in Extensions turned on, the panel shows the Bits-off note and no Bits
-buttons. That is expected.)
+buttons. That is expected.
 
 LINKS
 - Extension console (Status tab): https://dev.twitch.tv/console/extensions/dp82mlzyxw9cmoiiokpy8s0hzdmomg/0.0.1/status
