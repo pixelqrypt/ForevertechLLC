@@ -7,7 +7,7 @@
  * and Kick buttons visible even while the site still needs their public value.
  * Twitch, Kick and Google each show the signed-in channel name the same way.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -30,9 +30,11 @@ import {
   saveGoogleClientId,
 } from '@/lib/connections/google-oauth';
 import {
+  hasPendingKickSignIn,
   kickClientIdIsStored,
   kickSignInReady,
   resetKickConnection,
+  resumeKickSignIn,
   saveKickClientId,
 } from '@/lib/connections/kick-oauth';
 import { signInWithGoogle, signInWithKick, signInWithTwitch } from '@/lib/connections/signin';
@@ -84,6 +86,35 @@ export function SignInBar({
   const youtubeIn = Boolean(youtube?.accessToken);
   const twitchIn = Boolean(twitch);
   const kickIn = Boolean(kick?.accessToken);
+
+  // A sign-in that ran in this tab (the sign-in window was blocked) finishes
+  // here when Kick sends the tab back with a code.
+  useEffect(() => {
+    if (!hasPendingKickSignIn()) return;
+    let active = true;
+    setBusy('kick');
+    void resumeKickSignIn()
+      .then((next) => {
+        if (!active || !next) return;
+        onSaveKick(next);
+        toast.success(
+          next.channelSlug || next.login
+            ? `Connected to Kick channel ${next.channelSlug || next.login}.`
+            : 'Kick connected.',
+        );
+      })
+      .catch((caught) => {
+        if (active) setError(errorText(caught, 'Could not finish the Kick sign-in.'));
+      })
+      .finally(() => {
+        if (active) setBusy(null);
+      });
+    return () => {
+      active = false;
+    };
+    // Runs once on mount; the credentials setter does not change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * Signs in with Google. Always opens Google's account picker, so the user can
@@ -462,8 +493,8 @@ export function SignInBar({
             </li>
             <li>
               Add <code>{typeof window === 'undefined' ? '' : window.location.origin}/</code> as the
-              Redirect URL. Kick compares it exactly. Request the <code>user:read</code> and{' '}
-              <code>channel:read</code> scopes.
+              Redirect URL. Kick compares it exactly. Turn on the <code>user:read</code> scope.
+              Sign-in asks for that one scope only.
             </li>
             <li>
               Paste the Client ID here — it switches on in this browser straight away. To switch it

@@ -65,8 +65,14 @@ export function forgetKickClientId(): void {
   }
 }
 
-/** What the app reads to name the Kick channel. No write permission is asked. */
-const SCOPES = ['user:read', 'channel:read'];
+/**
+ * What the app reads to name the Kick user and channel. No write permission
+ * is asked. Only `user:read` is requested: Kick answers "invalid scope" (400)
+ * when the app asks for a scope its Kick app does not have turned on, and one
+ * scope needs no space in the URL. The profile read still works without
+ * `channel:read`; the channel name then comes from the Kick user name.
+ */
+const SCOPES = ['user:read'];
 
 const POPUP_NAME = 'tgos-kick-signin';
 const TIMEOUT_MS = 3 * 60 * 1000;
@@ -117,12 +123,13 @@ export function kickAuthorizeUrl(
     client_id: clientId,
     response_type: 'code',
     redirect_uri: redirect,
-    scope: SCOPES.join(' '),
     state,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
   });
-  return `https://id.kick.com/oauth/authorize?${params.toString()}`;
+  // Encode the space between scopes as %20, never as '+'.
+  const scope = encodeURIComponent(SCOPES.join(' '));
+  return `https://id.kick.com/oauth/authorize?${params.toString()}&scope=${scope}`;
 }
 
 export interface KickRedirect {
@@ -156,11 +163,19 @@ function waitForRedirect(popup: Window, state: string): Promise<KickRedirect> {
 
     const timer = window.setInterval(() => {
       if (Date.now() - startedAt > TIMEOUT_MS) {
-        finish(new Error('Kick sign-in timed out. Close the Kick window and try again.'));
+        finish(
+          new Error(
+            'Kick sign-in timed out. Close the Kick window and try again. If Kick showed an error about the scope, turn on the user:read scope for the Kick app at kick.com/settings/developer.',
+          ),
+        );
         return;
       }
       if (popup.closed) {
-        finish(new Error('The Kick window closed before sign-in finished.'));
+        finish(
+          new Error(
+            'The Kick window closed before sign-in finished. If Kick showed an error about the scope, turn on the user:read scope for the Kick app at kick.com/settings/developer.',
+          ),
+        );
         return;
       }
 
@@ -288,31 +303,64 @@ export interface ConnectKickOptions {
   switchAccount?: boolean;
 }
 
-/**
- * Opens Kick's sign-in window and returns the visitor's own credentials and
- * channel. Throws with a sentence the UI can show as-is when anything fails.
- */
-export async function connectKick(options: ConnectKickOptions = {}): Promise<KickCredentials> {
-  if (!kickSignInReady) {
-    throw new Error(
-      'This site has no Kick Client ID yet. The site owner sets VITE_KICK_CLIENT_ID and redeploys.',
-    );
-  }
+/** Where a sign-in that continues in this tab keeps its secret and state. */
+export const KICK_PENDING_KEY = 'tgos.kick-pending.v1';
 
-  const verifier = kickCodeVerifier();
-  const challenge = await kickCodeChallenge(verifier);
-  const state = randomState();
-  const popup = window.open(
-    kickAuthorizeUrl(state, challenge),
-    options.switchAccount ? `${POPUP_NAME}-switch` : POPUP_NAME,
-    'width=520,height=760,menubar=no,toolbar=no',
-  );
-  if (!popup) {
-    throw new Error('The sign-in window was blocked. Allow popups for this site, then try again.');
-  }
+interface KickPending {
+  verifier: string;
+  state: string;
+}
 
-  const redirect = await waitForRedirect(popup, state);
-  if (redirect.error) throw new Error(`Kick rejected the sign-in (${redirect.error}).`);
+function kickErrorMessage(error: string): string {
+  if (/invalid[_ ]?scope/i.test(error)) {
+    return `Kick rejected the sign-in (${error}). Turn on the user:read scope for the Kick app at kick.com/settings/developer, then try again.`;
+  }
+  return `Kick rejected the sign-in (${error}).`;
+}
+
+function readPending(): KickPending | null {
+  try {
+    const raw = window.sessionStorage.getItem(KICK_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { verifier?: unknown; state?: unknown };
+    if (typeof parsed?.verifier !== 'string' || typeof parsed?.state !== 'string') return null;
+    return { verifier: parsed.verifier, state: parsed.state };
+  } catch {
+    return null;
+  }
+}
+
+function forgetPending(): void {
+  try {
+    window.sessionStorage.removeItem(KICK_PENDING_KEY);
+  } catch {
+    // Storage blocked; nothing to forget.
+  }
+}
+
+/** True when this page load is the return from a sign-in that ran in this tab. */
+export function hasPendingKickSignIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!readPending()) return false;
+  const redirect = readKickRedirect(window.location.href);
+  return Boolean(redirect && (redirect.code || redirect.error));
+}
+
+/** Removes Kick's answer from the address bar so a reload does not replay it. */
+function clearKickAnswerFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    for (const key of ['code', 'state', 'error', 'error_description']) {
+      url.searchParams.delete(key);
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // History is read-only here; the pending value is already gone.
+  }
+}
+
+async function finishKickSignIn(redirect: KickRedirect, verifier: string): Promise<KickCredentials> {
+  if (redirect.error) throw new Error(kickErrorMessage(redirect.error));
   if (!redirect.code) throw new Error('Kick did not return a sign-in code.');
 
   const token = await exchangeKickCode(redirect.code, verifier);
@@ -333,6 +381,100 @@ export async function connectKick(options: ConnectKickOptions = {}): Promise<Kic
     expiresAt: Date.now() + token.expiresIn * 1000,
     authKind: 'oauth',
   };
+}
+
+let resumingKick: Promise<KickCredentials | null> | null = null;
+
+/**
+ * Finishes a sign-in that came back to this tab (the popup was blocked, so
+ * the whole page went to Kick). Returns null when this page load is not one.
+ */
+export function resumeKickSignIn(): Promise<KickCredentials | null> {
+  if (resumingKick) return resumingKick;
+  resumingKick = (async () => {
+    if (typeof window === 'undefined') return null;
+    const redirect = readKickRedirect(window.location.href);
+    const pending = readPending();
+    if (!redirect || !pending) return null;
+    clearKickAnswerFromUrl();
+    forgetPending();
+    if (redirect.state !== pending.state) {
+      throw new Error('Kick answered a different sign-in request. Press Sign in with Kick again.');
+    }
+    return finishKickSignIn(redirect, pending.verifier);
+  })().finally(() => {
+    resumingKick = null;
+  });
+  return resumingKick;
+}
+
+function closePopup(popup: Window | null): void {
+  try {
+    if (popup && !popup.closed) popup.close();
+  } catch {
+    // A cross-origin popup may refuse to close; the browser handles it.
+  }
+}
+
+/**
+ * Opens Kick's sign-in window and returns the visitor's own credentials and
+ * channel. If the browser blocks the window, the same sign-in runs in this
+ * tab and finishes when Kick sends the visitor back. Throws with a sentence
+ * the UI can show as-is when anything fails.
+ */
+export async function connectKick(options: ConnectKickOptions = {}): Promise<KickCredentials> {
+  if (!kickSignInReady) {
+    throw new Error(
+      'This site has no Kick Client ID yet. The site owner sets VITE_KICK_CLIENT_ID and redeploys.',
+    );
+  }
+
+  // Open the window now, inside the click. A window opened after an await
+  // looks like a popup ad to the browser and gets blocked.
+  const popupName = options.switchAccount ? `${POPUP_NAME}-switch` : POPUP_NAME;
+  const popup = window.open(
+    'about:blank',
+    popupName,
+    'width=520,height=760,menubar=no,toolbar=no',
+  );
+
+  let verifier: string;
+  let challenge: string;
+  let state: string;
+  try {
+    verifier = kickCodeVerifier();
+    challenge = await kickCodeChallenge(verifier);
+    state = randomState();
+  } catch {
+    closePopup(popup);
+    throw new Error(
+      'Could not start the Kick sign-in in this browser. Reload the page, then try again.',
+    );
+  }
+
+  const url = kickAuthorizeUrl(state, challenge);
+
+  if (!popup || popup.closed) {
+    // The browser blocked the window. Run the same sign-in in this tab: the
+    // secret and state wait in sessionStorage until Kick sends the tab back.
+    try {
+      window.sessionStorage.setItem(KICK_PENDING_KEY, JSON.stringify({ verifier, state }));
+    } catch {
+      throw new Error('The sign-in window was blocked. Allow popups for this site, then try again.');
+    }
+    window.location.assign(url);
+    // The page is leaving for Kick. resumeKickSignIn finishes the sign-in.
+    return new Promise<KickCredentials>(() => {});
+  }
+
+  try {
+    popup.location.replace(url);
+  } catch {
+    popup.location.href = url;
+  }
+
+  const redirect = await waitForRedirect(popup, state);
+  return finishKickSignIn(redirect, verifier);
 }
 
 /**

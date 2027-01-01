@@ -22,7 +22,7 @@ describe('Kick authorize URL', () => {
     expect(url.searchParams.get('client_id')).toBe('kick-client-id');
     expect(url.searchParams.get('response_type')).toBe('code');
     expect(url.searchParams.get('redirect_uri')).toBe('https://www.pixelclip.tech/');
-    expect(url.searchParams.get('scope')).toBe('user:read channel:read');
+    expect(url.searchParams.get('scope')).toBe('user:read');
     expect(url.searchParams.get('state')).toBe('state-1');
     expect(url.searchParams.get('code_challenge')).toBe('challenge-1');
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
