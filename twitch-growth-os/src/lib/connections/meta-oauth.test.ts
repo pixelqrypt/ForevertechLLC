@@ -92,6 +92,14 @@ describe('the answer from Facebook', () => {
     expect(readMetaRedirect('#tab=clips')).toEqual({ kind: 'none' });
   });
 
+  it('ignores a Twitch sign-in answer in the address', () => {
+    window.sessionStorage.setItem(META_STATE_KEY, 'state-1');
+    expect(readMetaRedirect('#access_token=tok-1&state=state-1&token_type=bearer')).toEqual({
+      kind: 'none',
+    });
+    expect(window.sessionStorage.getItem(META_STATE_KEY)).toBe('state-1');
+  });
+
   it('reads the token and how long it lasts', () => {
     window.sessionStorage.setItem(META_STATE_KEY, 'state-1');
     expect(readMetaRedirect('#access_token=tok-1&expires_in=5183999&state=state-1')).toEqual({

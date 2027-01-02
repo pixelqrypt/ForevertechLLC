@@ -341,6 +341,9 @@ export function readMetaRedirect(hash = typeof window === 'undefined' ? '' : win
   const raw = String(hash).replace(/^#/, '');
   if (!raw) return { kind: 'none' };
   const params = new URLSearchParams(raw);
+  // Twitch's sign-in window comes back with token_type=bearer. That is not a
+  // Facebook login, so leave it for the Twitch code.
+  if (params.has('token_type')) return { kind: 'none' };
   const error = params.get('error_description') || params.get('error_reason') || params.get('error');
   const token = (params.get('access_token') ?? '').trim();
 
