@@ -19,7 +19,7 @@ export const twitchClientId = CLIENT_ID;
 export const twitchSignInReady = CLIENT_ID.length > 0;
 
 /** Permissions the app actually uses, and why. */
-const SCOPES = ['clips:edit', 'chat:read', 'channel:read:videos'];
+const SCOPES = ['clips:edit', 'chat:read'];
 
 const POPUP_NAME = 'tgos-twitch-signin';
 const TIMEOUT_MS = 3 * 60 * 1000;

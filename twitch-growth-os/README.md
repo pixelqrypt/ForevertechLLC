@@ -337,7 +337,7 @@ that browser immediately, without a redeploy. That value is kept in that browser
 **Twitch.** Create an app in the Twitch developer console, add this site's root URL as an OAuth
 Redirect URL (`https://<your-domain>/`, plus `http://localhost:5173/` for local work), and copy
 its Client ID. Sign-in uses Twitch's implicit grant (`response_type=token`): the visitor
-approves `clips:edit`, `chat:read` and `channel:read:videos` in Twitch's own window, and the
+approves `clips:edit` and `chat:read` in Twitch's own window, and the
 token comes back in the URL fragment, which this page reads and strips. Nothing is stored on a
 server.
 
