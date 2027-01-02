@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  consumeGoogleSetupOpen,
   googleClientIdIsStored,
   googleSignInReady,
   resetGoogleConnection,
@@ -86,6 +87,12 @@ export function SignInBar({
   const youtubeIn = Boolean(youtube?.accessToken);
   const twitchIn = Boolean(twitch);
   const kickIn = Boolean(kick?.accessToken);
+
+  // Reset Google reloads the page and leaves a flag, so the Client ID field
+  // opens right away and a new Google client can be pasted.
+  useEffect(() => {
+    if (consumeGoogleSetupOpen()) setSetupOpen(true);
+  }, []);
 
   // A sign-in that ran in this tab (the sign-in window was blocked) finishes
   // here when Kick sends the tab back with a code.
@@ -401,7 +408,7 @@ export function SignInBar({
         </div>
       </div>
 
-      {!googleSignInReady && setupOpen ? (
+      {setupOpen ? (
         <div className="mt-3 space-y-2 rounded-lg border border-amber-500/40 bg-amber-50 px-3 py-2.5 text-[12px] text-amber-900">
           <p className="font-medium">
             The Google button needs one public value. It is not a secret and there is no server
@@ -422,8 +429,8 @@ export function SignInBar({
             </li>
             <li>
               Add <code>{typeof window === 'undefined' ? '' : window.location.origin}</code> under{' '}
-              <strong>Authorised JavaScript origins</strong>, and enable <strong>YouTube Data API v3</strong>{' '}
-              in that project.
+              <strong>Authorized JavaScript origins</strong>. Add no redirect URI. Enable{' '}
+              <strong>YouTube Data API v3</strong> in that project.
             </li>
             <li>
               Paste the Client ID here — it switches on in this browser straight away. To switch it
@@ -464,9 +471,10 @@ export function SignInBar({
           </div>
           {googleClientIdIsStored ? (
             <p>
-              Sign-in is switched on from this browser. Add it in Vercel so every visitor gets it.
-              To use a different Google client, press Reset Google above (it forgets this saved
-              Client ID), then paste the new Client ID.
+              Sign-in in this browser uses the Client ID you pasted. Add it in Vercel as{' '}
+              <code>VITE_GOOGLE_CLIENT_ID</code> so every visitor gets it. To use a different Google
+              client, press Reset Google above (it forgets this saved Client ID), then paste the new
+              Client ID.
             </p>
           ) : null}
         </div>

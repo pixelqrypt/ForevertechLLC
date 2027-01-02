@@ -16,6 +16,9 @@ export const GOOGLE_CLIENT_ID_KEY = 'tgos.google-client-id.v1';
 /** Where the YouTube sign-in is kept in this browser. */
 export const YOUTUBE_CREDENTIALS_KEY = 'tgos.youtube.v1';
 
+/** Set by Reset Google, so the Client ID field opens after the reload. */
+const GOOGLE_SETUP_OPEN_KEY = 'tgos.google-setup-open.v1';
+
 function readStoredClientId(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -25,7 +28,9 @@ function readStoredClientId(): string {
   }
 }
 
-const CLIENT_ID = BUILD_CLIENT_ID || readStoredClientId();
+// A Client ID saved in this browser wins over the build, so the owner can
+// switch to a new Google client without a redeploy. Reset Google clears it.
+const CLIENT_ID = readStoredClientId() || BUILD_CLIENT_ID;
 
 /** The site's public Google Client ID, or '' when it has not been set. */
 export const googleClientId = CLIENT_ID;
@@ -33,8 +38,9 @@ export const googleClientId = CLIENT_ID;
 /** True when sign-in can be offered. */
 export const googleSignInReady = CLIENT_ID.length > 0;
 
-/** True when the ID came from this browser rather than the build. */
-export const googleClientIdIsStored = !BUILD_CLIENT_ID && CLIENT_ID.length > 0;
+/** True when this browser uses a different ID from the build. */
+export const googleClientIdIsStored =
+  CLIENT_ID.length > 0 && CLIENT_ID !== BUILD_CLIENT_ID;
 
 /**
  * Switches sign-in on in this browser when the deployed build has no ID yet,
@@ -61,6 +67,18 @@ export function forgetGoogleClientId(): void {
     window.localStorage.removeItem(GOOGLE_CLIENT_ID_KEY);
   } catch {
     // Storage blocked; nothing to forget.
+  }
+}
+
+/** True once after Reset Google, then cleared. */
+export function consumeGoogleSetupOpen(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const open = window.localStorage.getItem(GOOGLE_SETUP_OPEN_KEY) === '1';
+    if (open) window.localStorage.removeItem(GOOGLE_SETUP_OPEN_KEY);
+    return open;
+  } catch {
+    return false;
   }
 }
 
@@ -259,6 +277,8 @@ export async function resetGoogleConnection(
   try {
     window.localStorage.removeItem(YOUTUBE_CREDENTIALS_KEY);
     window.localStorage.removeItem(GOOGLE_CLIENT_ID_KEY);
+    // Open the Client ID field after the reload, so a new client can be added.
+    window.localStorage.setItem(GOOGLE_SETUP_OPEN_KEY, '1');
   } catch {
     // Storage blocked; the token is still revoked below.
   }
